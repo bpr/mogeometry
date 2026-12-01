@@ -15,10 +15,14 @@ geometry-central. Sparse linear algebra comes from molina.
 
 Ported so far: the small vectors and elementary geometry of
 `mogeometry.utilities`, and `ManifoldSurfaceMesh` with its element
-handles, navigation, and data containers (`mogeometry.surface`). `docs/plan.md` gives the order of the rest.
+handles, navigation, data containers, and mutations (flips, splits,
+collapses, `compress()`), and mesh files (OBJ, PLY,
+STL, OFF) through `SimplePolygonMesh` and `read_manifold_surface_mesh`
+(`mogeometry.surface`). `docs/plan.md` gives the order of the rest.
 """
 
 from mogeometry.surface import (
+    DEFAULT_RENUMBERING_HISTORY,
     BoundaryLoop,
     BoundaryLoopData,
     Corner,
@@ -32,8 +36,20 @@ from mogeometry.surface import (
     Halfedge,
     HalfedgeData,
     ManifoldSurfaceMesh,
+    MeshFileType,
+    MeshWithPositions,
+    ParameterizedMesh,
+    SeparatedEdge,
+    SimplePolygonMesh,
     Vertex,
     VertexData,
+    make_manifold_surface_mesh_and_geometry,
+    make_parameterized_manifold_surface_mesh_and_geometry,
+    pack_to_param,
+    read_manifold_surface_mesh,
+    read_parameterized_manifold_surface_mesh,
+    union_meshes,
+    write_surface_mesh,
 )
 from mogeometry.utilities import (
     INVALID_IND,

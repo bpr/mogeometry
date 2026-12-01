@@ -33,6 +33,8 @@ from mogeometry.utilities.elementary_geometry import (
     triangle_is_valid,
 )
 from mogeometry.utilities.mesh_data import MeshData
+from mogeometry.utilities.ply import PlyMesh, read_ply
+from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.utilities import (
     PI,
     clamp,

@@ -1,0 +1,733 @@
+# Mesh files against geometry-central: tests/data/meshio/reference.txt is
+# written by tests/data/meshio/reference.cpp (`pixi run -e ref ref-data`),
+# which writes the test files in tests/data/meshio/files/, then reads them,
+# the CC0 meshes in tests/meshes/, and geometry-central's test/assets/ with
+# geometry-central's SimplePolygonMesh and readManifoldSurfaceMesh, and
+# records hashes of what it read. The files in geometry-central's checkout
+# are not copied here (most carry no license): they are read from
+# $GEOMETRY_CENTRAL_PATH (default ../../c++/geometry-central) and skipped
+# with a note if it is not there. The other tests port geometry-central's
+# test/src/stl_reader_test.cpp and SimplePolygonSuite, and check round
+# trips and errors.
+
+from std.memory import bitcast
+from std.os import getenv, makedirs
+from std.os.path import exists
+from std.testing import (
+    TestSuite,
+    assert_equal,
+    assert_false,
+    assert_raises,
+    assert_true,
+)
+
+from mogeometry import (
+    CornerData,
+    ManifoldSurfaceMesh,
+    MeshFileType,
+    SimplePolygonMesh,
+    Vector2,
+    Vector3,
+    VertexData,
+    make_manifold_surface_mesh_and_geometry,
+    make_parameterized_manifold_surface_mesh_and_geometry,
+    pack_to_param,
+    read_manifold_surface_mesh,
+    read_parameterized_manifold_surface_mesh,
+    union_meshes,
+    write_surface_mesh,
+)
+from mogeometry.utilities import write_float
+
+comptime REFERENCE = "tests/data/meshio/reference.txt"
+comptime FILES = "tests/data/meshio/files/"
+comptime TMP = "build/test_meshio"
+
+
+# ===----------------------------------------------------------------------=== #
+# Hashing, as the driver does: FNV-1a over 64-bit words
+# ===----------------------------------------------------------------------=== #
+
+
+struct Hash:
+    var h: UInt64
+
+    def __init__(out self):
+        self.h = 14695981039346656037
+
+    def word(mut self, w: Int):
+        self.h ^= UInt64(w)
+        self.h *= 1099511628211
+
+    def real(mut self, x: Float64):
+        self.h ^= bitcast[DType.uint64](x)
+        self.h *= 1099511628211
+
+    def value(self) -> Int:
+        return Int(bitcast[DType.int64](self.h))
+
+
+def hash_polygons(polys: List[List[Int]]) -> Int:
+    var h = Hash()
+    for ref f in polys:
+        h.word(len(f))
+        for i in f:
+            h.word(i)
+    return h.value()
+
+
+def hash_coords(ps: List[Vector3]) -> Int:
+    var h = Hash()
+    for p in ps:
+        h.real(p.x)
+        h.real(p.y)
+        h.real(p.z)
+    return h.value()
+
+
+def hash_params(uv: List[List[Vector2]]) -> Int:
+    var h = Hash()
+    for ref f in uv:
+        h.word(len(f))
+        for c in f:
+            h.real(c.x)
+            h.real(c.y)
+    return h.value()
+
+
+# ===----------------------------------------------------------------------=== #
+# The reference data
+# ===----------------------------------------------------------------------=== #
+
+
+def make_tmp() raises:
+    if not exists(TMP):
+        makedirs(TMP)
+
+
+def gc_path() -> String:
+    return getenv("GEOMETRY_CENTRAL_PATH", "../../c++/geometry-central")
+
+
+def resolve(path: String) -> Optional[String]:
+    """The file's path, or None for a geometry-central asset that is not
+    there."""
+    if path.startswith("gc:"):
+        var full = String(gc_path(), "/", path[byte=3:])
+        if not exists(full):
+            return None
+        return full
+    return path
+
+
+def file_type(word: String) raises -> MeshFileType:
+    if word == "-":
+        return MeshFileType.DETECT
+    return MeshFileType.from_name(word)
+
+
+def reference_lines(kind: String) raises -> List[List[String]]:
+    var out = List[List[String]]()
+    with open(REFERENCE, "r") as f:
+        for line in f.read().splitlines():
+            var words = line.split()
+            if len(words) > 0 and words[0] == kind:
+                var w = List[String]()
+                for x in words:
+                    w.append(String(x))
+                out.append(w^)
+    if len(out) == 0:
+        raise Error(String("no ", kind, " lines in ", REFERENCE))
+    return out^
+
+
+def check_simple(
+    what: String, m: SimplePolygonMesh, w: List[String], at: Int
+) raises:
+    """`w[at:]` is `F V P HPOLY HCOORD HPARAM`."""
+    var got: List[Int] = [
+        m.n_faces(),
+        m.n_vertices(),
+        len(m.param_coordinates),
+        hash_polygons(m.polygons),
+        hash_coords(m.vertex_coordinates),
+        hash_params(m.param_coordinates),
+    ]
+    var names: List[String] = [
+        "faces",
+        "vertices",
+        "uv lists",
+        "polygons",
+        "coordinates",
+        "uv",
+    ]
+    for k in range(6):
+        if got[k] != atol(w[at + k]):
+            raise Error(
+                String(
+                    what,
+                    ": ",
+                    names[k],
+                    " differ from geometry-central's (",
+                    got[k],
+                    " vs ",
+                    w[at + k],
+                    ")",
+                )
+            )
+
+
+def note_skipped(path: String):
+    print("  skipped (not found under GEOMETRY_CENTRAL_PATH):", path)
+
+
+# ===----------------------------------------------------------------------=== #
+# Against geometry-central
+# ===----------------------------------------------------------------------=== #
+
+
+def test_read_matches_geometry_central() raises:
+    """SimplePolygonMesh(file) reads what geometry-central reads: the same
+    faces, the same doubles, the same texture coordinates, or an error
+    where it throws."""
+    var checked = 0
+    for w in reference_lines("simple"):
+        var path = resolve(w[1])
+        if not path:
+            note_skipped(w[1])
+            continue
+        var what = String("simple ", w[1])
+        if w[3] == "threw":
+            with assert_raises():
+                _ = SimplePolygonMesh(path.value(), file_type(w[2]))
+            continue
+        var m = SimplePolygonMesh(path.value(), file_type(w[2]))
+        check_simple(what, m, w, 3)
+        checked += 1
+    assert_true(checked >= 17)
+
+
+def test_manifold_read_matches_geometry_central() raises:
+    """`read_parameterized_manifold_surface_mesh` builds geometry-central's
+    mesh: the same vertices (unused ones dropped, STL duplicates merged),
+    faces, positions, and corner texture coordinates; it raises where
+    geometry-central throws (nonmanifold, nonorientable)."""
+    var checked = 0
+    var threw = 0
+    for w in reference_lines("manifold"):
+        var path = resolve(w[1])
+        if not path:
+            note_skipped(w[1])
+            continue
+        var what = String("manifold ", w[1])
+        if w[3] == "threw":
+            with assert_raises():
+                _ = read_parameterized_manifold_surface_mesh(
+                    path.value(), file_type(w[2])
+                )
+            threw += 1
+            continue
+        var r = read_parameterized_manifold_surface_mesh(
+            path.value(), file_type(w[2])
+        )
+        ref mesh = r.mesh
+        var positions = List[Vector3]()
+        for v in mesh.vertices():
+            positions.append(r.positions[v])
+        var hp = Hash()
+        for c in mesh.corners():
+            hp.word(c.index())
+            hp.real(r.param[c].x)
+            hp.real(r.param[c].y)
+        var got: List[Int] = [
+            mesh.n_vertices(),
+            mesh.n_faces(),
+            hash_polygons(mesh.get_face_vertex_list()),
+            hash_coords(positions),
+            hp.value(),
+        ]
+        var names: List[String] = [
+            "vertices",
+            "faces",
+            "faces",
+            "positions",
+            "uv",
+        ]
+        for k in range(5):
+            if got[k] != atol(w[3 + k]):
+                raise Error(
+                    String(
+                        what, ": ", names[k], " differ from geometry-central's"
+                    )
+                )
+        # the plain reader agrees
+        var plain = read_manifold_surface_mesh(path.value(), file_type(w[2]))
+        assert_equal(
+            plain.mesh.get_face_vertex_list(), mesh.get_face_vertex_list()
+        )
+        checked += 1
+    assert_true(checked >= 12)
+    assert_true(threw >= 1)
+
+
+def test_clean_ups_match_geometry_central() raises:
+    """`merge_identical_vertices`, `strip_unused_vertices`, the face strips,
+    triangulate, and consistently_orient_faces give geometry-central's
+    results."""
+    var checked = 0
+    for w in reference_lines("op"):
+        var path = resolve(w[1])
+        if not path:
+            note_skipped(w[1])
+            continue
+        var m = SimplePolygonMesh(path.value())
+        var op = w[2]
+        var extra = 0
+        if op == "merge_identical_vertices":
+            m.merge_identical_vertices()
+        elif op == "strip_unused_vertices":
+            var h = Hash()
+            for i in m.strip_unused_vertices():
+                h.word(i)
+            extra = h.value()
+        elif op == "strip_faces_with_duplicate_vertices":
+            m.strip_faces_with_duplicate_vertices()
+        elif op == "strip_invalid_faces":
+            m.strip_invalid_faces()
+        elif op == "strip_duplicate_faces":
+            m.strip_duplicate_faces()
+        elif op == "triangulate":
+            m.triangulate()
+        elif op == "consistently_orient_faces":
+            m.consistently_orient_faces()
+        else:
+            raise Error("unknown op " + op)
+        check_simple(String(op, " on ", w[1]), m, w, 3)
+        assert_equal(extra, atol(w[9]), String(op, " on ", w[1], ": index map"))
+        checked += 1
+    assert_true(checked >= 14)
+
+
+def test_union_matches_geometry_central() raises:
+    """`union_meshes` matches `unionMeshes`, dropping texture coordinates
+    unless every mesh has them."""
+    for w in reference_lines("union"):
+        var meshes = List[SimplePolygonMesh]()
+        meshes.append(SimplePolygonMesh(w[1]))
+        meshes.append(SimplePolygonMesh(w[2]))
+        check_simple(
+            String("union ", w[1], " ", w[2]), union_meshes(meshes), w, 3
+        )
+
+
+# ===----------------------------------------------------------------------=== #
+# geometry-central's tests
+# ===----------------------------------------------------------------------=== #
+
+
+def test_stl_box() raises:
+    """From stl_reader_test.cpp: an STL box reads as 8 vertices and 12 faces,
+    ASCII or binary (here our own box files; geometry-central's are
+    checked by the reference data when its checkout is there)."""
+    for name in ["box_ascii.stl", "box_binary.stl"]:
+        var r = read_manifold_surface_mesh(String(FILES, name))
+        assert_equal(r.mesh.n_vertices(), 8)
+        assert_equal(r.mesh.n_faces(), 12)
+        assert_false(r.mesh.has_boundary())
+    var t = read_manifold_surface_mesh(
+        String(FILES, "box_stl_no_extension"), MeshFileType.STL
+    )
+    assert_equal(t.mesh.n_vertices(), 8)
+
+
+def test_every_file_has_faces_and_vertices() raises:
+    """SimplePolygonSuite.BasicTest: every test mesh reads with faces and
+    vertices."""
+    for w in reference_lines("simple"):
+        var path = resolve(w[1])
+        if not path or w[3] == "threw":
+            continue
+        var m = SimplePolygonMesh(path.value(), file_type(w[2]))
+        assert_true(m.n_faces() > 0)
+        assert_true(m.n_vertices() > 0)
+
+
+# ===----------------------------------------------------------------------=== #
+# Round trips
+# ===----------------------------------------------------------------------=== #
+
+
+def assert_same(
+    a: SimplePolygonMesh, b: SimplePolygonMesh, what: String
+) raises:
+    assert_equal(a.polygons, b.polygons, what)
+    assert_equal(
+        hash_coords(a.vertex_coordinates),
+        hash_coords(b.vertex_coordinates),
+        what,
+    )
+    assert_equal(
+        hash_params(a.param_coordinates), hash_params(b.param_coordinates), what
+    )
+
+
+def test_obj_round_trip() raises:
+    """Every test file, written as OBJ and read back, is the same to the
+    bit (the tricky doubles included: 3e16 + 4, 1e23, -0.0, 1e-308...)."""
+    make_tmp()
+    for w in reference_lines("simple"):
+        var path = resolve(w[1])
+        if not path or w[3] == "threw":
+            continue
+        var m = SimplePolygonMesh(path.value(), file_type(w[2]))
+        var out = String(TMP, "/round_trip.obj")
+        m.write_mesh(out)
+        assert_same(m, SimplePolygonMesh(out), w[1])
+        # and through a String
+        var text = String()
+        m.write_mesh_to(text, MeshFileType.OBJ)
+        assert_same(
+            m,
+            SimplePolygonMesh.from_bytes(
+                List[Byte](text.as_bytes()), MeshFileType.OBJ
+            ),
+            w[1],
+        )
+
+
+def test_write_float_reads_back() raises:
+    var xs: List[Float64] = [
+        0.1,
+        1.0 / 3.0,
+        -0.0,
+        3.0e16 + 4.0,
+        1.0e23,
+        2.2250738585072014e-308,
+        5e-324,
+        1.7976931348623157e308,
+        -9007199254740993.0,
+        123456789.123456789,
+    ]
+    for x in xs:
+        var s = String()
+        write_float(s, x)
+        assert_equal(bitcast[DType.int64](atof(s)), bitcast[DType.int64](x), s)
+
+
+def test_write_surface_mesh_round_trip() raises:
+    """A mesh written with write_surface_mesh, positions and texture
+    coordinates, reads back as the same mesh."""
+    make_tmp()
+    var r = read_parameterized_manifold_surface_mesh(
+        String(FILES, "grid_uv_gc.obj")
+    )
+    var out = String(TMP, "/grid_uv.obj")
+    write_surface_mesh(r.mesh, r.positions, r.param, out)
+    var back = read_parameterized_manifold_surface_mesh(out)
+    assert_equal(
+        back.mesh.get_face_vertex_list(), r.mesh.get_face_vertex_list()
+    )
+    for v in r.mesh.vertices():
+        assert_true(back.positions[v] == r.positions[v])
+    for c in r.mesh.corners():
+        assert_true(back.param[c] == r.param[c])
+    # without texture coordinates
+    write_surface_mesh(r.mesh, r.positions, out)
+    var plain = SimplePolygonMesh(out)
+    assert_false(plain.has_parameterization())
+    assert_equal(plain.polygons, r.mesh.get_face_vertex_list())
+
+
+def test_factories() raises:
+    """The factories: positions by vertex index, texture coordinates by face
+    corner from the face's first halfedge."""
+    var faces: List[List[Int]] = [[0, 1, 2], [0, 2, 3]]
+    var ps: List[Vector3] = [
+        Vector3(0, 0, 0),
+        Vector3(1, 0, 0),
+        Vector3(1, 1, 0),
+        Vector3(0, 1, 0),
+    ]
+    var uv: List[List[Vector2]] = [
+        [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)],
+        [Vector2(5, 5), Vector2(6, 6), Vector2(7, 7)],
+    ]
+    var r = make_parameterized_manifold_surface_mesh_and_geometry(faces, ps, uv)
+    for f in r.mesh.faces():
+        var j = 0
+        for c in r.mesh.adjacent_corners(f):
+            assert_equal(r.mesh.vertex(c).index(), faces[f.index()][j])
+            assert_true(r.param[c] == uv[f.index()][j])
+            j += 1
+    for v in r.mesh.vertices():
+        assert_true(r.positions[v] == ps[v.index()])
+    # extra positions are ignored; too few, or mismatched uv, raise
+    ps.append(Vector3(9, 9, 9))
+    var m = make_manifold_surface_mesh_and_geometry(faces, ps)
+    assert_equal(len(m.positions), 4)
+    _ = ps.pop()
+    _ = ps.pop()
+    with assert_raises(contains="positions"):
+        _ = make_manifold_surface_mesh_and_geometry(faces, ps)
+    ps.append(Vector3(0, 1, 0))
+    _ = uv.pop()
+    with assert_raises(contains="texture coordinates"):
+        _ = make_parameterized_manifold_surface_mesh_and_geometry(faces, ps, uv)
+    uv.append([Vector2(5, 5), Vector2(6, 6)])
+    with assert_raises(contains="texture coordinates"):
+        _ = make_parameterized_manifold_surface_mesh_and_geometry(faces, ps, uv)
+
+
+def test_pack_to_param() raises:
+    var r = read_manifold_surface_mesh(String(FILES, "tet_gc.obj"))
+    var x = VertexData[Float64](r.mesh, 0.0)
+    var y = VertexData[Float64](r.mesh, 0.0)
+    for v in r.mesh.vertices():
+        x[v] = Float64(v.index())
+        y[v] = Float64(10 * v.index())
+    var one = pack_to_param(r.mesh, x)
+    var two = pack_to_param(r.mesh, x, y)
+    for c in r.mesh.corners():
+        var i = Float64(r.mesh.vertex(c).index())
+        assert_true(one[c] == Vector2(i, 0))
+        assert_true(two[c] == Vector2(i, 10 * i))
+
+
+# ===----------------------------------------------------------------------=== #
+# Readers: what geometry-central does not do, and errors
+# ===----------------------------------------------------------------------=== #
+
+
+def obj(text: String) raises -> SimplePolygonMesh:
+    return SimplePolygonMesh.from_bytes(
+        List[Byte](text.as_bytes()), MeshFileType.OBJ
+    )
+
+
+def off(text: String) raises -> SimplePolygonMesh:
+    return SimplePolygonMesh.from_bytes(
+        List[Byte](text.as_bytes()), MeshFileType.OFF
+    )
+
+
+def ply(text: String) raises -> SimplePolygonMesh:
+    return SimplePolygonMesh.from_bytes(
+        List[Byte](text.as_bytes()), MeshFileType.PLY
+    )
+
+
+def test_obj_relative_indices() raises:
+    var m = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\nv 1 1 0\nf -3/ -1 2\n")
+    var want: List[List[Int]] = [[0, 1, 2], [1, 3, 1]]
+    assert_equal(m.polygons, want)
+    with assert_raises(contains="before the start"):
+        _ = obj("v 0 0 0\nf -2 1 1\n")
+
+
+def test_obj_texture_coordinates() raises:
+    # on some corners only: dropped
+    var m = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2 3\n")
+    assert_false(m.has_parameterization())
+    # a vt with only u: v is 0
+    var u = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.5\nf 1/1 2/1 3/1\n")
+    assert_true(u.param_coordinates[0][0] == Vector2(0.5, 0))
+    # relative vt
+    var r = obj(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/-3 2/-2 3/-1\n"
+    )
+    assert_true(r.param_coordinates[0][2] == Vector2(0, 1))
+    with assert_raises(contains="out of range"):
+        _ = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/2 3/1\n")
+
+
+def test_obj_errors() raises:
+    with assert_raises(contains="bad face index"):
+        _ = obj("v 0 0 0\nf 0 1 1\n")
+    with assert_raises(contains="bad face index"):
+        _ = obj("v 0 0 0\nf 1 x 1\n")
+    with assert_raises(contains="bad face index"):
+        _ = obj("v 0 0 0\nf 1/1/1/1 1 1\n")
+    with assert_raises(contains="not a number"):
+        _ = obj("v 0 0 zero\n")
+    with assert_raises(contains="line ends early"):
+        _ = obj("v 0 0\n")
+
+
+def test_off_variants() raises:
+    var tri = "3 0 1 2\n"
+    var a = off("OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n" + tri)
+    # the counts on the header line
+    var b = off("OFF 3 1 0\n0 0 0\n1 0 0\n0 1 0\n" + tri)
+    assert_same(a, b, "OFF counts on the header line")
+    # CRLF, comments, blank lines
+    var c = off(
+        "OFF\r\n# c\r\n\r\n3 1 0\r\n0 0 0\r\n1 0 0\r\n0 1 0\r\n3 0 1 2\r\n"
+    )
+    assert_same(a, c, "OFF with CRLF")
+    with assert_raises(contains="valid OFF"):
+        _ = off("COFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n" + tri)
+    with assert_raises(contains="ran out of lines"):
+        _ = off("OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n")
+    with assert_raises(contains="file ends early"):
+        _ = off("OFF\n300000 1 0\n0 0 0\n")
+
+
+def test_ply_errors() raises:
+    var head = "ply\nformat ascii 1.0\nelement vertex 3\n"
+    var xyz = "property float x\nproperty float y\nproperty float z\n"
+    var faces = (
+        "element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+    )
+    var body = "0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"
+    var good = ply(head + xyz + faces + body)
+    var want: List[List[Int]] = [[0, 1, 2]]
+    assert_equal(good.polygons, want)
+    with assert_raises(contains="x, y, and z"):
+        _ = ply(
+            head
+            + "property float x\nproperty float y\n"
+            + faces
+            + "0 0\n1 0\n0 1\n3 0 1 2\n"
+        )
+    with assert_raises(contains="integer type"):
+        _ = ply(
+            head
+            + xyz
+            + "element face 1\nproperty list uchar float"
+            " vertex_indices\nend_header\n"
+            + body
+        )
+    with assert_raises(contains="vertex_indices"):
+        _ = ply(
+            head
+            + xyz
+            + "element face 1\nproperty list uchar int corners\nend_header\n"
+            + body
+        )
+    with assert_raises(contains="unsupported format"):
+        _ = ply(
+            "ply\nformat binary_middle_endian 1.0\nelement vertex 3\n"
+            + xyz
+            + faces
+        )
+    with assert_raises(contains="not a PLY file"):
+        _ = ply("PLY\nend_header\n")
+    with assert_raises(contains="file ends early"):
+        _ = ply(head + xyz + faces + "0 0 0\n1 0 0\n0 1 0\n3 0 1\n")
+    # binary, cut short
+    var data = List[Byte]()
+    var header = (
+        "ply\nformat binary_little_endian 1.0\nelement vertex 3\n" + xyz + faces
+    )
+    data.extend(Span(header.as_bytes()))
+    for _ in range(20):
+        data.append(0)
+    with assert_raises(contains="file ends early"):
+        _ = SimplePolygonMesh.from_bytes(data^, MeshFileType.PLY)
+
+
+def test_stl_errors() raises:
+    var data = List[Byte](length=84, fill=0)
+    data[80] = 2  # two triangles, none there
+    with assert_raises(contains="file ends early"):
+        _ = SimplePolygonMesh.from_bytes(data^, MeshFileType.STL)
+    var text = (
+        "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0"
+        " 0\nendloop\nendfacet\nendsolid\n"
+    )
+    with assert_raises(contains="fewer than 3"):
+        _ = SimplePolygonMesh.from_bytes(
+            List[Byte](text.as_bytes()), MeshFileType.STL
+        )
+    var bad = "solid x\nfacet normal 0 0 1\nouter lop\n"
+    with assert_raises(contains='expected "loop"'):
+        _ = SimplePolygonMesh.from_bytes(
+            List[Byte](bad.as_bytes()), MeshFileType.STL
+        )
+
+
+def test_file_types() raises:
+    assert_true(MeshFileType.from_extension("a/b.OBJ") == MeshFileType.OBJ)
+    assert_true(MeshFileType.from_extension("x.Ply") == MeshFileType.PLY)
+    assert_true(MeshFileType.from_name("stl") == MeshFileType.STL)
+    assert_true(MeshFileType.from_name("OFF") == MeshFileType.OFF)
+    assert_equal(String(MeshFileType.OBJ), "obj")
+    with assert_raises(contains="no extension"):
+        _ = SimplePolygonMesh("mesh")
+    with assert_raises(contains="not a supported"):
+        _ = SimplePolygonMesh("mesh.vtk")
+    with assert_raises(contains="couldn't open"):
+        _ = SimplePolygonMesh("no/such/mesh.obj")
+    with assert_raises(contains="must be given"):
+        _ = SimplePolygonMesh.from_bytes(List[Byte](), MeshFileType.DETECT)
+    var m = SimplePolygonMesh(String(FILES, "tet_gc.obj"))
+    with assert_raises(contains="not supported"):
+        m.write_mesh(String(TMP, "/tet.ply"))
+    var s = String()
+    with assert_raises(contains="not supported"):
+        m.write_mesh_to(s, MeshFileType.OFF)
+
+
+def test_reader_leaves_mesh_unchanged_on_error() raises:
+    var m = SimplePolygonMesh(String(FILES, "tet_gc.obj"))
+    with assert_raises():
+        m.read_mesh_from_bytes(
+            List[Byte]("v 0 0 x\n".as_bytes()), MeshFileType.OBJ
+        )
+    assert_equal(m.n_vertices(), 4)
+    assert_equal(m.n_faces(), 4)
+    assert_true(
+        m.read_mesh_from_file(String(FILES, "grid.off")) == MeshFileType.OFF
+    )
+    assert_equal(m.n_vertices(), 12)
+
+
+# ===----------------------------------------------------------------------=== #
+# Clean-ups: what geometry-central does differently, and errors
+# ===----------------------------------------------------------------------=== #
+
+
+def test_strip_unused_vertices_errors() raises:
+    var m = obj("v 0 0 0\nv 1 0 0\nf 1 2 3\n")
+    with assert_raises(contains=">= num vertices"):
+        _ = m.strip_unused_vertices()
+    assert_equal(m.n_vertices(), 2)
+
+
+def test_strip_duplicate_faces_keeps_first() raises:
+    # the same vertex set twice, in opposite orientations: the first stays
+    var m = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 3 2\nf 1 2 3\n")
+    m.strip_duplicate_faces()
+    var want: List[List[Int]] = [[0, 2, 1]]
+    assert_equal(m.polygons, want)
+
+
+def test_triangulate_splits_texture_coordinates() raises:
+    var m = obj(
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf"
+        " 1/1 2/2 3/3 4/4\n"
+    )
+    m.triangulate()
+    var want: List[List[Int]] = [[0, 1, 2], [0, 2, 3]]
+    assert_equal(m.polygons, want)
+    assert_equal(len(m.param_coordinates), 2)
+    assert_true(m.param_coordinates[1][2] == Vector2(0, 1))
+    var bad = obj("v 0 0 0\nv 1 0 0\nf 1 2\n")
+    with assert_raises(contains="degree < 3"):
+        bad.triangulate()
+
+
+def test_consistently_orient_faces_makes_a_mesh() raises:
+    # the misoriented strips become a manifold, oriented mesh once the
+    # nonmanifold fan is dropped
+    var m = SimplePolygonMesh(String(FILES, "misoriented.obj"))
+    m.consistently_orient_faces()
+    var kept = List[List[Int]]()
+    for i in range(6):
+        kept.append(m.polygons[i].copy())
+    var mesh = ManifoldSurfaceMesh(kept)
+    assert_equal(mesh.n_faces(), 6)
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

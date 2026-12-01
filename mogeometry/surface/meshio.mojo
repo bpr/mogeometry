@@ -1,0 +1,237 @@
+# ===----------------------------------------------------------------------=== #
+# mogeometry: geometry processing on surface meshes and point clouds in Mojo.
+# Ported from geometry-central's include/geometrycentral/surface/meshio.h
+# and src/surface/meshio.cpp (commit 019669d, MIT License, Copyright (c)
+# 2017-2019 Nicholas Sharp and the geometry-central contributors); see
+# NOTICE.
+# ===----------------------------------------------------------------------=== #
+"""
+Reading and writing mesh files (`mogeometry.surface.meshio`)
+============================================================
+A `ManifoldSurfaceMesh` with its vertex positions (and texture
+coordinates) from an OBJ, PLY, STL, or OFF file, and written to an OBJ
+file.
+
+```mojo
+var loaded = read_manifold_surface_mesh("spot.ply")
+for v in loaded.mesh.vertices():
+    var p = loaded.positions[v]
+write_surface_mesh(loaded.mesh, loaded.positions, "spot.obj")
+```
+
+As geometry-central does, reading drops the vertices no face uses, and
+for STL files merges vertices with identical positions (STL lists each
+triangle's corners separately). The mesh's vertices are then the file's
+used vertices, in the file's order, and its faces are the file's.
+
+Differences from geometry-central:
+
+- The positions come as a `VertexData[Vector3]`, not a
+  `VertexPositionGeometry` (not ported yet); see
+  `surface_mesh_factories`.
+- Not ported: the general `SurfaceMesh` readers (`readSurfaceMesh`), the
+  legacy `loadMesh` and `WavefrontOBJ`, and the Polyscope helpers.
+"""
+
+from mogeometry.surface.halfedge_element_types import CornerData, VertexData
+from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
+from mogeometry.surface.simple_polygon_mesh import (
+    MeshFileType,
+    SimplePolygonMesh,
+)
+from mogeometry.surface.surface_mesh_factories import (
+    MeshWithPositions,
+    ParameterizedMesh,
+    make_manifold_surface_mesh_and_geometry,
+    make_parameterized_manifold_surface_mesh_and_geometry,
+)
+from mogeometry.utilities.vector2 import Vector2
+from mogeometry.utilities.vector3 import Vector3
+
+
+def read_manifold_surface_mesh(
+    filename: String, type: MeshFileType = MeshFileType.DETECT
+) raises -> MeshWithPositions:
+    """The manifold mesh in a file, with its vertex positions.
+
+    Args:
+        filename: The file.
+        type: Its format; by default, the one its extension names.
+
+    Returns:
+        The mesh and its positions.
+
+    Raises:
+        If the type cannot be detected, the file cannot be read or
+        parsed, or its faces do not make a manifold, oriented mesh.
+    """
+    var soup = SimplePolygonMesh()
+    var t = soup.read_mesh_from_file(filename, type)
+    _process_loaded_mesh(soup, t)
+    return make_manifold_surface_mesh_and_geometry(
+        soup.polygons, soup.vertex_coordinates
+    )
+
+
+def read_manifold_surface_mesh(
+    var data: List[Byte], type: MeshFileType
+) raises -> MeshWithPositions:
+    """The manifold mesh in a file's contents, with its vertex positions.
+
+    Args:
+        data: The contents.
+        type: Their format (not `DETECT`).
+
+    Returns:
+        The mesh and its positions.
+
+    Raises:
+        If `type` is `DETECT`, the data cannot be parsed, or its faces do
+        not make a manifold, oriented mesh.
+    """
+    var soup = SimplePolygonMesh.from_bytes(data^, type)
+    _process_loaded_mesh(soup, type)
+    return make_manifold_surface_mesh_and_geometry(
+        soup.polygons, soup.vertex_coordinates
+    )
+
+
+def read_parameterized_manifold_surface_mesh(
+    filename: String, type: MeshFileType = MeshFileType.DETECT
+) raises -> ParameterizedMesh:
+    """The manifold mesh in a file, with its vertex positions and the
+    texture coordinates at its corners (zero if the file has none).
+
+    Args:
+        filename: The file.
+        type: Its format; by default, the one its extension names.
+
+    Returns:
+        The mesh, its positions, and its texture coordinates.
+
+    Raises:
+        If the type cannot be detected, the file cannot be read or
+        parsed, or its faces do not make a manifold, oriented mesh.
+    """
+    var soup = SimplePolygonMesh()
+    var t = soup.read_mesh_from_file(filename, type)
+    _process_loaded_mesh(soup, t)
+    return make_parameterized_manifold_surface_mesh_and_geometry(
+        soup.polygons, soup.vertex_coordinates, soup.param_coordinates
+    )
+
+
+def write_surface_mesh(
+    mesh: ManifoldSurfaceMesh,
+    positions: VertexData[Vector3],
+    filename: String,
+    type: MeshFileType = MeshFileType.DETECT,
+) raises:
+    """Write a mesh and its vertex positions to a file (OBJ only, as in
+    geometry-central). Numbers are written so that they read back
+    exactly.
+
+    Args:
+        mesh: The mesh.
+        positions: The position of each vertex.
+        filename: The file.
+        type: Its format; by default, the one its extension names.
+
+    Raises:
+        If the type is not OBJ, or the file cannot be written.
+    """
+    var soup = SimplePolygonMesh(
+        mesh.get_face_vertex_list(), _position_list(mesh, positions)
+    )
+    soup.write_mesh(filename, type)
+
+
+def write_surface_mesh(
+    mesh: ManifoldSurfaceMesh,
+    positions: VertexData[Vector3],
+    tex_coords: CornerData[Vector2],
+    filename: String,
+    type: MeshFileType = MeshFileType.DETECT,
+) raises:
+    """Write a mesh, its vertex positions, and the texture coordinates at
+    its corners to a file (OBJ only, as in geometry-central).
+
+    Args:
+        mesh: The mesh.
+        positions: The position of each vertex.
+        tex_coords: The texture coordinates at each corner.
+        filename: The file.
+        type: Its format; by default, the one its extension names.
+
+    Raises:
+        If the type is not OBJ, or the file cannot be written.
+    """
+    var uv = List[List[Vector2]](capacity=mesh.n_faces())
+    for f in mesh.faces():
+        var face = List[Vector2]()
+        for c in mesh.adjacent_corners(f):
+            face.append(tex_coords[c])
+        uv.append(face^)
+    var soup = SimplePolygonMesh(
+        mesh.get_face_vertex_list(), _position_list(mesh, positions), uv^
+    )
+    soup.write_mesh(filename, type)
+
+
+def pack_to_param(
+    mesh: ManifoldSurfaceMesh, vals: VertexData[Float64]
+) -> CornerData[Vector2]:
+    """Texture coordinates `(vals[v], 0)` at each corner, `v` its vertex:
+    a way to write a scalar function as an OBJ's texture coordinates.
+
+    Args:
+        mesh: The mesh.
+        vals: A value at each vertex.
+
+    Returns:
+        The coordinates at each corner.
+    """
+    var out = CornerData[Vector2](mesh, Vector2.zero())
+    for c in mesh.corners():
+        out[c] = Vector2(vals[mesh.vertex(c)], 0.0)
+    return out^
+
+
+def pack_to_param(
+    mesh: ManifoldSurfaceMesh,
+    vals_x: VertexData[Float64],
+    vals_y: VertexData[Float64],
+) -> CornerData[Vector2]:
+    """Texture coordinates `(vals_x[v], vals_y[v])` at each corner, `v`
+    its vertex.
+
+    Args:
+        mesh: The mesh.
+        vals_x: The first coordinate at each vertex.
+        vals_y: The second coordinate at each vertex.
+
+    Returns:
+        The coordinates at each corner.
+    """
+    var out = CornerData[Vector2](mesh, Vector2.zero())
+    for c in mesh.corners():
+        var v = mesh.vertex(c)
+        out[c] = Vector2(vals_x[v], vals_y[v])
+    return out^
+
+
+def _process_loaded_mesh(
+    mut soup: SimplePolygonMesh, type: MeshFileType
+) raises:
+    _ = soup.strip_unused_vertices()
+    if type == MeshFileType.STL:
+        soup.merge_identical_vertices()
+
+
+def _position_list(
+    mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
+) -> List[Vector3]:
+    var out = List[Vector3](capacity=mesh.n_vertices())
+    for v in mesh.vertices():
+        out.append(positions[v])
+    return out^

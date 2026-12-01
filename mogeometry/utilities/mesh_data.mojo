@@ -12,17 +12,21 @@ vertex, a face, ...) of a mesh, indexed by handle: `data[v]`. The
 aliases `VertexData[T]`, `FaceData[T]`, ... are in `mogeometry.surface`.
 
 A container holds no reference to its mesh (AGENTS.md, Architecture).
-It records the mesh's tag (`MeshTag`), and after the mesh changes,
-`data.sync(mesh)` brings it up to date. In debug builds, `data[e]`
-checks that `e` carries the same tag, so a handle from another mesh, or
-a container not synced since the mesh was compressed, stops the program
-instead of reading the wrong value.
+It records the mesh's tag (`MeshTag`) and generation, and after the mesh
+changes, `data.sync(mesh)` brings it up to date: it grows the container
+for new elements and, if the mesh was compressed, moves each value to
+its element's new index. In debug builds, `data[e]` checks that `e`
+carries the same tag, so a handle from another mesh, or a container not
+synced since the mesh was compressed, stops the program instead of
+reading the wrong value.
 
 Differences from geometry-central:
 
 - No callbacks: geometry-central's containers register with their mesh,
   which resizes and permutes them as it changes. Here growth and
-  renumbering wait for `sync()`.
+  renumbering wait for `sync()`, and a mesh keeps only its last few
+  renumberings (`set_renumbering_history`), so a container must be
+  synced before the mesh is compressed more times than that.
 - The storage is a `List[T]` (`raw()`), not an Eigen vector; there is no
   `toVector`/`fromVector` (build from a `List` instead) and no
   `reinterpretTo`.
@@ -36,6 +40,7 @@ from mogeometry.utilities.element import (
     MESH_CHECKS,
     ElementMesh,
     MeshElement,
+    MeshTag,
 )
 
 
@@ -53,6 +58,9 @@ struct MeshData[E: MeshElement, T: Copyable & Deinitable](Copyable, Sized):
     """The value new elements get when `sync()` grows the container."""
     var _tag: Int
     """The tag of the mesh (and generation) the container matches."""
+    var _generation: Int
+    """The generation of the mesh the container matches (the tag holds
+    it only modulo 128)."""
 
     def __init__[M: ElementMesh](out self, mesh: M, default: Self.T):
         """A container with every value set to `default`.
@@ -69,6 +77,7 @@ struct MeshData[E: MeshElement, T: Copyable & Deinitable](Copyable, Sized):
         )
         self._default = default.copy()
         self._tag = mesh.mesh_tag()
+        self._generation = mesh.mesh_generation()
 
     def __init__[
         M: ElementMesh
@@ -96,6 +105,7 @@ struct MeshData[E: MeshElement, T: Copyable & Deinitable](Copyable, Sized):
         self._data = values^
         self._default = default.copy()
         self._tag = mesh.mesh_tag()
+        self._generation = mesh.mesh_generation()
 
     @always_inline
     def __getitem__(ref self, e: Self.E) -> ref[self._data] Self.T:
@@ -185,8 +195,11 @@ struct MeshData[E: MeshElement, T: Copyable & Deinitable](Copyable, Sized):
         return self._tag
 
     def sync[M: ElementMesh](mut self, mesh: M) raises:
-        """Brings the container up to date with its mesh: grows it to the
-        mesh's capacity, filling new entries with the default value.
+        """Brings the container up to date with its mesh: applies the
+        renumberings of each `compress()` since it was last synced (a
+        value follows its element to its new index; values of deleted
+        elements are dropped), then resizes it to the mesh's capacity,
+        filling new entries with the default value.
 
         Parameters:
             M: The mesh type.
@@ -195,15 +208,38 @@ struct MeshData[E: MeshElement, T: Copyable & Deinitable](Copyable, Sized):
             mesh: The mesh the container was built on, or a copy of it.
 
         Raises:
-            If `mesh` is a different mesh, or has been compressed since the
-            container was built (renumbering arrives with `compress()`).
+            If `mesh` is a different mesh, is a copy from before
+            compressions the container has seen, or was compressed more
+            times since the last sync than it keeps renumberings for.
         """
-        var tag = mesh.mesh_tag()
-        if tag != self._tag:
+        if MeshTag.id_of(mesh.mesh_tag()) != MeshTag.id_of(self._tag):
             raise Error(
-                "MeshData.sync: not the mesh this container was built on,"
-                " or the mesh was compressed (not yet supported)"
+                "MeshData.sync: not the mesh this container was built on"
             )
+        var target = mesh.mesh_generation()
+        if target < self._generation:
+            raise Error(
+                String(
+                    "MeshData.sync: the container is at generation ",
+                    self._generation,
+                    " but the mesh at ",
+                    target,
+                    " (a copy from before a compress?)",
+                )
+            )
+        while self._generation < target:
+            var old_to = mesh.renumbering(Self.E.KIND, self._generation + 1)
+            var moved = List[Self.T](capacity=len(old_to))
+            for old in old_to:
+                if old < len(self._data):
+                    moved.append(self._data[old].copy())
+                else:
+                    moved.append(self._default.copy())
+            self._data = moved^
+            self._generation += 1
+        self._tag = mesh.mesh_tag()
         var n = mesh.element_capacity(Self.E.KIND)
+        if len(self._data) > n:
+            self._data.resize(n, self._default.copy())
         while len(self._data) < n:
             self._data.append(self._default.copy())

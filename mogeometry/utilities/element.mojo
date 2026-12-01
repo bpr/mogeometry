@@ -128,6 +128,18 @@ struct MeshTag:
         return id | ((generation % (1 << GENERATION_BITS)) << ID_BITS)
 
     @staticmethod
+    def id_of(tag: Int) -> Int:
+        """The id part of a tag.
+
+        Args:
+            tag: A tag (`make`).
+
+        Returns:
+            The mesh id it holds.
+        """
+        return tag & ((1 << ID_BITS) - 1)
+
+    @staticmethod
     def id_from_hash(hash: UInt64) -> Int:
         """A mesh id from a hash of its input.
 
@@ -186,6 +198,31 @@ trait ElementMesh:
 
         Returns:
             The tag.
+        """
+        ...
+
+    def mesh_generation(self) -> Int:
+        """How many times the mesh has been compressed (renumbered).
+
+        Returns:
+            The generation, 0 for a mesh never compressed.
+        """
+        ...
+
+    def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
+        """How the compression that started a generation renumbered the
+        elements of a kind.
+
+        Args:
+            kind: An `ElementKind` value.
+            generation: The generation the compression started (1 for the
+                first compression).
+
+        Returns:
+            For each new index, the old index of its element.
+
+        Raises:
+            If the mesh no longer keeps that renumbering.
         """
         ...
 

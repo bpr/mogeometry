@@ -32,12 +32,18 @@ library is about 40,000 lines of C++.
    geometry-central's element numbering), the handles with debug mesh
    tags, navigation, element ranges and navigation iterators, the
    whole-mesh queries (counts, Euler characteristic, genus, components,
-   index maps, `validateConnectivity`), and `MeshData` with growth-only
-   `sync`. *Next:* mesh input and output (OBJ, PLY, OFF, STL; tests then
-   use files), `SimplePolygonMesh`, the mutations and `compress()` with
-   its renumbering log for `sync`, and the construction from a twin
-   list. *Deferred:* the general `SurfaceMesh` (decided: manifold only,
-   for now), `MeshData` arithmetic operators, `RichSurfaceMeshData`.
+   index maps, `validateConnectivity`), `MeshData` and its `sync`, the
+   mutations (all of `ManifoldSurfaceMesh`'s, plus `flip`) and
+   `compress()` with its renumbering log, and mesh files:
+   `SimplePolygonMesh` (OBJ, PLY, STL, OFF in, OBJ out, and its
+   clean-ups except the outward orientation, which needs the ray
+   tracer), `meshio`, and `surface_mesh_factories`, all returning
+   positions as `VertexData[Vector3]` until layer 3's geometry.
+   *Next:* the construction from a twin list (when a user needs it),
+   then layer 3. *Deferred:* `MutationManager` (it moves positions and
+   other geometry along with the mutations: layer 3), the general
+   `SurfaceMesh` (decided: manifold only, for now), `MeshData`
+   arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
    `edge_length_geometry`, `vertex_position_geometry`): edge lengths,

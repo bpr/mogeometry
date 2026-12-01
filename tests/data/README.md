@@ -7,12 +7,17 @@ each with the C++ driver that wrote it:
 | ------------ | -------------------------- | ---------------------------- |
 | `utilities/` | `utilities/reference.cpp`  | `tests/test_utilities.mojo`  |
 | `surface/`   | `surface/reference.cpp`    | `tests/test_surface_mesh.mojo` |
+| `meshio/`    | `meshio/reference.cpp`     | `tests/test_meshio.mojo`     |
+| `mutation/`  | `mutation/reference.cpp`   | `tests/test_mutation.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`). It
 compiles each driver, with any geometry-central sources it needs,
 against the checkout at `$GEOMETRY_CENTRAL_PATH` (default
 `../../c++/geometry-central`). That checkout should be at the commit in
-`NOTICE`; the script prints the commit it used. The `ref` pixi
+`NOTICE`; the script prints the commit it used. geometry-central's PLY
+reader, happly, is a git submodule of it; if the checkout lacks it, the
+script downloads the `happly.h` of the commit geometry-central pins into
+`build/ref/happly/`. The `ref` pixi
 environment provides the compiler and Eigen 3.3.9, the version
 geometry-central's CMake downloads. Drivers are built with
 `-ffp-contract=off`, so every operation rounds as the C++ is written.
@@ -40,3 +45,23 @@ first), up to `end`; and inputs geometry-central must reject, as
 `invalid NAME THREW` and their faces. The driver's header gives the
 layout. It reads two of geometry-central's test meshes from the checkout
 (passed as its argument) and generates the rest.
+
+`meshio/` holds test files in `meshio/files/`, which the driver writes
+(some with geometry-central's OBJ writer, the rest by hand: every PLY
+encoding, ASCII and binary STL, OFF and OBJ variants), and
+`meshio/reference.txt`, one line per file read or clean-up applied, with
+counts and hashes (FNV-1a over 64-bit words) of the faces, the
+coordinates' bit patterns, and the texture coordinates. Hashes keep
+geometry-central's unlicensed test meshes out of this repository: the
+test reads those from the checkout, and skips them if it is not there.
+The driver's header gives the layout.
+
+`mutation/reference.txt` holds scripts: a starting face list, then
+operations (`op NAME ARGS = RESULTS`, or `= threw`) and, between them,
+the mesh's state (counts, capacities, index sizes, and the raw
+connectivity over every index in use, dead elements as -1) and the
+contents of containers made by `op label` (each element's index when
+labeled, -1 for elements made later), up to `end`. The operations and
+their arguments are chosen by the driver, after geometry-central's
+`halfedge_mutation_test.cpp`; the test only replays them. The driver's
+header gives the layout.

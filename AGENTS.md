@@ -27,8 +27,10 @@ depend on MojoDEC; MojoDEC may come to depend on mogeometry.
 Status: the start of layer 1 is ported (`Vector2`, `Vector3`, elementary
 geometry, the scalar helpers of `utilities.h`, `DisjointSets`), and the
 start of layer 2: `ManifoldSurfaceMesh` built from face lists, its
-element handles, navigation and iterators, and `MeshData` containers.
-The reference-data pipeline tests both against geometry-central.
+element handles, navigation and iterators, `MeshData` containers, the
+mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
+out) through `SimplePolygonMesh` and `meshio`. The reference-data pipeline tests all of it against
+geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
 ## Commands
@@ -69,7 +71,9 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 
 - `mogeometry/utilities`: vectors, quaternions, elementary geometry,
   disjoint sets, nearest neighbors, and what meshes and point clouds
-  share: element handles (`element.mojo`) and `MeshData`.
+  share: element handles (`element.mojo`), `MeshData`, and file reading
+  (`scan.mojo`, a byte reader with correctly rounded number parsing;
+  `ply.mojo`, after happly, geometry-central's PLY library).
 - `mogeometry/surface`: meshes, mesh data, geometry, algorithms.
 - `mogeometry/pointcloud`: point clouds.
 - `mogeometry/__init__.mojo` re-exports the public API (add new public
@@ -114,10 +118,12 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 These are from MojoDEC's and molina's experience with the same
 toolchain; their AGENTS.md files have the details and more.
 
-- Write floats as text with `write_float` (MojoDEC's
-  `routines/io/scan.mojo`; copy it here when it is needed), not
-  `String(x)`: Mojo prints some doubles with a digit too few, so they
-  don't read back. Parse integer text with `atol`, not `atof`.
+- Write floats as text with `write_float`
+  (`mogeometry.utilities.scan`, from MojoDEC), not `String(x)`: Mojo
+  prints some doubles with a digit too few, so they don't read back.
+  Parse integer text with `atol`, not `atof`. Parse decimals with
+  `ByteReader.float_()`: Clinger's fast path, then `atof`, which is
+  correctly rounded (it matched C++'s `>> double` on every test file).
 - `assert_almost_equal` has a default `rtol=1e-5` on top of `atol`, so
   every call passes `rtol` explicitly (normally `rtol=0`);
   `tests/run_all.sh` fails on a call without one.
@@ -222,12 +228,17 @@ Record each decision here, with its reason, when it is made.
   `data.sync(mesh)` grows them and applies the pending renumberings. In
   debug builds `data[v]` checks `v`'s tag against the container's, so
   a container not synced after a `compress()` stops the program instead
-  of returning wrong values. (Ported so far: growth, and `sync` raising
-  for another mesh; the renumbering log arrives with `compress()`.)
-  This keeps containers free of an
+  of returning wrong values. This keeps containers free of an
   origin parameter, lets a struct own a mesh together with its data,
   and costs nothing per access in release builds; the price is a
-  `sync` call after a phase of mutation.
+  `sync` call after a phase of mutation. The log is bounded: a mesh
+  keeps its last `DEFAULT_RENUMBERING_HISTORY` (4) renumberings
+  (`set_renumbering_history` changes it), each about 4 bytes per
+  element (24 MB for a 1M-face mesh, a third of its connectivity), so
+  a loop that compresses often doesn't grow without limit; a container
+  more compressions behind than that raises in `sync`. A `compress()`
+  always bumps the generation, even when nothing was deleted, since
+  trimming the face capacity moves the boundary loops' face indices.
 - **The manifold mesh only, for now.** The mesh is geometry-central's
   `ManifoldSurfaceMesh`: implicit twins (`twin(h) = h ^ 1`,
   `edge(h) = h / 2`), no sibling arrays, no runtime twin flag (its
@@ -258,6 +269,12 @@ Record each decision here, with its reason, when it is made.
   of the raw `Int32` arrays on every kernel, once the element ranges
   (`mesh.faces()`, ...) skip their deleted-element check on a compressed
   mesh (it cost 12% on face areas).
+- **File readers return positions, not a geometry.** geometry-central's
+  `readManifoldSurfaceMesh` returns the mesh and a
+  `VertexPositionGeometry`; the geometry classes are layer 3, so
+  `read_manifold_surface_mesh` returns a `MeshWithPositions` (the mesh
+  and a `VertexData[Vector3]`). When the geometry exists, the readers
+  should return it, built from those positions.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -318,5 +335,17 @@ Record each decision here, with its reason, when it is made.
   must match index for index. The driver writes each mesh's face list
   too, so the Mojo test needs no mesh file reader. Test meshes are
   generated (grids, tori, annuli, fans) or geometry-central's CC0
-  assets (`bob_small.ply`); its other assets carry no license, so they
-  are not copied.
+  assets (`tests/meshes/`: `bob_small.ply`, `spot.ply`); its other
+  assets carry no license, so they are not copied.
+- Mutation reference data (`tests/data/mutation/`) is scripts of
+  mutations with geometry-central's result for each and its raw arrays
+  (dead elements included) and container contents after them; the test
+  replays each script and compares exactly. Where geometry-central is
+  wrong (see `manifold_surface_mesh`'s doc string), the driver records
+  a recount or skips the script, and Mojo-only tests cover the port.
+- Mesh file reference data (`tests/data/meshio/`) is hashes of what
+  geometry-central read (faces, coordinate bit patterns, texture
+  coordinates), so the port must read the same doubles. The test files
+  the driver writes are committed with it; geometry-central's own test
+  meshes are read from its checkout (`$GEOMETRY_CENTRAL_PATH`) and
+  skipped with a note when it is not there.

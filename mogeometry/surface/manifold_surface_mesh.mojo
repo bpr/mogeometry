@@ -2,8 +2,9 @@
 # mogeometry: geometry processing on surface meshes and point clouds in Mojo.
 # Ported from geometry-central's include/geometrycentral/surface/
 # surface_mesh.h and .ipp, manifold_surface_mesh.h, halfedge_element_types.ipp
-# (the navigation), src/surface/surface_mesh.cpp, and
-# src/surface/manifold_surface_mesh.cpp (commit 019669d, MIT License,
+# (the navigation), src/surface/surface_mesh.cpp (with the element
+# allocation, deletion, flip, and compress), and
+# src/surface/manifold_surface_mesh.cpp (the mutations) (commit 019669d, MIT License,
 # Copyright (c) 2017-2019 Nicholas Sharp and the geometry-central
 # contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
@@ -43,11 +44,44 @@ Differences from geometry-central:
   than 2^31 halfedges.
 - Invalid input raises (geometry-central throws from `GC_SAFETY_ASSERT`,
   or skips the check when built with `NGC_SAFETY_CHECKS`).
-- Not yet ported: the mutations (`flip`, `splitEdgeTriangular`,
-  `collapseEdgeTriangular`, ...), `compress()`, the construction from a
-  twin list, `getVertexManifoldStatus` and the other constant status
-  queries, and conversion to a general mesh.
+
+Mutations (`flip`, `split_edge_triangular`, `collapse_edge_triangular`,
+`insert_vertex`, `remove_vertex`, ...) never renumber: new elements go
+at the end and deleted ones are marked dead, so handles stay valid, and
+containers catch up with `data.sync(mesh)`. `compress()` renumbers
+densely; it bumps the mesh's generation (handles from before then fail
+the debug checks) and logs the renumbering for `sync`. New elements are
+numbered exactly as geometry-central numbers them. A mutating loop must
+not iterate the mesh it changes: collect the handles first.
+
+Differences in the mutations:
+
+- geometry-central's `separateEdge` steps around a vertex by
+  `next().next()`, and its `removeFaceAlongBoundary` fixes up one vertex
+  of the removed face; both are right only for triangles (on other
+  faces the first never returns). Here both handle any polygon, and
+  agree with it on triangles.
+- Those two also leave geometry-central's interior halfedge count (and
+  `nCorners`) off by the halfedges that move to the boundary; here the
+  count stays right.
+- After `compress()`, geometry-central gives `BoundaryLoopData` the
+  loops' renumbering backward, so with two or more loops their values
+  are reversed; here each value stays with its loop.
+- `connect_vertices`, `insert_vertex`, and `triangulate` raise in a
+  boundary loop; `separate_edge` raises (as geometry-central throws)
+  when both ends are on the boundary.
+- `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
+  renumberings (`set_renumbering_history`): geometry-central's containers
+  are permuted by callbacks instead.
+- A mutation that would outgrow `MESH_INDEX` raises.
+- Not yet ported: the construction from a twin list,
+  `getVertexManifoldStatus` and the other constant status queries, the
+  no-op `separateNonmanifoldEdges`, `separateNonmanifoldVertices`, and
+  `greedilyOrientFaces`, `MutationManager` (it needs the geometry), and
+  conversion to a general mesh.
 """
+
+from std.collections import Set
 
 from mogeometry.surface.halfedge_element_types import (
     BoundaryLoop,
@@ -112,6 +146,87 @@ def _fnv1a(hash: UInt64, x: Int) -> UInt64:
 def _c_div2(x: Int) -> Int:
     """`x / 2` rounded toward zero, as C++ divides `int`s."""
     return x // 2 if x >= 0 else -((-x) // 2)
+
+
+comptime DEFAULT_RENUMBERING_HISTORY = 4
+"""How many `compress()` renumberings a mesh keeps for `MeshData.sync`,
+unless `set_renumbering_history` changes it."""
+
+
+struct _Renumbering(Copyable, Movable):
+    """How one `compress()` renumbered each kind of element."""
+
+    var generation: Int
+    """The generation the compression started."""
+    var maps: List[List[_Index]]
+    """For each `ElementKind` (corners use the halfedges' entry), the old
+    index of each new index; empty when the kind was not renumbered."""
+    var sizes: List[Int]
+    """For each `ElementKind`, the number of elements after."""
+
+    def __init__(out self, generation: Int):
+        self.generation = generation
+        self.maps = List[List[_Index]]()
+        self.sizes = List[Int]()
+        for _ in range(ElementKind.BOUNDARY_LOOP + 1):
+            self.maps.append(List[_Index]())
+            self.sizes.append(0)
+
+    def set(mut self, kind: Int, new_to_old: List[Int]):
+        """Records a kind's map, or nothing if it is the identity."""
+        self.sizes[kind] = len(new_to_old)
+        var identity = True
+        for i in range(len(new_to_old)):
+            if new_to_old[i] != i:
+                identity = False
+                break
+        if identity:
+            return
+        var m = List[_Index](capacity=len(new_to_old))
+        for i in new_to_old:
+            m.append(_Index(i))
+        self.maps[kind] = m^
+
+
+def _permuted(arr: List[_Index], new_to_old: List[Int]) -> List[_Index]:
+    """`arr` reordered: entry `i` of the result is `arr[new_to_old[i]]`."""
+    var out = List[_Index](capacity=len(new_to_old))
+    for i in new_to_old:
+        out.append(arr[i])
+    return out^
+
+
+def _renumber(mut arr: List[_Index], old_to_new: List[Int]):
+    """Replaces each index in `arr` by its new index (`INVALID_IND` stays)."""
+    for i in range(len(arr)):
+        var x = Int(arr[i])
+        if x != INVALID_IND:
+            arr[i] = _Index(old_to_new[x])
+
+
+def _grow(mut arr: List[_Index], n: Int):
+    """Extends `arr` to length `n` with `INVALID_IND`."""
+    while len(arr) < n:
+        arr.append(_Index(INVALID_IND))
+
+
+struct SeparatedEdge(ImplicitlyCopyable, Movable):
+    """The two halfedges along an edge cut by `separate_edge`."""
+
+    var halfedge: Halfedge
+    """The one where the edge's halfedge was."""
+    var twin: Halfedge
+    """The one where its twin was."""
+
+    def __init__(out self, halfedge: Halfedge, twin: Halfedge):
+        """The pair.
+
+        Args:
+            halfedge: The one where the edge's halfedge was.
+            twin: The one where its twin was.
+        """
+        self.halfedge = halfedge
+        self.twin = twin
 
 
 struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
@@ -181,6 +296,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     var _tag: Int
     """`MeshTag.make(_id, _generation)`, which handles carry in debug
     builds."""
+    var _renumberings: List[_Renumbering]
+    """The last renumberings `compress()` made, oldest first."""
+    var _renumbering_history: Int
+    """How many renumberings to keep."""
 
     # ===------------------------------------------------------------------=== #
     # Construction
@@ -467,6 +586,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._id = MeshTag.id_from_hash(hash)
         self._generation = 0
         self._tag = MeshTag.make(self._id, self._generation)
+        self._renumberings = List[_Renumbering]()
+        self._renumbering_history = DEFAULT_RENUMBERING_HISTORY
 
     # ===------------------------------------------------------------------=== #
     # Element counts, capacities, and index sizes
@@ -688,6 +809,84 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             The tag.
         """
         return self._tag
+
+    def mesh_generation(self) -> Int:
+        """How many times the mesh has been compressed (and renumbered).
+
+        Returns:
+            The generation, 0 for a mesh never compressed.
+        """
+        return self._generation
+
+    def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
+        """How the `compress()` that started a generation renumbered the
+        elements of a kind (what `MeshData.sync` applies).
+
+        Args:
+            kind: An `ElementKind` value.
+            generation: The generation the compression started (1 for the
+                first).
+
+        Returns:
+            For each new index, the old index of its element.
+
+        Raises:
+            If the mesh no longer keeps that renumbering (see
+            `set_renumbering_history`) or has not reached that generation.
+        """
+        var k = ElementKind.HALFEDGE if kind == ElementKind.CORNER else kind
+        for ref r in self._renumberings:
+            if r.generation == generation:
+                var out = List[Int](capacity=r.sizes[k])
+                if len(r.maps[k]) == 0:
+                    for i in range(r.sizes[k]):
+                        out.append(i)
+                else:
+                    for i in r.maps[k]:
+                        out.append(Int(i))
+                return out^
+        raise Error(
+            String(
+                "ManifoldSurfaceMesh: no renumbering for generation ",
+                generation,
+                " (the mesh is at generation ",
+                self._generation,
+                " and keeps the last ",
+                self._renumbering_history,
+                "; sync containers before compressing again, or raise",
+                " set_renumbering_history)",
+            )
+        )
+
+    def set_renumbering_history(mut self, n: Int):
+        """Sets how many `compress()` renumberings the mesh keeps, so that
+        a container not synced since then can still catch up (default
+        `DEFAULT_RENUMBERING_HISTORY`). Each costs about four bytes per
+        element; 0 means a container must be synced before the mesh is
+        compressed, or it can no longer be.
+
+        Args:
+            n: The number to keep (at least 0).
+        """
+        self._renumbering_history = max(n, 0)
+        self._trim_renumberings()
+
+    def _trim_renumberings(mut self):
+        var extra = len(self._renumberings) - self._renumbering_history
+        if extra > 0:
+            var kept = List[_Renumbering]()
+            for i in range(extra, len(self._renumberings)):
+                kept.append(self._renumberings[i].copy())
+            self._renumberings = kept^
+
+    def modification_tick(self) -> Int:
+        """A count that changes whenever the mesh does (geometry-central's
+        `modificationTick`, which is protected there).
+
+        Returns:
+            The count.
+        """
+        return self._modification_tick
 
     @always_inline
     def _index_size[kind: Int](self) -> Int:
@@ -2116,6 +2315,1067 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             " boundary components. ",
             sep="",
         )
+
+    # ===------------------------------------------------------------------=== #
+    # Mutation
+    # ===------------------------------------------------------------------=== #
+
+    def flip(mut self, e: Edge, prevent_self_edges: Bool = True) -> Bool:
+        """Flips an edge between two triangles: it then joins the two
+        vertices opposite it. Its halfedges are kept (rotated), so `e`
+        stays valid.
+
+        Args:
+            e: The edge.
+            prevent_self_edges: Refuse when the opposite vertices are
+                already joined by an edge (the flip would duplicate it).
+
+        Returns:
+            Whether the edge was flipped: false on the boundary, beside a
+            face that is not a triangle, at a vertex of degree one, or (with
+            `prevent_self_edges`) when the new edge would duplicate one.
+        """
+        if self.is_boundary(e):
+            return False
+        var ha1 = self.halfedge(e)
+        var ha2 = self.next(ha1)
+        var ha3 = self.next(ha2)
+        if self.next(ha3) != ha1:
+            return False  # not a triangle
+        var hb1 = self.twin(ha1)
+        var hb2 = self.next(hb1)
+        var hb3 = self.next(hb2)
+        if self.next(hb3) != hb1:
+            return False  # not a triangle
+        if ha2 == hb1 or hb2 == ha1:
+            return False  # incident on a degree-one vertex
+
+        var va = self.vertex(ha1)
+        var vb = self.vertex(hb1)
+        var vc = self.vertex(ha3)
+        var vd = self.vertex(hb3)
+        if prevent_self_edges:
+            for v in self.adjacent_vertices(vc):
+                if v == vd:
+                    return False
+        var fa = self.face(ha1)
+        var fb = self.face(hb1)
+
+        if self.halfedge(va) == ha1:
+            self._set_halfedge(va, hb2)
+        if self.halfedge(vb) == hb1:
+            self._set_halfedge(vb, ha2)
+        self._set_halfedge(fa, ha1)
+        self._set_halfedge(fb, hb1)
+        self._set_next(ha1, hb3)
+        self._set_next(hb3, ha2)
+        self._set_next(ha2, ha1)
+        self._set_next(hb1, ha3)
+        self._set_next(ha3, hb2)
+        self._set_next(hb2, hb1)
+        self._set_vertex(ha1, vc)
+        self._set_vertex(hb1, vd)
+        self._set_face(ha3, fb)
+        self._set_face(hb3, fa)
+        self._modification_tick += 1
+        return True
+
+    def insert_vertex_along_edge(mut self, e: Edge) raises -> Halfedge:
+        """Adds a vertex in the middle of an edge, raising the degree of
+        the faces beside it. The edge becomes the half from the new vertex
+        to its old second vertex; the other half is a new edge.
+
+        Args:
+            e: The edge.
+
+        Returns:
+            `halfedge(e)`, which now leaves the new vertex.
+
+        Raises:
+            If the mesh would outgrow `MESH_INDEX`.
+        """
+        var is_boundary = self.is_boundary(e)
+        var new_v = self._new_vertex()
+        var he_a_new = self._new_edge_triple(is_boundary)
+        var he_b_new = self.twin(he_a_new)
+
+        var he_a_center = self.halfedge(e)
+        var he_b_center = self.twin(he_a_center)
+        var he_b_next = self.next(he_b_center)
+        var he_a_prev = self.prev_orbit_face(he_a_center)
+        var f_a = self.face(he_a_center)
+        var f_b = self.face(he_b_center)
+        var old_v_bottom = self.vertex(he_a_center)
+
+        self._set_halfedge(new_v, he_a_center)
+        self._set_next(he_a_new, he_a_center)
+        self._set_vertex(he_a_new, old_v_bottom)
+        self._set_face(he_a_new, f_a)
+        self._set_next(he_b_new, he_b_next)
+        self._set_vertex(he_b_new, new_v)
+        self._set_face(he_b_new, f_b)
+        self._set_next(he_b_center, he_b_new)
+        self._set_next(he_a_prev, he_a_new)
+        self._set_vertex(he_a_center, new_v)
+        # only if we broke it, to keep the boundary convention
+        if self.halfedge(old_v_bottom) == he_a_center:
+            self._set_halfedge(old_v_bottom, he_a_new)
+        self._modification_tick += 1
+        return he_a_center
+
+    def split_edge_triangular(mut self, e: Edge) raises -> Halfedge:
+        """Splits an edge at a new vertex, and each triangle beside it into
+        two.
+
+        Args:
+            e: An edge whose faces are triangles.
+
+        Returns:
+            The halfedge leaving the new vertex along the old edge, in the
+            direction of `halfedge(e)`.
+
+        Raises:
+            If a face beside `e` is not a triangle, or the mesh would
+            outgrow `MESH_INDEX`.
+        """
+        if not self.is_triangle(self.face(self.halfedge(e))):
+            raise Error("split_edge_triangular: requires triangular faces")
+        if not self.is_boundary(e) and not self.is_triangle(
+            self.face(self.twin(self.halfedge(e)))
+        ):
+            raise Error("split_edge_triangular: requires triangular faces")
+        var he = self.insert_vertex_along_edge(e)
+        _ = self.connect_vertices(he, self.next(self.next(he)))
+        if self.is_interior(self.twin(he)):
+            var he_first = self.next(self.twin(he))
+            _ = self.connect_vertices(he_first, self.next(self.next(he_first)))
+        self._modification_tick += 1
+        return he
+
+    def connect_vertices(
+        mut self, he_a: Halfedge, he_b: Halfedge
+    ) raises -> Halfedge:
+        """Splits a face in two with a new edge from `vertex(he_a)` to
+        `vertex(he_b)`.
+
+        Args:
+            he_a: A halfedge of the face.
+            he_b: Another, not next to `he_a`.
+
+        Returns:
+            The new halfedge leaving `vertex(he_a)`; its twin's face is the
+            new face (the one containing `he_a`).
+
+        Raises:
+            If the halfedges are in different faces or a boundary loop, are
+            the same or adjacent, or the mesh would outgrow `MESH_INDEX`.
+        """
+        var he_a_prev = self.prev_orbit_vertex(he_a)
+        var he_b_prev = self.prev_orbit_vertex(he_b)
+        var v_a = self.vertex(he_a)
+        var v_b = self.vertex(he_b)
+        var f_a = self.face(he_a)
+        if f_a != self.face(he_b):
+            raise Error("connect_vertices: must lie in same face")
+        if self.is_boundary_loop(f_a):
+            raise Error("connect_vertices: must lie in a face, not a boundary")
+        if he_a == he_b_prev or he_a_prev == he_b:
+            raise Error("connect_vertices: must not be adjacent")
+        if he_a == he_b:
+            raise Error(
+                "connect_vertices: cannot connect vertex to itself inside face"
+            )
+
+        var he_a_new = self._new_edge_triple(False)
+        var he_b_new = self.twin(he_a_new)
+        var f_b = self._new_face()
+
+        self._set_halfedge(f_a, he_a_new)
+        self._set_halfedge(f_b, he_b_new)
+        self._set_next(he_a_new, he_b)
+        self._set_vertex(he_a_new, v_a)
+        self._set_face(he_a_new, f_a)
+        self._set_next(he_b_new, he_a)
+        self._set_vertex(he_b_new, v_b)
+        self._set_face(he_b_new, f_b)
+        self._set_next(he_a_prev, he_a_new)
+        self._set_next(he_b_prev, he_b_new)
+        var cur = he_a
+        while cur != he_b_new:
+            self._set_face(cur, f_b)
+            cur = self.next(cur)
+        self._modification_tick += 1
+        return he_a_new
+
+    def separate_edge(mut self, e: Edge) raises -> SeparatedEdge:
+        """Cuts the mesh along an interior edge, leaving two boundary edges
+        where it was: a new boundary loop if neither end is on the
+        boundary, or a new copy of the boundary end if one is.
+
+        Args:
+            e: An edge not on the boundary.
+
+        Returns:
+            The halfedges along the cut, where `halfedge(e)` and its twin
+            were (each interior, with an exterior twin).
+
+        Raises:
+            If `e` is on the boundary, both its ends are (not implemented,
+            as in geometry-central), or the mesh would outgrow
+            `MESH_INDEX`.
+        """
+        if self.is_boundary(e):
+            raise Error("separate_edge: tried to separate boundary edge")
+        var he = self.halfedge(e)
+        var v_a = self.vertex(he)
+        var v_a_boundary = self.is_boundary(v_a)
+        var v_b = self.vertex(self.twin(he))
+        var v_b_boundary = self.is_boundary(v_b)
+        if v_a_boundary and v_b_boundary:
+            # geometry-central: merging boundary loops or splitting off a
+            # component is not implemented
+            raise Error(
+                "separate_edge: not implemented for an edge between two"
+                " boundary vertices"
+            )
+        # swap so that vertex(he) is the boundary one, if one is
+        var swap_ab = False
+        if v_b_boundary and not v_a_boundary:
+            swap_ab = True
+            he = self.twin(he)
+            swap(v_a, v_b)
+            swap(v_a_boundary, v_b_boundary)
+
+        var he_t = self.twin(he)
+        var he_t_next = self.next(he_t)
+        var he_t_prev = self.prev_orbit_face(he_t)
+        var f_b = self.face(he_t)
+
+        if not v_a_boundary:
+            # == A new two-sided boundary loop
+            var he_n1 = self._new_edge_triple(True)
+            var he_n2 = self.twin(he_n1)
+            var bl = self._new_boundary_loop()
+            # he_t moves from a face to the boundary loop
+            self._n_interior_halfedges_count -= 1
+
+            self._set_next(he_t, he_n2)
+            self._set_next(he_n2, he_t)
+            self._set_next(he_n1, he_t_next)
+            self._set_next(he_t_prev, he_n1)
+            self._set_vertex(he_n1, v_b)
+            self._set_vertex(he_n2, v_a)
+            self._set_face(he_t, bl)
+            self._set_face(he_n1, f_b)
+            self._set_face(he_n2, bl)
+            self._set_halfedge(f_b, he_n1)
+            self._set_halfedge(bl, he_t)
+            self._set_halfedge(v_a, he)
+            self._set_halfedge(v_b, he_n1)
+            self._modification_tick += 1
+            return SeparatedEdge(he, he_n1)
+
+        # == v_a on the boundary: a new copy of it, on its boundary loop
+        var he_b = self.twin(self.halfedge(v_a))
+        var he_bn = self.next(he_b)
+        var bl_face = self.face(he_b)
+
+        var he_n1 = self._new_edge_triple(True)
+        var he_n2 = self.twin(he_n1)
+        var v_n = self._new_vertex()
+        self._n_interior_halfedges_count -= 1  # he_t joins the boundary
+
+        self._set_next(he_t, he_bn)
+        self._set_next(he_n2, he_t)
+        self._set_next(he_n1, he_t_next)
+        self._set_next(he_t_prev, he_n1)
+        self._set_next(he_b, he_n2)
+        self._set_vertex(he_n1, v_b)
+        self._set_vertex(he_n2, v_a)
+        var cur = he
+        while True:  # the halfedges leaving the new vertex
+            self._set_vertex(cur, v_n)
+            # geometry-central steps by next(next(cur)), for triangles
+            cur = self.twin(self.prev_orbit_face(cur))
+            if cur == he_bn:
+                break
+        self._set_vertex(cur, v_n)
+        self._set_face(he_t, bl_face)
+        self._set_face(he_n1, f_b)
+        self._set_face(he_n2, bl_face)
+        self._set_halfedge(f_b, he_n1)
+        self._set_halfedge(v_b, he_n1)
+        self._set_halfedge(v_n, he)
+        _ = self._ensure_edge_has_interior_halfedge(self.edge(he))
+
+        var first = self.halfedge(self.edge(he))
+        var second = he_n1
+        if swap_ab:
+            swap(first, second)
+        self._modification_tick += 1
+        return SeparatedEdge(first, second)
+
+    def switch_halfedge_sides(mut self, e: Edge) -> Halfedge:
+        """Mirrors an edge: its two halfedges trade places (faces, ends,
+        and neighbors), so `halfedge(e)` lies on the other side.
+
+        Args:
+            e: The edge.
+
+        Returns:
+            `halfedge(e)`.
+        """
+        var he = self.halfedge(e)
+        var he_n = self.next(he)
+        var he_p = self.prev_orbit_vertex(he)
+        var he_t = self.twin(he)
+        var he_tn = self.next(he_t)
+        var he_tp = self.prev_orbit_vertex(he_t)
+        var f_a = self.face(he)  # might be a boundary loop
+        var f_b = self.face(he_t)  # might be a boundary loop
+        var v_a = self.vertex(he)
+        var v_b = self.vertex(he_t)
+
+        self._set_next(he, he_tn)
+        self._set_next(he_tp, he)
+        self._set_next(he_t, he_n)
+        self._set_next(he_p, he_t)
+        self._set_face(he, f_b)
+        self._set_face(he_t, f_a)
+        self._set_vertex(he, v_b)
+        self._set_vertex(he_t, v_a)
+        self._set_halfedge(f_b, he)
+        self._set_halfedge(f_a, he_t)
+        if self.is_boundary_loop(f_a) or self.halfedge(v_b) == he_t:
+            self._set_halfedge(v_b, he)
+        if self.is_boundary_loop(f_b) or self.halfedge(v_a) == he:
+            self._set_halfedge(v_a, he_t)
+        self._modification_tick += 1
+        return self.halfedge(e)
+
+    def insert_vertex(mut self, f: Face) raises -> Vertex:
+        """Adds a vertex inside a face and joins it to each corner, making
+        a fan of triangles (the first reuses `f`).
+
+        Args:
+            f: A face.
+
+        Returns:
+            The new vertex.
+
+        Raises:
+            If `f` is a boundary loop, or the mesh would outgrow
+            `MESH_INDEX`.
+        """
+        if self.is_boundary_loop(f):
+            raise Error("insert_vertex: cannot insert in a boundary loop")
+        var center = self._new_vertex()
+        var d = self.degree(f)
+
+        # all the new elements first, then hook them up
+        var inner_faces = List[Face](capacity=d)
+        var leading = List[Halfedge](length=d, fill=Halfedge())
+        var trailing = List[Halfedge](length=d, fill=Halfedge())
+        for i in range(d):
+            if i == 0:
+                inner_faces.append(f)
+            else:
+                inner_faces.append(self._new_face())
+            var new_he = self._new_edge_triple(False)
+            leading[i] = new_he  # points toward the center
+            trailing[(i + 1) % d] = self.twin(new_he)
+        # before pointers start breaking
+        var sides = List[Halfedge](capacity=d)
+        for h in self.adjacent_halfedges(f):
+            sides.append(h)
+
+        for i in range(d):
+            var fi = inner_faces[i]
+            var lead = leading[i]
+            var trail = trailing[i]
+            var side = sides[i]
+            self._set_halfedge(fi, side)
+            self._set_next(lead, trail)
+            self._set_vertex(lead, self.vertex(self.next(side)))
+            self._set_face(lead, fi)
+            self._set_next(trail, side)
+            self._set_vertex(trail, center)
+            self._set_face(trail, fi)
+            self._set_next(side, lead)
+            self._set_face(side, fi)
+        self._set_halfedge(center, trailing[0])
+        self._modification_tick += 1
+        return center
+
+    def collapse_edge_triangular(mut self, e: Edge) raises -> Vertex:
+        """Collapses an edge between triangles to a point, removing the
+        triangles beside it. One end survives; it does not move (positions
+        are the caller's to update).
+
+        Args:
+            e: An edge whose faces are triangles.
+
+        Returns:
+            The surviving vertex, or the null `Vertex()` if the collapse
+            would make the mesh nonmanifold (a "pinch": the ends share a
+            neighbor other than across the triangles at `e`, or a boundary
+            edge whose other side is a lone triangle), or both ends of an
+            interior edge are on the boundary.
+
+        Raises:
+            If a face beside `e` is not a triangle, or the vertex to remove
+            is interior with degree less than 3.
+        """
+        if not self.is_triangle(self.face(self.halfedge(e))):
+            raise Error(
+                "collapse_edge_triangular: neighborhood must be triangular"
+            )
+        if not self.is_boundary(e) and not self.is_triangle(
+            self.face(self.twin(self.halfedge(e)))
+        ):
+            raise Error(
+                "collapse_edge_triangular: neighborhood must be triangular"
+            )
+
+        if self.is_boundary(e):
+            var he_a0 = self.halfedge(e)
+            var edge = e
+            if self.degree(self.vertex(he_a0)) == 2:
+                he_a0 = self.next(self.next(he_a0))
+                edge = self.edge(he_a0)
+            # part of a 'pinch' triangle?
+            if self.next(self.next(self.next(self.twin(he_a0)))) == self.twin(
+                he_a0
+            ):
+                return Vertex()
+            if self._collapse_pinches(he_a0):
+                return Vertex()
+
+            var he_a1 = self.next(he_a0)
+            var he_a2 = self.next(he_a1)
+            var he_c2 = self.twin(he_a2)
+            var he_c0 = self.next(he_c2)
+            var he_c1 = self.next(he_c0)
+            var f_a = self.face(he_a0)
+            var f_c = self.face(he_c0)
+            var v_a = self.vertex(he_a0)
+            var v_b = self.vertex(he_a1)
+            var v_c = self.vertex(he_c0)
+
+            var he_b0 = self.twin(he_a0)
+            var he_b0_prev = Halfedge()
+            for h in self.incoming_halfedges(v_b):
+                if not self.is_interior(h):
+                    he_b0_prev = h
+                    break
+            var he_b0_next = self.next(he_b0)
+            var f_b = self.face(he_b0)  # the boundary loop
+
+            var reassign = List[Halfedge]()
+            for h in self.outgoing_halfedges(v_a):
+                reassign.append(h)
+            for h in reassign:
+                self._set_vertex(h, v_b)
+            self._set_next(he_c1, he_a1)
+            self._set_next(he_a1, he_c0)
+            self._set_next(he_b0_prev, he_b0_next)
+            self._set_face(he_a1, f_c)
+            if not self.is_boundary(v_c):
+                self._set_halfedge(v_c, he_c0)
+            self._set_halfedge(f_c, he_c0)
+            self._set_halfedge(f_b, he_b0_next)
+
+            self._delete_edge_bundle(edge)
+            self._delete_edge_bundle(self.edge(he_a2))
+            self._delete_vertex(v_a)
+            self._delete_face(f_a)
+            return v_b
+
+        var he_a0 = self.halfedge(e)
+        if self.is_boundary(self.vertex(he_a0)) and self.is_boundary(
+            self.vertex(self.twin(he_a0))
+        ):
+            return Vertex()
+        if self.is_boundary(self.vertex(he_a0)):
+            he_a0 = self.twin(he_a0)
+        if self._collapse_pinches(he_a0):
+            return Vertex()
+
+        var degree = self.degree(self.vertex(he_a0))
+        if degree < 3:
+            raise Error(
+                "collapse_edge_triangular: collapsing interior vertices with"
+                " degree < 3 is not supported"
+            )
+        var he_a1 = self.next(he_a0)
+        var he_a2 = self.next(he_a1)
+        var he_b0 = self.twin(he_a0)
+        var he_b1 = self.next(he_b0)
+        var he_b2 = self.next(he_b1)
+        var he_c2 = self.twin(he_a2)
+        var he_c0 = self.next(he_c2)
+        var he_c1 = self.next(he_c0)
+        var f_a = self.face(he_a0)
+        var f_b = self.face(he_b0)
+        var f_c = self.face(he_c0)
+        var v_a = self.vertex(he_a0)
+        var v_b = self.vertex(he_b0)
+        var v_c = self.vertex(he_c0)
+
+        if degree > 3:
+            var he_d1 = self.twin(he_b1)
+            var he_d2 = self.next(he_d1)
+            var he_d0 = self.next(he_d2)
+            var f_d = self.face(he_d0)
+            var v_d = self.vertex(he_d1)
+
+            var reassign = List[Halfedge]()
+            for h in self.outgoing_halfedges(v_a):
+                reassign.append(h)
+            for h in reassign:
+                self._set_vertex(h, v_b)
+            self._set_next(he_d0, he_b2)
+            self._set_next(he_b2, he_d2)
+            self._set_next(he_c1, he_a1)
+            self._set_next(he_a1, he_c0)
+            self._set_face(he_b2, f_d)
+            self._set_face(he_a1, f_c)
+            self._set_halfedge(f_c, he_c0)
+            self._set_halfedge(f_d, he_d0)
+            # a boundary vertex keeps its boundary halfedge
+            if not self.is_boundary(v_b):
+                self._set_halfedge(v_b, he_a1)
+            if not self.is_boundary(v_c):
+                self._set_halfedge(v_c, he_c0)
+            if not self.is_boundary(v_d):
+                self._set_halfedge(v_d, he_b2)
+        else:
+            # degree 3: the three triangles at v_a merge into one
+            var v_d = self.vertex(he_c1)
+            self._set_next(he_a1, he_c0)
+            self._set_next(he_c0, he_b2)
+            self._set_next(he_b2, he_a1)
+            self._set_face(he_b2, f_c)
+            self._set_face(he_a1, f_c)
+            self._set_halfedge(f_c, he_c0)
+            if not self.is_boundary(v_b):
+                self._set_halfedge(v_b, he_a1)
+            if not self.is_boundary(v_c):
+                self._set_halfedge(v_c, he_c0)
+            if not self.is_boundary(v_d):
+                self._set_halfedge(v_d, he_b2)
+
+        self._delete_edge_bundle(self.edge(he_a0))
+        self._delete_edge_bundle(self.edge(he_b1))
+        self._delete_edge_bundle(self.edge(he_a2))
+        self._delete_vertex(v_a)
+        self._delete_face(f_a)
+        self._delete_face(f_b)
+        return v_b
+
+    def _collapse_pinches(self, he_a0: Halfedge) -> Bool:
+        """Whether collapsing `he_a0`'s edge would pinch the mesh: a path
+        of two edges from its tip back to its tail, other than around a
+        face beside it."""
+        var v_a = self.vertex(he_a0)
+        for he1 in self.outgoing_halfedges(self.tip_vertex(he_a0)):
+            for he2 in self.outgoing_halfedges(self.tip_vertex(he1)):
+                var around_a = self.next(he_a0) == he1 and self.next(he1) == he2
+                var around_b = (
+                    self.twin(self.next(self.twin(he1))) == he_a0
+                    and self.twin(self.next(self.twin(he2))) == he1
+                )
+                if not around_a and not around_b:
+                    if self.tip_vertex(he2) == v_a:
+                        return True
+        return False
+
+    def remove_edge(mut self, e: Edge) raises -> Face:
+        """Removes an interior edge, merging the two faces beside it.
+
+        Args:
+            e: An edge not on the boundary.
+
+        Returns:
+            The merged face (the one `halfedge(e)` was in), or the null
+            `Face()` if `e` has the same face on both sides or appears
+            twice around them.
+
+        Raises:
+            If `e` is on the boundary (not implemented, as in
+            geometry-central).
+        """
+        if self.is_boundary(e):
+            raise Error("remove_edge: not implemented for a boundary edge")
+        var to_remove = List[Halfedge]()
+        to_remove.append(self.halfedge(e))
+        to_remove.append(self.twin(self.halfedge(e)))
+        var ring = List[Halfedge]()
+        for start in to_remove:
+            var h = self.next(start)
+            while h != start:
+                # the ring must not contain e again
+                if self.edge(h) == e:
+                    return Face()
+                ring.append(h)
+                h = self.next(h)
+        if self.face(to_remove[0]) == self.face(to_remove[1]):
+            return Face()
+        var keep = self.face(to_remove[0])
+
+        var src = self.vertex(self.halfedge(e))
+        var dst = self.vertex(self.twin(self.halfedge(e)))
+        var alt_src = self.next(self.twin(self.halfedge(e)))
+        var alt_dst = self.next(self.halfedge(e))
+        var n = len(ring)
+        for i in range(n):
+            self._set_next(ring[i], ring[(i + 1) % n])
+            self._set_face(ring[i], keep)
+        # only if needed, to keep boundary halfedges
+        if self.edge(self.halfedge(src)) == e:
+            self._set_halfedge(src, alt_src)
+        if self.edge(self.halfedge(dst)) == e:
+            self._set_halfedge(dst, alt_dst)
+        self._set_halfedge(keep, ring[0])
+
+        self._delete_face(self.face(to_remove[1]))
+        self._delete_edge_bundle(e)
+        self._modification_tick += 1
+        return keep
+
+    def remove_face_along_boundary(mut self, f: Face) raises -> Bool:
+        """Removes a face with exactly one boundary edge, which joins the
+        boundary loop.
+
+        Args:
+            f: A face on the boundary.
+
+        Returns:
+            Whether the face was removed: false if a vertex not on its
+            boundary edge is on the boundary too, or if it has
+            more than one boundary edge (an "ear" or a lone face; not
+            implemented, as in geometry-central).
+
+        Raises:
+            If `f` has no boundary edge.
+        """
+        var he_b = Halfedge()
+        var b_count = 0
+        for h in self.adjacent_halfedges(f):
+            if not self.is_interior(self.twin(h)):
+                b_count += 1
+                he_b = h
+        if b_count == 0:
+            raise Error(
+                "remove_face_along_boundary: called on non-boundary face"
+            )
+        if b_count > 1:
+            return False
+
+        var he_b_next = self.next(he_b)
+        var he_b_prev = self.prev_orbit_face(he_b)
+        var he_t = self.twin(he_b)
+        var he_t_next = self.next(he_t)
+        var he_t_prev = self.prev_orbit_vertex(he_t)
+        var b_loop = self.face(he_t)
+        # the vertices not on the boundary edge must be interior, or they
+        # would become hourglasses (geometry-central checks only the tail
+        # of he_b_prev, which is all of them in a triangle)
+        var middle = List[Vertex]()
+        var h = self.next(he_b_next)
+        while h != he_b:
+            middle.append(self.vertex(h))
+            h = self.next(h)
+        for v in middle:
+            if self.is_boundary(v):
+                return False
+
+        var d = 0
+        for h in self.adjacent_halfedges(f):
+            self._set_face(h, b_loop)
+            d += 1
+        # f's halfedges leave its face (geometry-central forgets this, so
+        # its interior halfedge count drifts)
+        self._n_interior_halfedges_count -= d
+        self._set_next(he_b_prev, he_t_next)
+        self._set_next(he_t_prev, he_b_next)
+        self._set_halfedge(self.vertex(he_t_next), self.twin(he_b_prev))
+        for v in middle:
+            self._ensure_vertex_has_boundary_halfedge(v)
+        self._set_halfedge(b_loop, he_t_next)
+        var cur = he_b_next
+        while True:
+            var nxt = self.next(cur)
+            _ = self._ensure_edge_has_interior_halfedge(self.edge(cur))
+            cur = nxt
+            if cur == he_t_next:
+                break
+        self._delete_face(f)
+        self._delete_edge_bundle(self.edge(he_b))
+        self._modification_tick += 1
+        return True
+
+    def remove_vertex(mut self, v: Vertex) raises -> Face:
+        """Removes an interior vertex and its edges, merging the faces
+        around it into one.
+
+        Args:
+            v: A vertex not on the boundary.
+
+        Returns:
+            The merged face, or the null `Face()` if the faces around `v`
+            share an edge or a vertex other than `v` (removing it would
+            not leave a simple face).
+
+        Raises:
+            If `v` is on the boundary (not implemented, as in
+            geometry-central).
+        """
+        if self.is_boundary(v):
+            raise Error("remove_vertex: not implemented for a boundary vertex")
+        # edges and vertices around v must be distinct
+        var unique_edges = Set[Int]()
+        var unique_vertices = Set[Int]()
+        unique_vertices.add(v.index())
+
+        var to_remove = List[Halfedge]()
+        for h in self.outgoing_halfedges(v):
+            var ei = self.edge(h).index()
+            if ei in unique_edges:
+                return Face()
+            unique_edges.add(ei)
+            to_remove.append(h)
+
+        # the halfedges of the ring around v, which stay
+        var ring = List[Halfedge]()
+        for out_he in self.outgoing_halfedges(v):  # clockwise
+            var ring_he = self.next(out_he)
+            var start = len(ring)
+            while True:
+                var ei = self.edge(ring_he).index()
+                if ei in unique_edges:
+                    return Face()
+                unique_edges.add(ei)
+                var vi = self.vertex(ring_he).index()
+                if vi in unique_vertices:
+                    return Face()
+                unique_vertices.add(vi)
+                ring.append(ring_he)
+                ring_he = self.next(ring_he)
+                if self.next(ring_he) == out_he:
+                    break
+            # that run is counterclockwise: reverse it so the whole ring
+            # is clockwise
+            var lo = start
+            var hi = len(ring) - 1
+            while lo < hi:
+                ring.swap_elements(lo, hi)
+                lo += 1
+                hi -= 1
+
+        var keep = self.face(to_remove[0])
+        var n = len(ring)
+        for i in range(n):
+            self._set_next(ring[i], ring[(i + n - 1) % n])  # the list is cw
+            self._set_face(ring[i], keep)
+        # vertex(h).halfedge must stay valid
+        for out_he in to_remove:
+            var out_twin = self.twin(out_he)
+            var out_vert = self.vertex(out_twin)
+            if self.halfedge(out_vert) == out_twin:
+                self._set_halfedge(out_vert, self.next(out_he))
+        self._set_halfedge(keep, ring[0])
+
+        for h in to_remove:
+            # the edge before the face: deleting it reads the face
+            var fh = self.face(h)
+            self._delete_edge_bundle(self.edge(h))
+            if fh != keep:
+                self._delete_face(fh)
+        self._delete_vertex(v)
+        self._modification_tick += 1
+        return keep
+
+    def triangulate(mut self, f: Face) raises -> List[Face]:
+        """Splits a face into triangles, a fan from the tail of
+        `halfedge(f)`.
+
+        Args:
+            f: A face.
+
+        Returns:
+            The triangles, `f` first.
+
+        Raises:
+            If `f` is a boundary loop, or the mesh would outgrow
+            `MESH_INDEX`.
+        """
+        if self.is_boundary_loop(f):
+            raise Error("triangulate: cannot triangulate boundary loop")
+        var out = List[Face]()
+        out.append(f)
+        if self.is_triangle(f):
+            return out^
+        var sides = List[Halfedge]()
+        for h in self.adjacent_halfedges(f):
+            sides.append(h)
+        var connect_he = self.halfedge(f)
+        for i in range(2, len(sides) - 1):
+            connect_he = self.connect_vertices(connect_he, sides[i])
+            out.append(self.face(self.twin(connect_he)))
+        self._modification_tick += 1
+        return out^
+
+    def compress(mut self):
+        """Renumbers the elements densely, dropping deleted ones and spare
+        capacity, keeping the order of the rest. Handles from before are
+        invalid afterward (debug builds check), and containers catch up
+        with `sync(mesh)`. Does nothing if the mesh is compressed already.
+        """
+        if self._is_compressed:
+            return
+        var log = _Renumbering(self._generation + 1)
+
+        # == Halfedges and edges
+        var he_new_to_old = List[Int](capacity=self._n_halfedges_count)
+        var he_old_to_new = List[Int](
+            length=self._n_halfedges_fill_count, fill=INVALID_IND
+        )
+        var e_new_to_old = List[Int](capacity=self._n_edges_count)
+        for i in range(self._n_halfedges_fill_count):
+            if Int(self._he_next_arr[i]) != INVALID_IND:
+                he_old_to_new[i] = len(he_new_to_old)
+                he_new_to_old.append(i)
+                if i % 2 == 0:
+                    e_new_to_old.append(i // 2)
+        self._he_next_arr = _permuted(self._he_next_arr, he_new_to_old)
+        self._he_vertex_arr = _permuted(self._he_vertex_arr, he_new_to_old)
+        self._he_face_arr = _permuted(self._he_face_arr, he_new_to_old)
+        _renumber(self._v_halfedge_arr, he_old_to_new)
+        _renumber(self._f_halfedge_arr, he_old_to_new)
+        _renumber(self._he_next_arr, he_old_to_new)
+        self._n_halfedges_fill_count = self._n_halfedges_count
+        self._n_halfedges_capacity_count = self._n_halfedges_count
+        self._n_edges_fill_count = self._n_edges_count
+        self._n_edges_capacity_count = self._n_edges_count
+        log.set(ElementKind.HALFEDGE, he_new_to_old)
+        log.set(ElementKind.EDGE, e_new_to_old)
+
+        # == Faces and boundary loops (faces first, then the loops from the
+        # back, each in index order)
+        var cap = self._n_faces_capacity_count
+        var f_new_to_old = List[Int]()
+        var f_old_to_new = List[Int](length=cap, fill=INVALID_IND)
+        var bl_old = List[Int]()  # by decreasing loop index
+        for i in range(cap):
+            var is_bl = i >= cap - self._n_boundary_loops_fill_count
+            if (i < self._n_faces_fill_count or is_bl) and Int(
+                self._f_halfedge_arr[i]
+            ) != INVALID_IND:
+                f_old_to_new[i] = len(f_new_to_old)
+                f_new_to_old.append(i)
+                if is_bl:
+                    bl_old.append(cap - 1 - i)
+        self._f_halfedge_arr = _permuted(self._f_halfedge_arr, f_new_to_old)
+        _renumber(self._he_face_arr, f_old_to_new)
+        self._n_faces_fill_count = self._n_faces_count
+        self._n_faces_capacity_count = (
+            self._n_faces_count + self._n_boundary_loops_count
+        )
+        self._n_boundary_loops_fill_count = self._n_boundary_loops_count
+        # loop j is now the j-th surviving loop by old index (the loops are
+        # stored from the back, so bl_old runs backward)
+        var bl_new_to_old = List[Int](capacity=len(bl_old))
+        for j in range(len(bl_old)):
+            bl_new_to_old.append(bl_old[len(bl_old) - 1 - j])
+        f_new_to_old.resize(self._n_faces_count, 0)
+        log.set(ElementKind.FACE, f_new_to_old)
+        log.set(ElementKind.BOUNDARY_LOOP, bl_new_to_old)
+
+        # == Vertices
+        var v_new_to_old = List[Int](capacity=self._n_vertices_count)
+        var v_old_to_new = List[Int](
+            length=self._n_vertices_fill_count, fill=INVALID_IND
+        )
+        for i in range(self._n_vertices_fill_count):
+            if Int(self._v_halfedge_arr[i]) != INVALID_IND:
+                v_old_to_new[i] = len(v_new_to_old)
+                v_new_to_old.append(i)
+        self._v_halfedge_arr = _permuted(self._v_halfedge_arr, v_new_to_old)
+        _renumber(self._he_vertex_arr, v_old_to_new)
+        self._n_vertices_fill_count = self._n_vertices_count
+        self._n_vertices_capacity_count = self._n_vertices_count
+        log.set(ElementKind.VERTEX, v_new_to_old)
+
+        self._is_compressed = True
+        self._generation += 1
+        self._tag = MeshTag.make(self._id, self._generation)
+        self._modification_tick += 1
+        self._renumberings.append(log^)
+        self._trim_renumberings()
+
+    # ===------------------------------------------------------------------=== #
+    # Mutation helpers: element creation and deletion
+    # ===------------------------------------------------------------------=== #
+
+    @always_inline
+    def _set_next(mut self, h: Halfedge, n: Halfedge):
+        self._he_next_arr[h.index()] = _Index(n.index())
+
+    @always_inline
+    def _set_vertex(mut self, h: Halfedge, v: Vertex):
+        self._he_vertex_arr[h.index()] = _Index(v.index())
+
+    @always_inline
+    def _set_face(mut self, h: Halfedge, f: Face):
+        self._he_face_arr[h.index()] = _Index(f.index())
+
+    @always_inline
+    def _set_halfedge(mut self, v: Vertex, h: Halfedge):
+        self._v_halfedge_arr[v.index()] = _Index(h.index())
+
+    @always_inline
+    def _set_halfedge(mut self, f: Face, h: Halfedge):
+        self._f_halfedge_arr[f.index()] = _Index(h.index())
+
+    @staticmethod
+    def _grown(capacity: Int, need: Int) raises -> Int:
+        """The doubled capacity (geometry-central's growth), at most what
+        `MESH_INDEX` can index; raises if that is less than `need`."""
+        var n = min(max(2 * capacity, need), _MAX_INDEX + 1)
+        if n < need:
+            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+        return n
+
+    def _new_vertex(mut self) raises -> Vertex:
+        if self._n_vertices_fill_count >= self._n_vertices_capacity_count:
+            var n = Self._grown(
+                self._n_vertices_capacity_count,
+                self._n_vertices_fill_count + 1,
+            )
+            _grow(self._v_halfedge_arr, n)
+            self._n_vertices_capacity_count = n
+        self._n_vertices_fill_count += 1
+        self._n_vertices_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._vertex_at(self._n_vertices_fill_count - 1)
+
+    def _new_edge_triple(mut self, on_boundary: Bool) raises -> Halfedge:
+        """A new edge and its two halfedges; `on_boundary` if one of them
+        will be exterior. Returns the edge's halfedge."""
+        if self._n_halfedges_fill_count + 1 >= self._n_halfedges_capacity_count:
+            var n = Self._grown(
+                self._n_halfedges_capacity_count,
+                self._n_halfedges_fill_count + 2,
+            )
+            _grow(self._he_next_arr, n)
+            _grow(self._he_vertex_arr, n)
+            _grow(self._he_face_arr, n)
+            self._n_halfedges_capacity_count = n
+            self._n_edges_capacity_count = n // 2
+        self._n_halfedges_fill_count += 2
+        self._n_halfedges_count += 2
+        self._n_interior_halfedges_count += 1 if on_boundary else 2
+        self._n_edges_fill_count += 1
+        self._n_edges_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._halfedge_at(self._n_halfedges_fill_count - 2)
+
+    def _new_face(mut self) raises -> Face:
+        if (
+            self._n_faces_fill_count + self._n_boundary_loops_fill_count
+            >= self._n_faces_capacity_count
+        ):
+            self._expand_face_storage()
+        self._n_faces_count += 1
+        self._n_faces_fill_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._face_at(self._n_faces_fill_count - 1)
+
+    def _new_boundary_loop(mut self) raises -> Face:
+        """A new boundary loop, as its face."""
+        if (
+            self._n_faces_fill_count + self._n_boundary_loops_fill_count
+            >= self._n_faces_capacity_count
+        ):
+            self._expand_face_storage()
+        self._n_boundary_loops_count += 1
+        self._n_boundary_loops_fill_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._face_at(
+            self._n_faces_capacity_count - self._n_boundary_loops_fill_count
+        )
+
+    def _expand_face_storage(mut self) raises:
+        """Doubles the face array, moving the boundary loops (stored from
+        the back) to its new end."""
+        var old = self._n_faces_capacity_count
+        var n = Self._grown(
+            old,
+            self._n_faces_fill_count + self._n_boundary_loops_fill_count + 1,
+        )
+        _grow(self._f_halfedge_arr, n)
+        for i_back in range(self._n_boundary_loops_fill_count):
+            var i_old = old - i_back - 1
+            var i_new = n - i_back - 1
+            self._f_halfedge_arr[i_new] = self._f_halfedge_arr[i_old]
+            self._f_halfedge_arr[i_old] = _Index(INVALID_IND)
+        for i in range(self._n_halfedges_fill_count):
+            if Int(self._he_next_arr[i]) == INVALID_IND:
+                continue
+            if Int(self._he_face_arr[i]) >= self._n_faces_fill_count:
+                self._he_face_arr[i] += _Index(n - old)
+        self._n_faces_capacity_count = n
+        self._modification_tick += 1
+
+    def _delete_edge_bundle(mut self, e: Edge):
+        """Deletes an edge and its two halfedges (reading their faces, so
+        before those are deleted)."""
+        for i in range(2 * e.index(), 2 * e.index() + 2):
+            self._n_halfedges_count -= 1
+            if not self._face_is_boundary_loop(Int(self._he_face_arr[i])):
+                self._n_interior_halfedges_count -= 1
+            self._he_next_arr[i] = _Index(INVALID_IND)
+            self._he_vertex_arr[i] = _Index(INVALID_IND)
+            self._he_face_arr[i] = _Index(INVALID_IND)
+        self._n_edges_count -= 1
+        self._modification_tick += 1
+        self._is_compressed = False
+
+    def _delete_vertex(mut self, v: Vertex):
+        self._v_halfedge_arr[v.index()] = _Index(INVALID_IND)
+        self._n_vertices_count -= 1
+        self._modification_tick += 1
+        self._is_compressed = False
+
+    def _delete_face(mut self, f: Face):
+        self._f_halfedge_arr[f.index()] = _Index(INVALID_IND)
+        self._n_faces_count -= 1
+        self._modification_tick += 1
+        self._is_compressed = False
+
+    def _ensure_edge_has_interior_halfedge(mut self, e: Edge) -> Bool:
+        """Makes `halfedge(e)` interior (by `switch_halfedge_sides`);
+        returns whether it had to."""
+        if not self.is_interior(self.halfedge(e)):
+            _ = self.switch_halfedge_sides(e)
+            self._modification_tick += 1
+            return True
+        return False
+
+    def _ensure_vertex_has_boundary_halfedge(mut self, v: Vertex):
+        """Turns `halfedge(v)` until its twin is exterior (the boundary
+        convention)."""
+        while True:
+            var he_t = self.twin(self.halfedge(v))
+            if not self.is_interior(he_t):
+                break
+            self._set_halfedge(v, self.next(he_t))
+        self._modification_tick += 1
 
     # ===------------------------------------------------------------------=== #
     # Validation

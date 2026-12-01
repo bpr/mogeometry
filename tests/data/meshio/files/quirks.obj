@@ -1,0 +1,17 @@
+# an OBJ with what readers must skip
+mtllib quirks.mtl
+o thing
+v 0 0 0
+v 1.0 0 0 1.0
+v 1 1 0 0.5 0.25 0.125
+	v	0	1	-0
+
+vn 0 0 1
+g group
+s off
+usemtl m
+f 1//1 2//1 3//1
+f 1 3 4
+v 0.5 0.5 1e-3
+f 3 2 5
+  f   4   3   5  

@@ -13,15 +13,33 @@ if [ ! -d "$GC/include/geometrycentral" ]; then
 fi
 echo "geometry-central: $GC at $(git -C "$GC" rev-parse --short HEAD)"
 CXX=${CXX:-$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-c++}
+mkdir -p build/ref/happly
+# happly (geometry-central's PLY reader) is a git submodule of
+# geometry-central; if that checkout lacks it, fetch the commit it pins
+HAPPLY="$GC/deps/happly"
+if [ ! -f "$HAPPLY/happly.h" ]; then
+    HAPPLY=build/ref/happly
+    REV=$(git -C "$GC" ls-tree HEAD deps/happly | awk '{print $3}')
+    if [ ! -f "$HAPPLY/happly.h" ] || [ "$(cat "$HAPPLY/rev" 2>/dev/null)" != "$REV" ]; then
+        echo "fetching happly $REV"
+        curl -sSfL -o "$HAPPLY/happly.h" "https://raw.githubusercontent.com/nmwsharp/happly/$REV/happly.h"
+        echo "$REV" > "$HAPPLY/rev"
+    fi
+fi
 # -ffp-contract=off: no fused multiply-adds, so the reference rounds every
 # operation as the C++ is written
-FLAGS="-O2 -std=c++17 -ffp-contract=off -I$GC/include -I$CONDA_PREFIX/include/eigen3"
-mkdir -p build/ref
+FLAGS="-O2 -std=c++17 -ffp-contract=off -I$GC/include -I$CONDA_PREFIX/include/eigen3 -I$HAPPLY -I$GC/deps/nanort/include -I$GC/deps/nanoflann/include"
 
+S=$GC/src/surface
+MESH="$S/surface_mesh.cpp $S/manifold_surface_mesh.cpp $GC/src/utilities/disjoint_sets.cpp"
+GEOMETRY="$S/base_geometry_interface.cpp $S/intrinsic_geometry_interface.cpp $S/extrinsic_geometry_interface.cpp $S/embedded_geometry_interface.cpp $S/edge_length_geometry.cpp $S/vertex_position_geometry.cpp"
 declare -A SOURCES=(
     [utilities]="$GC/src/utilities/elementary_geometry.cpp"
-    [surface]="$GC/src/surface/surface_mesh.cpp $GC/src/surface/manifold_surface_mesh.cpp $GC/src/utilities/disjoint_sets.cpp"
+    [surface]="$MESH"
+    [mutation]="$MESH"
+    [meshio]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
 )
+mkdir -p tests/data/meshio/files
 for area in "${!SOURCES[@]}"; do
     $CXX $FLAGS "tests/data/$area/reference.cpp" ${SOURCES[$area]} -o "build/ref/$area"
     "build/ref/$area" "$GC" > "tests/data/$area/reference.txt"
