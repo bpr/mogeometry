@@ -29,8 +29,10 @@ geometry, the scalar helpers of `utilities.h`, `DisjointSets`), and the
 start of layer 2: `ManifoldSurfaceMesh` built from face lists, its
 element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
-out) through `SimplePolygonMesh` and `meshio`. The reference-data pipeline tests all of it against
-geometry-central.
+out) through `SimplePolygonMesh` and `meshio`; and the start of layer 3:
+the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
+with every quantity but the operators. The reference-data pipeline
+tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
 ## Commands
@@ -269,12 +271,48 @@ Record each decision here, with its reason, when it is made.
   of the raw `Int32` arrays on every kernel, once the element ranges
   (`mesh.faces()`, ...) skip their deleted-element check on a compressed
   mesh (it cost 12% on face areas).
-- **File readers return positions, not a geometry.** geometry-central's
-  `readManifoldSurfaceMesh` returns the mesh and a
-  `VertexPositionGeometry`; the geometry classes are layer 3, so
-  `read_manifold_surface_mesh` returns a `MeshWithPositions` (the mesh
-  and a `VertexData[Vector3]`). When the geometry exists, the readers
-  should return it, built from those positions.
+- **A geometry owns its mesh and caches quantities on demand.**
+  `VertexPositionGeometry` and `EdgeLengthGeometry` hold their
+  `ManifoldSurfaceMesh` by value (`geom.mesh()`, `geom.mesh_mut()`) and
+  their input (`vertex_positions_mut()`, `edge_lengths_mut()`);
+  `geom.require[Quantity.FACE_AREAS]()` computes a quantity and what it
+  depends on, `geom.face_areas()[f]` reads it, `unrequire`/`purge()`
+  free it, with geometry-central's require counts. The mesh readers and
+  factories return a `VertexPositionGeometry`. Reasons:
+  - Owning the mesh keeps origin parameters out (as for handles), lets a
+    struct own a geometry and handles into its mesh, and lets the
+    geometry notice changes: it records the mesh's
+    `modification_tick()` and an input-changed flag, so `require`
+    refreshes by itself (sync the input, drop everything computed,
+    recompute what is required), and in debug builds reading a stale or
+    never-computed quantity stops the program (compiled out with
+    `-D ASSERT=none`, like handle tags). A geometry beside its mesh
+    could not catch a stale read after a flip. The cost: two
+    geometries on one mesh need two copies of it (72 MB per 1M faces),
+    or one hands the mesh to the other (`into_mesh()`).
+  - One generic `require[q]` instead of 112 named methods; requiring a
+    quantity a geometry lacks (face normals of an `EdgeLengthGeometry`)
+    is a compile error (`comptime assert` on `Quantity.level(q)`).
+  - The dependency graph is data: each realization's `_dependencies(q)`
+    bit mask (the interface modules' `*_dependencies` functions), which
+    `_ensure[q]` walks at compile time. The realizations differ (an
+    embedded geometry computes areas, angles, and cotan weights from
+    positions, as geometry-central's overrides do).
+  - Every quantity is also a public function of its dependencies
+    (`compute_face_areas(mesh, edge_lengths)`), usable without a cache.
+  - The interfaces are traits (`BaseGeometry` > `IntrinsicGeometry` >
+    `ExtrinsicGeometry` > `EmbeddedGeometry`) whose default methods hold
+    the accessors and the cache logic; a realization implements
+    `mesh`, `_cache`, `_sync_input`, `_compute[q]`, `_input`, `_level`,
+    and `_dependencies`. Generic algorithms take `[G: IntrinsicGeometry]`.
+  Two Mojo constraints shaped the accessors (checked on
+  1.3.0.dev2026110305): a trait method returning `ref[self]` must be
+  implemented with exactly that origin, and Mojo will not widen a
+  field's origin to `self`'s, so accessors return the field through
+  `widen[o]` (`Pointer(to=x).unsafe_origin_cast[o]()[]`, sound since
+  the field is part of `self`); and read-only accessors are
+  `def face_areas[o: ImmOrigin](ref[o] self) -> ref[o] ...`, since a
+  trait method taking plain `self` cannot return `self`'s origin.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -337,6 +375,14 @@ Record each decision here, with its reason, when it is made.
   generated (grids, tori, annuli, fans) or geometry-central's CC0
   assets (`tests/meshes/`: `bob_small.ply`, `spot.ply`); its other
   assets carry no license, so they are not copied.
+- Geometry reference data (`tests/data/geometry/`) is every quantity
+  of both geometries on a few meshes (one after splits, flips, and
+  collapses, replayed by the test), compared in roundoffs: most within
+  16; the halfedge vectors in faces and the transport across halfedges
+  (a `sqrt(l^2 - h^2)` that cancels) and the principal curvatures
+  (`sqrt(H^2 - K)`) further, because Mojo fuses multiply-adds there
+  (`_tolerance` in `tests/test_geometry.mojo` gives the bounds and the
+  observed worst cases).
 - Mutation reference data (`tests/data/mutation/`) is scripts of
   mutations with geometry-central's result for each and its raw arrays
   (dead elements included) and container contents after them; the test

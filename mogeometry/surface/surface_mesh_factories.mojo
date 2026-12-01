@@ -8,16 +8,15 @@
 """
 Building a mesh with its geometry (`mogeometry.surface.surface_mesh_factories`)
 ==============================================================================
-A `ManifoldSurfaceMesh` and its vertex positions (and texture
-coordinates) built together from face lists and position lists.
-
-geometry-central returns the mesh and a `VertexPositionGeometry`; the
-geometry classes are not ported yet, so these return the positions as a
-`VertexData[Vector3]` (`MeshWithPositions`), from which the geometry
-will be built.
+A `VertexPositionGeometry` (a `ManifoldSurfaceMesh` with its vertex
+positions), and texture coordinates, built from face lists and position
+lists.
 
 Differences from geometry-central:
 
+- geometry-central returns the mesh and the geometry; here the geometry
+  owns the mesh (`geom.mesh()`), and the texture coordinates come with
+  it in a `ParameterizedMesh`.
 - Too few positions, or texture coordinates that do not match the faces
   (another number of lists than of faces, or of coordinates than a
   face's corners), raise; geometry-central reads past the end, or
@@ -28,66 +27,42 @@ Differences from geometry-central:
 
 from mogeometry.surface.halfedge_element_types import CornerData, VertexData
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
+from mogeometry.surface.vertex_position_geometry import (
+    VertexPositionGeometry,
+)
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
 
-struct MeshWithPositions(Copyable, Movable):
-    """A mesh and the positions of its vertices."""
-
-    var mesh: ManifoldSurfaceMesh
-    """The mesh."""
-    var positions: VertexData[Vector3]
-    """The position of each vertex."""
-
-    def __init__(
-        out self,
-        var mesh: ManifoldSurfaceMesh,
-        var positions: VertexData[Vector3],
-    ):
-        """A mesh with its positions.
-
-        Args:
-            mesh: The mesh.
-            positions: The position of each of its vertices.
-        """
-        self.mesh = mesh^
-        self.positions = positions^
-
-
 struct ParameterizedMesh(Copyable, Movable):
-    """A mesh, the positions of its vertices, and texture coordinates at
-    its corners (so they can be discontinuous across edges, at seams)."""
+    """A mesh with its vertex positions (a `VertexPositionGeometry`), and
+    texture coordinates at its corners (so they can be discontinuous
+    across edges, at seams)."""
 
-    var mesh: ManifoldSurfaceMesh
-    """The mesh."""
-    var positions: VertexData[Vector3]
-    """The position of each vertex."""
+    var geometry: VertexPositionGeometry
+    """The mesh and its positions."""
     var param: CornerData[Vector2]
     """The texture coordinates at each corner (zero if the input had
     none)."""
 
     def __init__(
         out self,
-        var mesh: ManifoldSurfaceMesh,
-        var positions: VertexData[Vector3],
+        var geometry: VertexPositionGeometry,
         var param: CornerData[Vector2],
     ):
-        """A mesh with its positions and texture coordinates.
+        """A geometry with texture coordinates.
 
         Args:
-            mesh: The mesh.
-            positions: The position of each of its vertices.
-            param: The texture coordinates at each of its corners.
+            geometry: The mesh and its positions.
+            param: The texture coordinates at each corner of the mesh.
         """
-        self.mesh = mesh^
-        self.positions = positions^
+        self.geometry = geometry^
         self.param = param^
 
 
 def make_manifold_surface_mesh_and_geometry(
     polygons: List[List[Int]], vertex_positions: List[Vector3]
-) raises -> MeshWithPositions:
+) raises -> VertexPositionGeometry:
     """A manifold mesh from its faces, with its vertex positions.
 
     Args:
@@ -96,7 +71,7 @@ def make_manifold_surface_mesh_and_geometry(
             ones are ignored).
 
     Returns:
-        The mesh and its positions.
+        The geometry (which owns the mesh).
 
     Raises:
         If the faces do not make a manifold, oriented mesh (see
@@ -105,7 +80,7 @@ def make_manifold_surface_mesh_and_geometry(
     """
     var mesh = ManifoldSurfaceMesh(polygons)
     var positions = _positions(mesh, vertex_positions)
-    return MeshWithPositions(mesh^, positions^)
+    return VertexPositionGeometry(mesh^, positions^)
 
 
 def make_parameterized_manifold_surface_mesh_and_geometry(
@@ -125,7 +100,7 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
             vertex order.
 
     Returns:
-        The mesh, its positions, and its texture coordinates.
+        The geometry (which owns the mesh) and the texture coordinates.
 
     Raises:
         If the faces do not make a manifold, oriented mesh (see
@@ -164,7 +139,7 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
             for j in range(len(coords)):
                 param[mesh.corner(h)] = coords[j]
                 h = mesh.next(h)
-    return ParameterizedMesh(mesh^, positions^, param^)
+    return ParameterizedMesh(VertexPositionGeometry(mesh^, positions^), param^)
 
 
 def _positions(

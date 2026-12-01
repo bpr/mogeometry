@@ -9,6 +9,7 @@ each with the C++ driver that wrote it:
 | `surface/`   | `surface/reference.cpp`    | `tests/test_surface_mesh.mojo` |
 | `meshio/`    | `meshio/reference.cpp`     | `tests/test_meshio.mojo`     |
 | `mutation/`  | `mutation/reference.cpp`   | `tests/test_mutation.mojo`   |
+| `geometry/`  | `geometry/reference.cpp`   | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`). It
 compiles each driver, with any geometry-central sources it needs,
@@ -65,3 +66,17 @@ labeled, -1 for elements made later), up to `end`. The operations and
 their arguments are chosen by the driver, after geometry-central's
 `halfedge_mutation_test.cpp`; the test only replays them. The driver's
 header gives the layout.
+
+`geometry/reference.txt` holds, for each mesh, its faces and vertex
+positions (bit patterns), the mutations applied to it if any (`split E
+X Y Z`, `flip E`, `collapse E`, replayed by the test), and every
+quantity geometry-central's `VertexPositionGeometry` computes on it
+(`q vpg.NAME STRIDE N ...`), and on triangle meshes those of an
+`EdgeLengthGeometry` built from its edge lengths (`q elg.NAME ...`):
+the values on the live elements in mesh order, as bit patterns, NAME
+being the Mojo accessor's name. On bob_small only every fifth element
+(STRIDE) is written, to keep the file near 1 MB; the quantities are
+still computed in full. The meshes are generated (a tetrahedron, a wavy
+grid, a torus, an open tube, a quad grid) or `tests/meshes/bob_small.ply`,
+plain and after splits, flips, and collapses. The driver's header gives
+the layout.

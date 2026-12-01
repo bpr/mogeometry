@@ -1,0 +1,330 @@
+// Reference geometry for tests/test_geometry.mojo: geometry-central's
+// VertexPositionGeometry and EdgeLengthGeometry quantities on a few meshes.
+// Build and run with `pixi run -e ref ref-data` (from the repository root,
+// which has tests/meshes/bob_small.ply).
+//
+// Output, one record per mesh:
+//
+//   mesh NAME
+//   faces F
+//   DEGREE V0 V1 ...                 (F lines)
+//   positions N X0 Y0 Z0 X1 ...      (N = 3 * vertices)
+//   split E X Y Z                    (mutations, in order: split edge E and
+//   flip E                            put the new vertex at (X, Y, Z); flip
+//   collapse E                        edge E; collapse edge E)
+//   q GEOM.NAME STRIDE N X0 X1 ...   (a quantity, see below)
+//   end
+//
+// GEOM is `vpg` (the VertexPositionGeometry) or `elg` (an
+// EdgeLengthGeometry built from the vpg's edge lengths), NAME the Mojo
+// accessor's name. The values are the quantity on each live element in
+// mesh order (vertices(), halfedges(), corners(), edges(), faces(),
+// boundaryLoops()), a Vector2 as 2 values, a Vector3 as 3, a tangent basis
+// as 6; a length scale is one value. On the larger meshes only every
+// STRIDE-th element (in that order, starting with the first) is written,
+// to keep this file small; the quantities are still computed in full.
+// Mutations pick edges by index among the live ones, so the Mojo test can
+// replay them. Indices are written as doubles, with
+// INVALID_IND as -1. Every double is written as its bit pattern (a decimal
+// int64), so the values are exactly geometry-central's.
+
+#include "geometrycentral/surface/edge_length_geometry.h"
+#include "geometrycentral/surface/manifold_surface_mesh.h"
+#include "geometrycentral/surface/meshio.h"
+#include "geometrycentral/surface/vertex_position_geometry.h"
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace geometrycentral;
+using namespace geometrycentral::surface;
+
+using Polygons = std::vector<std::vector<size_t>>;
+
+static void putBits(double x) {
+  int64_t b;
+  std::memcpy(&b, &x, 8);
+  std::printf(" %lld", (long long)b);
+}
+
+static void push(std::vector<double>& xs, double x) { xs.push_back(x); }
+static void push(std::vector<double>& xs, size_t i) { xs.push_back(i == INVALID_IND ? -1.0 : (double)i); }
+static void push(std::vector<double>& xs, Vector2 v) { xs.push_back(v.x), xs.push_back(v.y); }
+static void push(std::vector<double>& xs, Vector3 v) { xs.push_back(v.x), xs.push_back(v.y), xs.push_back(v.z); }
+static void push(std::vector<double>& xs, const std::array<Vector3, 2>& b) { push(xs, b[0]), push(xs, b[1]); }
+
+static size_t STRIDE = 1;
+
+static void putValues(const std::string& name, const std::vector<double>& xs) {
+  std::printf("q %s %zu %zu", name.c_str(), STRIDE, xs.size());
+  for (double x : xs) putBits(x);
+  std::printf("\n");
+}
+
+template <typename R, typename D>
+static void emitData(const std::string& name, R range, const D& data) {
+  std::vector<double> xs;
+  size_t k = 0;
+  for (auto e : range)
+    if (k++ % STRIDE == 0) push(xs, data[e]);
+  putValues(name, xs);
+}
+
+static void emitScalar(const std::string& name, double x) { putValues(name, {x}); }
+
+// Require a quantity and write it: Q(geometry, prefix, "mojo_name", GcName, gcField, range)
+#define Q(G, P, NAME, REQ, FIELD, RANGE)                                                                               \
+  do {                                                                                                                 \
+    (G).require##REQ();                                                                                                \
+    emitData(std::string(P) + "." + NAME, RANGE, (G).FIELD);                                                           \
+  } while (0)
+#define S(G, P, NAME, REQ, FIELD)                                                                                      \
+  do {                                                                                                                 \
+    (G).require##REQ();                                                                                                \
+    emitScalar(std::string(P) + "." + NAME, (G).FIELD);                                                                \
+  } while (0)
+
+// The quantities defined on any polygon mesh (on either geometry).
+template <typename G>
+static void emitPolygonIntrinsic(G& g, const char* p, ManifoldSurfaceMesh& mesh) {
+  Q(g, p, "vertex_indices", VertexIndices, vertexIndices, mesh.vertices());
+  Q(g, p, "interior_vertex_indices", InteriorVertexIndices, interiorVertexIndices, mesh.vertices());
+  Q(g, p, "edge_indices", EdgeIndices, edgeIndices, mesh.edges());
+  Q(g, p, "halfedge_indices", HalfedgeIndices, halfedgeIndices, mesh.halfedges());
+  Q(g, p, "corner_indices", CornerIndices, cornerIndices, mesh.corners());
+  Q(g, p, "face_indices", FaceIndices, faceIndices, mesh.faces());
+  Q(g, p, "boundary_loop_indices", BoundaryLoopIndices, boundaryLoopIndices, mesh.boundaryLoops());
+  Q(g, p, "edge_lengths", EdgeLengths, edgeLengths, mesh.edges());
+  S(g, p, "mesh_length_scale", MeshLengthScale, meshLengthScale);
+}
+
+// The intrinsic quantities that need triangles (on either geometry).
+template <typename G>
+static void emitTriangleIntrinsic(G& g, const char* p, ManifoldSurfaceMesh& mesh) {
+  Q(g, p, "face_areas", FaceAreas, faceAreas, mesh.faces());
+  Q(g, p, "vertex_dual_areas", VertexDualAreas, vertexDualAreas, mesh.vertices());
+  Q(g, p, "corner_angles", CornerAngles, cornerAngles, mesh.corners());
+  Q(g, p, "vertex_angle_sums", VertexAngleSums, vertexAngleSums, mesh.vertices());
+  Q(g, p, "corner_scaled_angles", CornerScaledAngles, cornerScaledAngles, mesh.corners());
+  Q(g, p, "vertex_gaussian_curvatures", VertexGaussianCurvatures, vertexGaussianCurvatures, mesh.vertices());
+  Q(g, p, "face_gaussian_curvatures", FaceGaussianCurvatures, faceGaussianCurvatures, mesh.faces());
+  Q(g, p, "halfedge_cotan_weights", HalfedgeCotanWeights, halfedgeCotanWeights, mesh.halfedges());
+  Q(g, p, "edge_cotan_weights", EdgeCotanWeights, edgeCotanWeights, mesh.edges());
+  S(g, p, "shape_length_scale", ShapeLengthScale, shapeLengthScale);
+  Q(g, p, "halfedge_vectors_in_face", HalfedgeVectorsInFace, halfedgeVectorsInFace, mesh.halfedges());
+  Q(g, p, "transport_vectors_across_halfedge", TransportVectorsAcrossHalfedge, transportVectorsAcrossHalfedge,
+    mesh.halfedges());
+  Q(g, p, "halfedge_vectors_in_vertex", HalfedgeVectorsInVertex, halfedgeVectorsInVertex, mesh.halfedges());
+  Q(g, p, "transport_vectors_along_halfedge", TransportVectorsAlongHalfedge, transportVectorsAlongHalfedge,
+    mesh.halfedges());
+}
+
+static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh& mesh, bool triangles) {
+  const char* p = "vpg";
+  emitPolygonIntrinsic(g, p, mesh);
+  Q(g, p, "vertex_positions", VertexPositions, vertexPositions, mesh.vertices());
+  Q(g, p, "face_centroids", FaceCentroids, faceCentroids, mesh.faces());
+  Q(g, p, "face_normals", FaceNormals, faceNormals, mesh.faces());
+  Q(g, p, "edge_dihedral_angles", EdgeDihedralAngles, edgeDihedralAngles, mesh.edges());
+  if (triangles) {
+    emitTriangleIntrinsic(g, p, mesh);
+  } else {
+    // On polygons: areas, angles, and what they give (geometry-central does
+    // not check for triangles here)
+    Q(g, p, "face_areas", FaceAreas, faceAreas, mesh.faces());
+    S(g, p, "shape_length_scale", ShapeLengthScale, shapeLengthScale);
+    Q(g, p, "vertex_dual_areas", VertexDualAreas, vertexDualAreas, mesh.vertices());
+    Q(g, p, "corner_angles", CornerAngles, cornerAngles, mesh.corners());
+    Q(g, p, "vertex_angle_sums", VertexAngleSums, vertexAngleSums, mesh.vertices());
+    Q(g, p, "corner_scaled_angles", CornerScaledAngles, cornerScaledAngles, mesh.corners());
+    Q(g, p, "vertex_gaussian_curvatures", VertexGaussianCurvatures, vertexGaussianCurvatures, mesh.vertices());
+  }
+  Q(g, p, "vertex_normals", VertexNormals, vertexNormals, mesh.vertices());
+  Q(g, p, "vertex_mean_curvatures", VertexMeanCurvatures, vertexMeanCurvatures, mesh.vertices());
+  Q(g, p, "vertex_min_principal_curvatures", VertexMinPrincipalCurvatures, vertexMinPrincipalCurvatures,
+    mesh.vertices());
+  Q(g, p, "vertex_max_principal_curvatures", VertexMaxPrincipalCurvatures, vertexMaxPrincipalCurvatures,
+    mesh.vertices());
+  if (!triangles) return;
+  Q(g, p, "vertex_principal_curvature_directions", VertexPrincipalCurvatureDirections,
+    vertexPrincipalCurvatureDirections, mesh.vertices());
+  Q(g, p, "face_principal_curvature_directions", FacePrincipalCurvatureDirections, facePrincipalCurvatureDirections,
+    mesh.faces());
+  Q(g, p, "face_tangent_basis", FaceTangentBasis, faceTangentBasis, mesh.faces());
+  Q(g, p, "vertex_tangent_basis", VertexTangentBasis, vertexTangentBasis, mesh.vertices());
+  Q(g, p, "vertex_dual_mean_curvature_normals", VertexDualMeanCurvatureNormals, vertexDualMeanCurvatureNormals,
+    mesh.vertices());
+}
+
+static void putFaces(const Polygons& faces) {
+  std::printf("faces %zu\n", faces.size());
+  for (const auto& f : faces) {
+    std::printf("%zu", f.size());
+    for (size_t v : f) std::printf(" %zu", v);
+    std::printf("\n");
+  }
+}
+
+static void putPositions(const std::vector<Vector3>& ps) {
+  std::printf("positions %zu", 3 * ps.size());
+  for (Vector3 p : ps) putBits(p.x), putBits(p.y), putBits(p.z);
+  std::printf("\n");
+}
+
+// Splits, flips, and collapses on a triangle mesh, written as they happen
+// (only the ones geometry-central performs).
+static std::vector<Edge> liveEdges(ManifoldSurfaceMesh& mesh, size_t start, size_t step) {
+  std::vector<Edge> es;
+  size_t k = 0;
+  for (Edge e : mesh.edges())
+    if (k++ % step == start) es.push_back(e);
+  return es;
+}
+
+static void mutate(ManifoldSurfaceMesh& mesh, VertexPositionGeometry& geom) {
+  VertexData<Vector3>& pos = geom.vertexPositions;
+  for (Edge e : liveEdges(mesh, 0, 9)) {
+    size_t i = e.getIndex();
+    Vector3 mid = 0.5 * (pos[e.halfedge().vertex()] + pos[e.halfedge().twin().vertex()]);
+    Halfedge he = mesh.splitEdgeTriangular(e);
+    pos[he.vertex()] = mid;
+    std::printf("split %zu", i);
+    putBits(mid.x), putBits(mid.y), putBits(mid.z);
+    std::printf("\n");
+  }
+  for (Edge e : liveEdges(mesh, 1, 6)) {
+    size_t i = e.getIndex();
+    if (mesh.flip(e)) std::printf("flip %zu\n", i);
+  }
+  for (Edge e : liveEdges(mesh, 2, 23)) {
+    if (e.isDead()) continue; // an earlier collapse removed it
+    size_t i = e.getIndex();
+    Vertex v;
+    try {
+      v = mesh.collapseEdgeTriangular(e);
+    } catch (const std::exception&) {
+      continue;
+    }
+    if (v != Vertex()) std::printf("collapse %zu\n", i);
+  }
+  mesh.validateConnectivity();
+}
+
+static void emitMesh(const std::string& name, const Polygons& faces, const std::vector<Vector3>& ps, bool withLengths,
+                     bool mutated = false, size_t stride = 1) {
+  STRIDE = stride;
+  std::unique_ptr<ManifoldSurfaceMesh> mesh(new ManifoldSurfaceMesh(faces));
+  VertexData<Vector3> positions(*mesh);
+  for (size_t i = 0; i < mesh->nVertices(); i++) positions[mesh->vertex(i)] = ps[i];
+  VertexPositionGeometry geom(*mesh, positions);
+  std::printf("mesh %s\n", name.c_str());
+  putFaces(faces);
+  putPositions(ps);
+  if (mutated) {
+    mutate(*mesh, geom);
+    geom.refreshQuantities();
+  }
+  bool triangles = mesh->isTriangular();
+  emitPositionGeometry(geom, *mesh, triangles);
+  if (withLengths && triangles) {
+    geom.requireEdgeLengths();
+    EdgeLengthGeometry lengths(*mesh, geom.edgeLengths);
+    emitPolygonIntrinsic(lengths, "elg", *mesh);
+    emitTriangleIntrinsic(lengths, "elg", *mesh);
+  }
+  std::printf("end\n");
+}
+
+// === Meshes
+
+static Polygons grid(size_t n, size_t m, bool triangles) {
+  Polygons f;
+  for (size_t i = 0; i + 1 < n; i++)
+    for (size_t j = 0; j + 1 < m; j++) {
+      size_t a = i * m + j, b = a + 1, c = a + m + 1, d = a + m;
+      if (!triangles)
+        f.push_back({a, b, c, d});
+      else if ((i + j) % 2 == 0)
+        f.push_back({a, b, c}), f.push_back({a, c, d});
+      else
+        f.push_back({a, b, d}), f.push_back({b, c, d});
+    }
+  return f;
+}
+
+static std::vector<Vector3> wavy(size_t n, size_t m) {
+  std::vector<Vector3> ps;
+  for (size_t i = 0; i < n; i++)
+    for (size_t j = 0; j < m; j++) {
+      double x = 2.0 * i / (n - 1) + 0.05 * std::sin(3.0 * j + i);
+      double y = 1.5 * j / (m - 1) + 0.04 * std::cos(2.0 * i + j);
+      double z = 0.3 * std::sin(1.3 * x) * std::cos(0.9 * y) + 0.1 * x * y;
+      ps.push_back(Vector3{x, y, z});
+    }
+  return ps;
+}
+
+// A grid of n x m vertices around (and, if `closed`, along) a tube.
+static Polygons tube(size_t n, size_t m, bool closed) {
+  Polygons f;
+  size_t rows = closed ? m : m - 1;
+  for (size_t i = 0; i < n; i++)
+    for (size_t j = 0; j < rows; j++) {
+      size_t a = i * m + j, b = ((i + 1) % n) * m + j, c = ((i + 1) % n) * m + (j + 1) % m, d = i * m + (j + 1) % m;
+      f.push_back({a, b, c}), f.push_back({a, c, d});
+    }
+  return f;
+}
+
+int main() {
+  const double PI_ = 3.14159265358979323846;
+
+  emitMesh("tet", {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}},
+           {{0.0, 0.0, 0.0}, {1.0, 0.1, 0.0}, {0.2, 1.0, 0.1}, {0.3, 0.2, 1.1}}, true);
+
+  emitMesh("wavy_grid", grid(7, 6, true), wavy(7, 6), true);
+
+  {
+    size_t n = 10, m = 6;
+    std::vector<Vector3> ps;
+    for (size_t i = 0; i < n; i++)
+      for (size_t j = 0; j < m; j++) {
+        double u = 2 * PI_ * i / n + 0.05 * std::sin(1.0 * j), v = 2 * PI_ * j / m;
+        double R = 1.0 + 0.1 * std::cos(3 * u), r = 0.35;
+        ps.push_back(Vector3{(R + r * std::cos(v)) * std::cos(u), (R + r * std::cos(v)) * std::sin(u), r * std::sin(v)});
+      }
+    emitMesh("torus", tube(n, m, true), ps, true);
+  }
+
+  {
+    size_t n = 8, m = 4;
+    std::vector<Vector3> ps;
+    for (size_t i = 0; i < n; i++)
+      for (size_t j = 0; j < m; j++) {
+        double u = 2 * PI_ * i / n, z = 0.4 * j;
+        double r = 0.5 + 0.1 * z * z;
+        ps.push_back(Vector3{r * std::cos(u), r * std::sin(u), z});
+      }
+    emitMesh("open_tube", tube(n, m, false), ps, true);
+  }
+
+  emitMesh("wavy_quads", grid(6, 5, false), wavy(6, 5), false);
+
+  {
+    std::unique_ptr<ManifoldSurfaceMesh> mesh;
+    std::unique_ptr<VertexPositionGeometry> geom;
+    std::tie(mesh, geom) = readManifoldSurfaceMesh("tests/meshes/bob_small.ply");
+    Polygons faces = mesh->getFaceVertexList();
+    std::vector<Vector3> ps;
+    for (Vertex v : mesh->vertices()) ps.push_back(geom->vertexPositions[v]);
+    emitMesh("bob_small", faces, ps, true, false, 5);
+    emitMesh("bob_small_mutated", faces, ps, false, true, 5);
+  }
+  return 0;
+}

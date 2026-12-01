@@ -230,10 +230,10 @@ def test_manifold_read_matches_geometry_central() raises:
         var r = read_parameterized_manifold_surface_mesh(
             path.value(), file_type(w[2])
         )
-        ref mesh = r.mesh
+        ref mesh = r.geometry.mesh()
         var positions = List[Vector3]()
         for v in mesh.vertices():
-            positions.append(r.positions[v])
+            positions.append(r.geometry.vertex_positions()[v])
         var hp = Hash()
         for c in mesh.corners():
             hp.word(c.index())
@@ -263,7 +263,7 @@ def test_manifold_read_matches_geometry_central() raises:
         # the plain reader agrees
         var plain = read_manifold_surface_mesh(path.value(), file_type(w[2]))
         assert_equal(
-            plain.mesh.get_face_vertex_list(), mesh.get_face_vertex_list()
+            plain.mesh().get_face_vertex_list(), mesh.get_face_vertex_list()
         )
         checked += 1
     assert_true(checked >= 12)
@@ -331,13 +331,13 @@ def test_stl_box() raises:
     checked by the reference data when its checkout is there)."""
     for name in ["box_ascii.stl", "box_binary.stl"]:
         var r = read_manifold_surface_mesh(String(FILES, name))
-        assert_equal(r.mesh.n_vertices(), 8)
-        assert_equal(r.mesh.n_faces(), 12)
-        assert_false(r.mesh.has_boundary())
+        assert_equal(r.mesh().n_vertices(), 8)
+        assert_equal(r.mesh().n_faces(), 12)
+        assert_false(r.mesh().has_boundary())
     var t = read_manifold_surface_mesh(
         String(FILES, "box_stl_no_extension"), MeshFileType.STL
     )
-    assert_equal(t.mesh.n_vertices(), 8)
+    assert_equal(t.mesh().n_vertices(), 8)
 
 
 def test_every_file_has_faces_and_vertices() raises:
@@ -422,20 +422,24 @@ def test_write_surface_mesh_round_trip() raises:
         String(FILES, "grid_uv_gc.obj")
     )
     var out = String(TMP, "/grid_uv.obj")
-    write_surface_mesh(r.mesh, r.positions, r.param, out)
+    write_surface_mesh(r.geometry, r.param, out)
     var back = read_parameterized_manifold_surface_mesh(out)
+    ref mesh = r.geometry.mesh()
     assert_equal(
-        back.mesh.get_face_vertex_list(), r.mesh.get_face_vertex_list()
+        back.geometry.mesh().get_face_vertex_list(), mesh.get_face_vertex_list()
     )
-    for v in r.mesh.vertices():
-        assert_true(back.positions[v] == r.positions[v])
-    for c in r.mesh.corners():
+    for v in mesh.vertices():
+        assert_true(
+            back.geometry.vertex_positions()[v]
+            == r.geometry.vertex_positions()[v]
+        )
+    for c in mesh.corners():
         assert_true(back.param[c] == r.param[c])
     # without texture coordinates
-    write_surface_mesh(r.mesh, r.positions, out)
+    write_surface_mesh(r.geometry, out)
     var plain = SimplePolygonMesh(out)
     assert_false(plain.has_parameterization())
-    assert_equal(plain.polygons, r.mesh.get_face_vertex_list())
+    assert_equal(plain.polygons, mesh.get_face_vertex_list())
 
 
 def test_factories() raises:
@@ -453,18 +457,19 @@ def test_factories() raises:
         [Vector2(5, 5), Vector2(6, 6), Vector2(7, 7)],
     ]
     var r = make_parameterized_manifold_surface_mesh_and_geometry(faces, ps, uv)
-    for f in r.mesh.faces():
+    ref mesh = r.geometry.mesh()
+    for f in mesh.faces():
         var j = 0
-        for c in r.mesh.adjacent_corners(f):
-            assert_equal(r.mesh.vertex(c).index(), faces[f.index()][j])
+        for c in mesh.adjacent_corners(f):
+            assert_equal(mesh.vertex(c).index(), faces[f.index()][j])
             assert_true(r.param[c] == uv[f.index()][j])
             j += 1
-    for v in r.mesh.vertices():
-        assert_true(r.positions[v] == ps[v.index()])
+    for v in mesh.vertices():
+        assert_true(r.geometry.vertex_positions()[v] == ps[v.index()])
     # extra positions are ignored; too few, or mismatched uv, raise
     ps.append(Vector3(9, 9, 9))
     var m = make_manifold_surface_mesh_and_geometry(faces, ps)
-    assert_equal(len(m.positions), 4)
+    assert_equal(len(m.vertex_positions()), 4)
     _ = ps.pop()
     _ = ps.pop()
     with assert_raises(contains="positions"):
@@ -480,15 +485,16 @@ def test_factories() raises:
 
 def test_pack_to_param() raises:
     var r = read_manifold_surface_mesh(String(FILES, "tet_gc.obj"))
-    var x = VertexData[Float64](r.mesh, 0.0)
-    var y = VertexData[Float64](r.mesh, 0.0)
-    for v in r.mesh.vertices():
+    ref mesh = r.mesh()
+    var x = VertexData[Float64](mesh, 0.0)
+    var y = VertexData[Float64](mesh, 0.0)
+    for v in mesh.vertices():
         x[v] = Float64(v.index())
         y[v] = Float64(10 * v.index())
-    var one = pack_to_param(r.mesh, x)
-    var two = pack_to_param(r.mesh, x, y)
-    for c in r.mesh.corners():
-        var i = Float64(r.mesh.vertex(c).index())
+    var one = pack_to_param(mesh, x)
+    var two = pack_to_param(mesh, x, y)
+    for c in mesh.corners():
+        var i = Float64(mesh.vertex(c).index())
         assert_true(one[c] == Vector2(i, 0))
         assert_true(two[c] == Vector2(i, 10 * i))
 

@@ -5,6 +5,38 @@ Halfedge meshes, the data stored on their elements, their geometry, and
 the algorithms on them: geometry-central's `surface/`.
 """
 
+from mogeometry.surface.base_geometry_interface import (
+    BaseGeometry,
+    GeometryCache,
+    GeometryLevel,
+    Quantity,
+)
+from mogeometry.surface.edge_length_geometry import (
+    EdgeLengthGeometry,
+)
+from mogeometry.surface.embedded_geometry_interface import (
+    EmbeddedGeometry,
+    compute_corner_angles_from_positions,
+    compute_edge_cotan_weights_from_positions,
+    compute_edge_dihedral_angles,
+    compute_edge_lengths_from_positions,
+    compute_face_areas_from_positions,
+    compute_face_centroids,
+    compute_face_normals,
+    compute_face_tangent_basis,
+    compute_halfedge_cotan_weights_from_positions,
+    compute_vertex_dual_mean_curvature_normals,
+    compute_vertex_normals,
+    compute_vertex_tangent_basis,
+)
+from mogeometry.surface.extrinsic_geometry_interface import (
+    ExtrinsicGeometry,
+    compute_face_principal_curvature_directions,
+    compute_vertex_max_principal_curvatures,
+    compute_vertex_mean_curvatures,
+    compute_vertex_min_principal_curvatures,
+    compute_vertex_principal_curvature_directions,
+)
 from mogeometry.surface.halfedge_element_types import (
     BoundaryLoop,
     BoundaryLoopData,
@@ -25,6 +57,24 @@ from mogeometry.surface.halfedge_element_types import (
     Vertex,
     VertexData,
 )
+from mogeometry.surface.intrinsic_geometry_interface import (
+    IntrinsicGeometry,
+    compute_corner_angles,
+    compute_corner_scaled_angles,
+    compute_edge_cotan_weights,
+    compute_face_areas,
+    compute_face_gaussian_curvatures,
+    compute_halfedge_cotan_weights,
+    compute_halfedge_vectors_in_face,
+    compute_halfedge_vectors_in_vertex,
+    compute_mesh_length_scale,
+    compute_shape_length_scale,
+    compute_transport_vectors_across_halfedge,
+    compute_transport_vectors_along_halfedge,
+    compute_vertex_angle_sums,
+    compute_vertex_dual_areas,
+    compute_vertex_gaussian_curvatures,
+)
 from mogeometry.surface.manifold_surface_mesh import (
     DEFAULT_RENUMBERING_HISTORY,
     ManifoldSurfaceMesh,
@@ -42,8 +92,10 @@ from mogeometry.surface.simple_polygon_mesh import (
     union_meshes,
 )
 from mogeometry.surface.surface_mesh_factories import (
-    MeshWithPositions,
     ParameterizedMesh,
     make_manifold_surface_mesh_and_geometry,
     make_parameterized_manifold_surface_mesh_and_geometry,
+)
+from mogeometry.surface.vertex_position_geometry import (
+    VertexPositionGeometry,
 )

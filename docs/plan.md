@@ -37,8 +37,8 @@ library is about 40,000 lines of C++.
    `compress()` with its renumbering log, and mesh files:
    `SimplePolygonMesh` (OBJ, PLY, STL, OFF in, OBJ out, and its
    clean-ups except the outward orientation, which needs the ray
-   tracer), `meshio`, and `surface_mesh_factories`, all returning
-   positions as `VertexData[Vector3]` until layer 3's geometry.
+   tracer), `meshio`, and `surface_mesh_factories`, which return a
+   `VertexPositionGeometry` (layer 3).
    *Next:* the construction from a twin list (when a user needs it),
    then layer 3. *Deferred:* `MutationManager` (it moves positions and
    other geometry along with the mutations: layer 3), the general
@@ -51,6 +51,18 @@ library is about 40,000 lines of C++.
    transport, the Laplacians and mass matrices (cotan,
    connection, Crouzeix-Raviart, polygon), and the DEC operators
    (`d0`, `d1`, `hodge0..2`).
+   *Done:* the cache (`require[Quantity.X]()`, the dependency tables,
+   staleness checks; AGENTS.md, Architecture), the four interfaces as
+   traits, `EdgeLengthGeometry` and `VertexPositionGeometry` with their
+   immediates, and every quantity except the operators: indices,
+   lengths, areas, angles, Gaussian, mean, and principal curvatures,
+   cotan weights, length scales, tangent vectors and transport, normals,
+   centroids, tangent bases, dual mean curvature normals.
+   *Next:* the `Vector3` SIMD experiment on these kernels (Performance
+   experiments), then the operators on molina: cotan Laplacian, mass
+   matrices, DEC operators (compare with MojoDEC), then the connection
+   Laplacians (the complex-matrix question below), Crouzeix-Raviart, and
+   the polygon operators; then `MutationManager`.
 4. **Algorithms on fixed meshes**: heat method distance, vector heat
    method, signed heat method, direction fields, fast marching, exact
    geodesics (MMP), trace geodesic and surface points, parameterization
@@ -146,7 +158,9 @@ measure and where; the result and the decision go in AGENTS.md
   (`requireEdgeLengths()`, then `geometry.edgeLengths`) and keeps them
   until `unrequire`. MojoDEC caches nothing; here the cache is the
   library's API, so port it, with the dependency graph between
-  quantities explicit.
+  quantities explicit. *Decided: the geometry owns its mesh; generic
+  `require[Quantity.X]()`; staleness checked in debug builds*
+  (AGENTS.md, Architecture).
 - **Implicit twins.** *Decided: the manifold mesh only, for now*
   (AGENTS.md, Architecture). `ManifoldSurfaceMesh` stores no twin array
   (the twin of halfedge `h` is `h ^ 1`); the general `SurfaceMesh`

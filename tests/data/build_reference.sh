@@ -38,6 +38,7 @@ declare -A SOURCES=(
     [surface]="$MESH"
     [mutation]="$MESH"
     [meshio]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
+    [geometry]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
 )
 mkdir -p tests/data/meshio/files
 for area in "${!SOURCES[@]}"; do
