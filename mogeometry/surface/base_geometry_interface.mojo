@@ -52,11 +52,17 @@ Differences from geometry-central:
 - A copy (`geom.copy()`) copies the computed quantities and the require
   counts; geometry-central's `copy()` starts with none.
 - No `reinterpretTo`.
-- Not ported yet: the operators (Laplacians, mass matrices, DEC
-  operators) and the polygon operators.
+- The operators are molina `CSRMatrix`es, not Eigen matrices.
+- The DEC operators come as one quantity, `Quantity.DEC_OPERATORS`
+  (geometry-central's `requireDECOperators()`), read through
+  `dec_operators()` or one by one (`d0()`, `hodge1_inverse()`, ...).
+- Not ported yet: the connection Laplacians, the Crouzeix-Raviart
+  operators, and the polygon operators.
 """
 
 from std.collections import Optional
+
+from molina import CSRMatrix
 
 from mogeometry.surface.halfedge_element_types import (
     BoundaryLoopData,
@@ -167,7 +173,19 @@ struct Quantity:
     comptime VERTEX_DUAL_MEAN_CURVATURE_NORMALS = 35
     """`vertex_dual_mean_curvature_normals()`."""
 
-    comptime COUNT = 36
+    # Intrinsic operators
+    comptime COTAN_LAPLACIAN = 36
+    """`cotan_laplacian()`."""
+    comptime VERTEX_LUMPED_MASS_MATRIX = 37
+    """`vertex_lumped_mass_matrix()`."""
+    comptime VERTEX_GALERKIN_MASS_MATRIX = 38
+    """`vertex_galerkin_mass_matrix()`."""
+    comptime FACE_GALERKIN_MASS_MATRIX = 39
+    """`face_galerkin_mass_matrix()`."""
+    comptime DEC_OPERATORS = 40
+    """`dec_operators()` (`d0()`, `hodge1()`, ...)."""
+
+    comptime COUNT = 41
     """The number of quantities (they fit in a `UInt64` bit mask)."""
 
     @staticmethod
@@ -180,6 +198,8 @@ struct Quantity:
         Returns:
             A `GeometryLevel`.
         """
+        if q >= Quantity.COTAN_LAPLACIAN:
+            return GeometryLevel.INTRINSIC
         if q < Quantity.EDGE_LENGTHS:
             return GeometryLevel.BASE
         if q < Quantity.EDGE_DIHEDRAL_ANGLES:
@@ -235,6 +255,11 @@ struct Quantity:
             "face_tangent_basis",
             "vertex_tangent_basis",
             "vertex_dual_mean_curvature_normals",
+            "cotan_laplacian",
+            "vertex_lumped_mass_matrix",
+            "vertex_galerkin_mass_matrix",
+            "face_galerkin_mass_matrix",
+            "dec_operators",
         ]
         comptime for i in range(len(names)):
             if q == i:
@@ -257,6 +282,72 @@ def depends(*qs: Int) -> UInt64:
     for q in qs:
         m |= UInt64(1) << UInt64(q)
     return m
+
+
+struct DECOperators(Copyable, Movable):
+    """The discrete exterior calculus operators of a triangle mesh.
+
+    They are built as geometry-central builds them, with rows and columns
+    by the dense `vertex_indices()`, `edge_indices()`, and
+    `face_indices()`:
+
+    - `d0` (edges x vertices): each edge's tip minus its tail, the edge
+      oriented along its halfedge (`mesh.halfedge(e)`);
+    - `d1` (faces x edges): each face's edges, +1 where the face's
+      halfedge is the edge's halfedge, -1 where it is the twin;
+    - the diagonal Hodge stars: `hodge0` the vertex dual areas
+      (barycentric), `hodge1` the edge cotan weights, `hodge2` one over
+      the face areas; and their inverses, each entry one over the star's.
+    """
+
+    var hodge0: CSRMatrix
+    """Vertices x vertices: the barycentric dual areas."""
+    var hodge0_inverse: CSRMatrix
+    """One over `hodge0`'s entries."""
+    var hodge1: CSRMatrix
+    """Edges x edges: the cotan weights."""
+    var hodge1_inverse: CSRMatrix
+    """One over `hodge1`'s entries (infinite where a weight is zero)."""
+    var hodge2: CSRMatrix
+    """Faces x faces: one over the face areas."""
+    var hodge2_inverse: CSRMatrix
+    """One over `hodge2`'s entries."""
+    var d0: CSRMatrix
+    """Edges x vertices: the coboundary on vertices."""
+    var d1: CSRMatrix
+    """Faces x edges: the coboundary on edges."""
+
+    def __init__(
+        out self,
+        var hodge0: CSRMatrix,
+        var hodge0_inverse: CSRMatrix,
+        var hodge1: CSRMatrix,
+        var hodge1_inverse: CSRMatrix,
+        var hodge2: CSRMatrix,
+        var hodge2_inverse: CSRMatrix,
+        var d0: CSRMatrix,
+        var d1: CSRMatrix,
+    ):
+        """The eight operators.
+
+        Args:
+            hodge0: The vertex star.
+            hodge0_inverse: Its inverse.
+            hodge1: The edge star.
+            hodge1_inverse: Its inverse.
+            hodge2: The face star.
+            hodge2_inverse: Its inverse.
+            d0: The coboundary on vertices.
+            d1: The coboundary on edges.
+        """
+        self.hodge0 = hodge0^
+        self.hodge0_inverse = hodge0_inverse^
+        self.hodge1 = hodge1^
+        self.hodge1_inverse = hodge1_inverse^
+        self.hodge2 = hodge2^
+        self.hodge2_inverse = hodge2_inverse^
+        self.d0 = d0^
+        self.d1 = d1^
 
 
 def base_dependencies(q: Int) -> UInt64:
@@ -367,6 +458,17 @@ struct GeometryCache(Copyable, Movable):
     var vertex_dual_mean_curvature_normals: Optional[VertexData[Vector3]]
     """`Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS`."""
 
+    var cotan_laplacian: Optional[CSRMatrix]
+    """`Quantity.COTAN_LAPLACIAN`."""
+    var vertex_lumped_mass_matrix: Optional[CSRMatrix]
+    """`Quantity.VERTEX_LUMPED_MASS_MATRIX`."""
+    var vertex_galerkin_mass_matrix: Optional[CSRMatrix]
+    """`Quantity.VERTEX_GALERKIN_MASS_MATRIX`."""
+    var face_galerkin_mass_matrix: Optional[CSRMatrix]
+    """`Quantity.FACE_GALERKIN_MASS_MATRIX`."""
+    var dec_operators: Optional[DECOperators]
+    """`Quantity.DEC_OPERATORS`."""
+
     def __init__(out self, tick: Int):
         """An empty cache.
 
@@ -413,6 +515,11 @@ struct GeometryCache(Copyable, Movable):
         self.face_tangent_basis = None
         self.vertex_tangent_basis = None
         self.vertex_dual_mean_curvature_normals = None
+        self.cotan_laplacian = None
+        self.vertex_lumped_mass_matrix = None
+        self.vertex_galerkin_mass_matrix = None
+        self.face_galerkin_mass_matrix = None
+        self.dec_operators = None
 
     def has(self, q: Int) -> Bool:
         """Whether a quantity is stored.
@@ -504,6 +611,16 @@ struct GeometryCache(Copyable, Movable):
             self.vertex_tangent_basis = None
         elif q == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
             self.vertex_dual_mean_curvature_normals = None
+        elif q == Quantity.COTAN_LAPLACIAN:
+            self.cotan_laplacian = None
+        elif q == Quantity.VERTEX_LUMPED_MASS_MATRIX:
+            self.vertex_lumped_mass_matrix = None
+        elif q == Quantity.VERTEX_GALERKIN_MASS_MATRIX:
+            self.vertex_galerkin_mass_matrix = None
+        elif q == Quantity.FACE_GALERKIN_MASS_MATRIX:
+            self.face_galerkin_mass_matrix = None
+        elif q == Quantity.DEC_OPERATORS:
+            self.dec_operators = None
 
 
 @always_inline

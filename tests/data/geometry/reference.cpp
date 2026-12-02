@@ -13,6 +13,7 @@
 //   flip E                            put the new vertex at (X, Y, Z); flip
 //   collapse E                        edge E; collapse edge E)
 //   q GEOM.NAME STRIDE N X0 X1 ...   (a quantity, see below)
+//   m GEOM.NAME STRIDE ROWS COLS N R0 C0 X0 R1 C1 X1 ...  (an operator)
 //   end
 //
 // GEOM is `vpg` (the VertexPositionGeometry) or `elg` (an
@@ -25,8 +26,11 @@
 // to keep this file small; the quantities are still computed in full.
 // Mutations pick edges by index among the live ones, so the Mojo test can
 // replay them. Indices are written as doubles, with
-// INVALID_IND as -1. Every double is written as its bit pattern (a decimal
-// int64), so the values are exactly geometry-central's.
+// INVALID_IND as -1. An operator (a sparse matrix) is written as its
+// stored entries, row by row and by column within a row, each as its row,
+// its column (decimal), and its value; only rows divisible by STRIDE are
+// written. Every double is written as its bit pattern (a decimal int64),
+// so the values are exactly geometry-central's.
 
 #include "geometrycentral/surface/edge_length_geometry.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
@@ -78,6 +82,22 @@ static void emitData(const std::string& name, R range, const D& data) {
 
 static void emitScalar(const std::string& name, double x) { putValues(name, {x}); }
 
+static void emitMatrix(const std::string& name, const Eigen::SparseMatrix<double>& A) {
+  Eigen::SparseMatrix<double, Eigen::RowMajor> R = A;
+  std::vector<long long> rows, cols;
+  std::vector<double> xs;
+  for (long r = 0; r < R.outerSize(); r += STRIDE)
+    for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(R, r); it; ++it) {
+      rows.push_back(r), cols.push_back(it.col()), xs.push_back(it.value());
+    }
+  std::printf("m %s %zu %ld %ld %zu", name.c_str(), STRIDE, (long)R.rows(), (long)R.cols(), xs.size());
+  for (size_t k = 0; k < xs.size(); k++) {
+    std::printf(" %lld %lld", rows[k], cols[k]);
+    putBits(xs[k]);
+  }
+  std::printf("\n");
+}
+
 // Require a quantity and write it: Q(geometry, prefix, "mojo_name", GcName, gcField, range)
 #define Q(G, P, NAME, REQ, FIELD, RANGE)                                                                               \
   do {                                                                                                                 \
@@ -88,6 +108,12 @@ static void emitScalar(const std::string& name, double x) { putValues(name, {x})
   do {                                                                                                                 \
     (G).require##REQ();                                                                                                \
     emitScalar(std::string(P) + "." + NAME, (G).FIELD);                                                                \
+  } while (0)
+
+#define M(G, P, NAME, REQ, FIELD)                                                                                      \
+  do {                                                                                                                 \
+    (G).require##REQ();                                                                                                \
+    emitMatrix(std::string(P) + "." + NAME, (G).FIELD);                                                                \
   } while (0)
 
 // The quantities defined on any polygon mesh (on either geometry).
@@ -123,6 +149,18 @@ static void emitTriangleIntrinsic(G& g, const char* p, ManifoldSurfaceMesh& mesh
   Q(g, p, "halfedge_vectors_in_vertex", HalfedgeVectorsInVertex, halfedgeVectorsInVertex, mesh.halfedges());
   Q(g, p, "transport_vectors_along_halfedge", TransportVectorsAlongHalfedge, transportVectorsAlongHalfedge,
     mesh.halfedges());
+  M(g, p, "cotan_laplacian", CotanLaplacian, cotanLaplacian);
+  M(g, p, "vertex_lumped_mass_matrix", VertexLumpedMassMatrix, vertexLumpedMassMatrix);
+  M(g, p, "vertex_galerkin_mass_matrix", VertexGalerkinMassMatrix, vertexGalerkinMassMatrix);
+  M(g, p, "face_galerkin_mass_matrix", FaceGalerkinMassMatrix, faceGalerkinMassMatrix);
+  M(g, p, "hodge0", DECOperators, hodge0);
+  M(g, p, "hodge0_inverse", DECOperators, hodge0Inverse);
+  M(g, p, "hodge1", DECOperators, hodge1);
+  M(g, p, "hodge1_inverse", DECOperators, hodge1Inverse);
+  M(g, p, "hodge2", DECOperators, hodge2);
+  M(g, p, "hodge2_inverse", DECOperators, hodge2Inverse);
+  M(g, p, "d0", DECOperators, d0);
+  M(g, p, "d1", DECOperators, d1);
 }
 
 static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh& mesh, bool triangles) {
@@ -291,7 +329,7 @@ int main() {
   emitMesh("wavy_grid", grid(7, 6, true), wavy(7, 6), true);
 
   {
-    size_t n = 10, m = 6;
+    size_t n = 8, m = 5;
     std::vector<Vector3> ps;
     for (size_t i = 0; i < n; i++)
       for (size_t j = 0; j < m; j++) {

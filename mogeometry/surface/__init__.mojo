@@ -7,6 +7,7 @@ the algorithms on them: geometry-central's `surface/`.
 
 from mogeometry.surface.base_geometry_interface import (
     BaseGeometry,
+    DECOperators,
     GeometryCache,
     GeometryLevel,
     Quantity,
@@ -61,8 +62,11 @@ from mogeometry.surface.intrinsic_geometry_interface import (
     IntrinsicGeometry,
     compute_corner_angles,
     compute_corner_scaled_angles,
+    compute_cotan_laplacian,
+    compute_dec_operators,
     compute_edge_cotan_weights,
     compute_face_areas,
+    compute_face_galerkin_mass_matrix,
     compute_face_gaussian_curvatures,
     compute_halfedge_cotan_weights,
     compute_halfedge_vectors_in_face,
@@ -73,7 +77,9 @@ from mogeometry.surface.intrinsic_geometry_interface import (
     compute_transport_vectors_along_halfedge,
     compute_vertex_angle_sums,
     compute_vertex_dual_areas,
+    compute_vertex_galerkin_mass_matrix,
     compute_vertex_gaussian_curvatures,
+    compute_vertex_lumped_mass_matrix,
 )
 from mogeometry.surface.manifold_surface_mesh import (
     DEFAULT_RENUMBERING_HISTORY,

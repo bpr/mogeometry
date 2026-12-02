@@ -10,6 +10,7 @@ each with the C++ driver that wrote it:
 | `meshio/`    | `meshio/reference.cpp`     | `tests/test_meshio.mojo`     |
 | `mutation/`  | `mutation/reference.cpp`   | `tests/test_mutation.mojo`   |
 | `geometry/`  | `geometry/reference.cpp`   | `tests/test_geometry.mojo`   |
+| `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`). It
 compiles each driver, with any geometry-central sources it needs,
@@ -74,9 +75,21 @@ quantity geometry-central's `VertexPositionGeometry` computes on it
 (`q vpg.NAME STRIDE N ...`), and on triangle meshes those of an
 `EdgeLengthGeometry` built from its edge lengths (`q elg.NAME ...`):
 the values on the live elements in mesh order, as bit patterns, NAME
-being the Mojo accessor's name. On bob_small only every fifth element
-(STRIDE) is written, to keep the file near 1 MB; the quantities are
+being the Mojo accessor's name. Operators (`m GEOM.NAME STRIDE ROWS COLS N
+...`) are their stored entries, row by row, each as row, column, and
+value. On bob_small only every fifth element
+(STRIDE), or every fifth row of an operator, is written, to keep the file near 1.3 MB; the quantities are
 still computed in full. The meshes are generated (a tetrahedron, a wavy
 grid, a torus, an open tube, a quad grid) or `tests/meshes/bob_small.ply`,
 plain and after splits, flips, and collapses. The driver's header gives
 the layout.
+
+`mojodec/reference.txt` comes from MojoDEC, not geometry-central:
+`mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
+each unmutated triangle mesh of `geometry/reference.txt`, and writes its
+edges and faces (sorted vertex lists, faces with their parity), its
+circumcentric Hodge stars, `d0`, `d1`, and `d0^T star1 d0`. Rebuild it
+with `pixi run ref-mojodec` (`build_mojodec_reference.sh`, which runs in
+the MojoDEC checkout at `$MOJODEC_PATH`, default `../MojoDEC`), and again
+whenever `ref-data` changes the geometry meshes. The driver's header
+gives the layout.

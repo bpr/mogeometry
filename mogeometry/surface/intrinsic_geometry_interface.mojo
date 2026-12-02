@@ -11,8 +11,11 @@ Intrinsic geometry (`mogeometry.surface.intrinsic_geometry_interface`)
 =====================================================================
 The quantities a surface's metric determines: edge lengths, face areas,
 vertex dual areas, corner angles, angle sums and scaled angles, Gaussian
-curvatures, cotan weights, length scales, and the tangent-space vectors
-and transport. `IntrinsicGeometry` is the trait (geometry-central's
+curvatures, cotan weights, length scales, the tangent-space vectors and
+transport, the cotan Laplacian and mass matrices, and the DEC operators
+(`d0`, `d1`, the Hodge stars; molina
+`CSRMatrix`es, rows and columns by the dense `vertex_indices()` or
+`face_indices()`). `IntrinsicGeometry` is the trait (geometry-central's
 `IntrinsicGeometryInterface`); `EdgeLengthGeometry` and
 `VertexPositionGeometry` realize it.
 
@@ -22,15 +25,17 @@ formulas and order of operations. Faces must be triangles; the functions
 raise otherwise (geometry-central's `GC_SAFETY_ASSERT`).
 
 Differences from geometry-central: see `base_geometry_interface`. The
-operators (`cotanLaplacian`, the mass matrices, the connection
-Laplacians, the Crouzeix-Raviart operators, the DEC operators) are not
-ported yet.
+connection Laplacians and the Crouzeix-Raviart operators are not ported
+yet.
 """
 
 from std.math import acos, sqrt
 
+from molina import CSRMatrix
+
 from mogeometry.surface.base_geometry_interface import (
     BaseGeometry,
+    DECOperators,
     Quantity,
     base_dependencies,
     depends,
@@ -489,6 +494,245 @@ def compute_transport_vectors_along_halfedge(
     return t^
 
 
+def compute_cotan_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    edge_cotan_weights: EdgeData[Float64],
+) raises -> CSRMatrix:
+    """The cotan Laplacian, the `n_vertices x n_vertices` matrix with
+    `-w` at `(i, j)` and `w` added to `(i, i)` and `(j, j)` for each edge
+    `ij` of cotan weight `w`: positive semidefinite (where the weights are
+    positive), the sign of geometry-central's (and of `d0^T star1 d0`).
+
+    Args:
+        mesh: The mesh.
+        vertex_indices: A dense index for each vertex.
+        edge_cotan_weights: The cotan weight of each edge.
+
+    Returns:
+        The Laplacian.
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does (an index out of range).
+    """
+    var n = mesh.n_vertices()
+    var m = 4 * mesh.n_edges()
+    var rows = List[Int](capacity=m)
+    var cols = List[Int](capacity=m)
+    var vals = List[Float64](capacity=m)
+    for e in mesh.edges():
+        var he = mesh.halfedge(e)
+        var i_tail = vertex_indices[mesh.vertex(he)]
+        var i_head = vertex_indices[mesh.vertex(mesh.next(he))]
+        var w = edge_cotan_weights[e]
+        rows.append(i_tail)
+        cols.append(i_tail)
+        vals.append(w)
+        rows.append(i_head)
+        cols.append(i_head)
+        vals.append(w)
+        rows.append(i_tail)
+        cols.append(i_head)
+        vals.append(-w)
+        rows.append(i_head)
+        cols.append(i_tail)
+        vals.append(-w)
+    return CSRMatrix.from_coo(n, n, rows, cols, vals)
+
+
+def compute_vertex_lumped_mass_matrix(
+    mesh: ManifoldSurfaceMesh, vertex_dual_areas: VertexData[Float64]
+) raises -> CSRMatrix:
+    """The diagonal matrix of the vertex dual areas, in the order of
+    `vertex_indices()`.
+
+    Args:
+        mesh: The mesh.
+        vertex_dual_areas: The dual area of each vertex.
+
+    Returns:
+        The lumped mass matrix.
+
+    Raises:
+        Does not raise in practice (`CSRMatrix.diag`).
+    """
+    var d = List[Float64](capacity=mesh.n_vertices())
+    for v in mesh.vertices():
+        d.append(vertex_dual_areas[v])
+    return CSRMatrix.diag(d)
+
+
+def compute_vertex_galerkin_mass_matrix(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    face_areas: FaceData[Float64],
+) raises -> CSRMatrix:
+    """The mass matrix of piecewise linear functions on vertices: each
+    triangle of area `A` adds `A / 6` to its vertices' diagonal entries
+    and `A / 12` to the entries between them.
+
+    Args:
+        mesh: The mesh (triangles).
+        vertex_indices: A dense index for each vertex.
+        face_areas: The area of each face.
+
+    Returns:
+        The Galerkin mass matrix.
+
+    Raises:
+        If a face is not a triangle.
+    """
+    var n = mesh.n_vertices()
+    var m = 9 * mesh.n_faces()
+    var rows = List[Int](capacity=m)
+    var cols = List[Int](capacity=m)
+    var vals = List[Float64](capacity=m)
+    for f in mesh.faces():
+        var area = face_areas[f]
+        var he = mesh.halfedge(f)
+        var a = vertex_indices[mesh.vertex(he)]
+        he = mesh.next(he)
+        var b = vertex_indices[mesh.vertex(he)]
+        he = mesh.next(he)
+        var c = vertex_indices[mesh.vertex(he)]
+        if mesh.next(he) != mesh.halfedge(f):
+            raise _triangles_only("compute_vertex_galerkin_mass_matrix")
+        var idx = [a, b, c]
+        for root in range(3):
+            var i = idx[root]
+            var j = idx[(root + 1) % 3]
+            var k = idx[(root + 2) % 3]
+            rows.append(i)
+            cols.append(i)
+            vals.append(area / 6.0)
+            rows.append(i)
+            cols.append(j)
+            vals.append(area / 12.0)
+            rows.append(i)
+            cols.append(k)
+            vals.append(area / 12.0)
+    return CSRMatrix.from_coo(n, n, rows, cols, vals)
+
+
+def compute_face_galerkin_mass_matrix(
+    mesh: ManifoldSurfaceMesh,
+    face_indices: FaceData[Int],
+    face_areas: FaceData[Float64],
+) raises -> CSRMatrix:
+    """The mass matrix of piecewise constant functions on faces: the
+    diagonal matrix of the face areas.
+
+    Args:
+        mesh: The mesh.
+        face_indices: A dense index for each face.
+        face_areas: The area of each face.
+
+    Returns:
+        The Galerkin mass matrix on faces.
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does (an index out of range).
+    """
+    var n = mesh.n_faces()
+    var rows = List[Int](capacity=n)
+    var vals = List[Float64](capacity=n)
+    for f in mesh.faces():
+        rows.append(face_indices[f])
+        vals.append(face_areas[f])
+    return CSRMatrix.from_coo(n, n, rows, rows, vals)
+
+
+def _diagonal(values: List[Float64]) raises -> CSRMatrix:
+    return CSRMatrix.diag(values)
+
+
+def _inverses(values: List[Float64]) -> List[Float64]:
+    var out = List[Float64](capacity=len(values))
+    for x in values:
+        out.append(1.0 / x)
+    return out^
+
+
+def compute_dec_operators(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    edge_indices: EdgeData[Int],
+    face_indices: FaceData[Int],
+    vertex_dual_areas: VertexData[Float64],
+    edge_cotan_weights: EdgeData[Float64],
+    face_areas: FaceData[Float64],
+) raises -> DECOperators:
+    """The DEC operators (see `DECOperators`): `d0`, `d1`, and the
+    diagonal Hodge stars from the dual areas, cotan weights, and face
+    areas, with their inverses.
+
+    Args:
+        mesh: The mesh.
+        vertex_indices: A dense index for each vertex.
+        edge_indices: A dense index for each edge.
+        face_indices: A dense index for each face.
+        vertex_dual_areas: The dual area of each vertex.
+        edge_cotan_weights: The cotan weight of each edge.
+        face_areas: The area of each face.
+
+    Returns:
+        The operators.
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does (an index out of range).
+    """
+    var n_v = mesh.n_vertices()
+    var n_e = mesh.n_edges()
+    var n_f = mesh.n_faces()
+    # The stars, by dense index; an inverse is one over the star's entry,
+    # as Eigen inverts a diagonal.
+    var h0 = List[Float64](length=n_v, fill=0.0)
+    for v in mesh.vertices():
+        h0[vertex_indices[v]] = vertex_dual_areas[v] / 1.0
+    var h1 = List[Float64](length=n_e, fill=0.0)
+    for e in mesh.edges():
+        h1[edge_indices[e]] = edge_cotan_weights[e]
+    var h2 = List[Float64](length=n_f, fill=0.0)
+    for f in mesh.faces():
+        h2[face_indices[f]] = 1.0 / face_areas[f]
+    # d0: each edge's head minus its tail
+    var rows = List[Int](capacity=2 * n_e)
+    var cols = List[Int](capacity=2 * n_e)
+    var vals = List[Float64](capacity=2 * n_e)
+    for e in mesh.edges():
+        var i = edge_indices[e]
+        var he = mesh.halfedge(e)
+        rows.append(i)
+        cols.append(vertex_indices[mesh.vertex(mesh.next(he))])
+        vals.append(1.0)
+        rows.append(i)
+        cols.append(vertex_indices[mesh.vertex(he)])
+        vals.append(-1.0)
+    var d0 = CSRMatrix.from_coo(n_e, n_v, rows, cols, vals)
+    # d1: each face's edges, signed by orientation
+    rows = List[Int](capacity=3 * n_f)
+    cols = List[Int](capacity=3 * n_f)
+    vals = List[Float64](capacity=3 * n_f)
+    for f in mesh.faces():
+        var i = face_indices[f]
+        for he in mesh.adjacent_halfedges(f):
+            var e = mesh.edge(he)
+            rows.append(i)
+            cols.append(edge_indices[e])
+            vals.append(1.0 if he == mesh.halfedge(e) else -1.0)
+    var d1 = CSRMatrix.from_coo(n_f, n_e, rows, cols, vals)
+    return DECOperators(
+        _diagonal(h0),
+        _diagonal(_inverses(h0)),
+        _diagonal(h1),
+        _diagonal(_inverses(h1)),
+        _diagonal(h2),
+        _diagonal(_inverses(h2)),
+        d0^,
+        d1^,
+    )
+
+
 def intrinsic_dependencies(q: Int) -> UInt64:
     """What each intrinsic quantity is computed from, as geometry-central
     computes it from edge lengths (realizations may override).
@@ -528,6 +772,23 @@ def intrinsic_dependencies(q: Int) -> UInt64:
         return depends(Q.EDGE_LENGTHS, Q.CORNER_SCALED_ANGLES)
     if q == Q.TRANSPORT_VECTORS_ALONG_HALFEDGE:
         return depends(Q.HALFEDGE_VECTORS_IN_VERTEX)
+    if q == Q.COTAN_LAPLACIAN:
+        return depends(Q.VERTEX_INDICES, Q.EDGE_COTAN_WEIGHTS)
+    if q == Q.VERTEX_LUMPED_MASS_MATRIX:
+        return depends(Q.VERTEX_DUAL_AREAS)
+    if q == Q.VERTEX_GALERKIN_MASS_MATRIX:
+        return depends(Q.VERTEX_INDICES, Q.FACE_AREAS)
+    if q == Q.FACE_GALERKIN_MASS_MATRIX:
+        return depends(Q.FACE_INDICES, Q.FACE_AREAS)
+    if q == Q.DEC_OPERATORS:
+        return depends(
+            Q.VERTEX_INDICES,
+            Q.EDGE_INDICES,
+            Q.FACE_INDICES,
+            Q.VERTEX_DUAL_AREAS,
+            Q.EDGE_COTAN_WEIGHTS,
+            Q.FACE_AREAS,
+        )
     return base_dependencies(q)
 
 
@@ -643,6 +904,43 @@ trait IntrinsicGeometry(BaseGeometry):
                 self._cache().halfedge_vectors_in_vertex.unsafe_value(),
             )
             self._cache().transport_vectors_along_halfedge = r^
+        elif q == Q.COTAN_LAPLACIAN:
+            var r = compute_cotan_laplacian(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().edge_cotan_weights.unsafe_value(),
+            )
+            self._cache().cotan_laplacian = r^
+        elif q == Q.VERTEX_LUMPED_MASS_MATRIX:
+            var r = compute_vertex_lumped_mass_matrix(
+                self.mesh(), self._cache().vertex_dual_areas.unsafe_value()
+            )
+            self._cache().vertex_lumped_mass_matrix = r^
+        elif q == Q.VERTEX_GALERKIN_MASS_MATRIX:
+            var r = compute_vertex_galerkin_mass_matrix(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().face_areas.unsafe_value(),
+            )
+            self._cache().vertex_galerkin_mass_matrix = r^
+        elif q == Q.FACE_GALERKIN_MASS_MATRIX:
+            var r = compute_face_galerkin_mass_matrix(
+                self.mesh(),
+                self._cache().face_indices.unsafe_value(),
+                self._cache().face_areas.unsafe_value(),
+            )
+            self._cache().face_galerkin_mass_matrix = r^
+        elif q == Q.DEC_OPERATORS:
+            var r = compute_dec_operators(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().edge_indices.unsafe_value(),
+                self._cache().face_indices.unsafe_value(),
+                self._cache().vertex_dual_areas.unsafe_value(),
+                self._cache().edge_cotan_weights.unsafe_value(),
+                self._cache().face_areas.unsafe_value(),
+            )
+            self._cache().dec_operators = r^
         else:
             self._compute_base[q]()
 
@@ -876,3 +1174,179 @@ trait IntrinsicGeometry(BaseGeometry):
         return widen[o](
             self._cache().transport_vectors_along_halfedge.unsafe_value()
         )
+
+    # === Operators
+
+    def cotan_laplacian[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The cotan Laplacian, rows and columns by `vertex_indices()`
+        (`Quantity.COTAN_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.COTAN_LAPLACIAN]()
+        return widen[o](self._cache().cotan_laplacian.unsafe_value())
+
+    def vertex_lumped_mass_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The diagonal matrix of the vertex dual areas
+        (`Quantity.VERTEX_LUMPED_MASS_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
+        return widen[o](self._cache().vertex_lumped_mass_matrix.unsafe_value())
+
+    def vertex_galerkin_mass_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The mass matrix of piecewise linear functions on vertices
+        (`Quantity.VERTEX_GALERKIN_MASS_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
+        return widen[o](
+            self._cache().vertex_galerkin_mass_matrix.unsafe_value()
+        )
+
+    def face_galerkin_mass_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The diagonal matrix of the face areas, rows and columns by
+        `face_indices()` (`Quantity.FACE_GALERKIN_MASS_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.FACE_GALERKIN_MASS_MATRIX]()
+        return widen[o](self._cache().face_galerkin_mass_matrix.unsafe_value())
+
+    def dec_operators[o: ImmOrigin](ref[o] self) -> ref[o] DECOperators:
+        """All eight DEC operators (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to them.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](self._cache().dec_operators.unsafe_value())
+
+    def hodge0[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The vertex Hodge star: the barycentric dual areas (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](self._cache().dec_operators.unsafe_value().hodge0)
+
+    def hodge0_inverse[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """One over `hodge0()`'s entries (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](
+            self._cache().dec_operators.unsafe_value().hodge0_inverse
+        )
+
+    def hodge1[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The edge Hodge star: the cotan weights (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](self._cache().dec_operators.unsafe_value().hodge1)
+
+    def hodge1_inverse[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """One over `hodge1()`'s entries (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](
+            self._cache().dec_operators.unsafe_value().hodge1_inverse
+        )
+
+    def hodge2[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The face Hodge star: one over the face areas (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](self._cache().dec_operators.unsafe_value().hodge2)
+
+    def hodge2_inverse[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """One over `hodge2()`'s entries (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](
+            self._cache().dec_operators.unsafe_value().hodge2_inverse
+        )
+
+    def d0[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The coboundary on vertices (edges x vertices) (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](self._cache().dec_operators.unsafe_value().d0)
+
+    def d1[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The coboundary on edges (faces x edges) (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[o](self._cache().dec_operators.unsafe_value().d1)

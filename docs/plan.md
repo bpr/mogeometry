@@ -57,12 +57,16 @@ library is about 40,000 lines of C++.
    immediates, and every quantity except the operators: indices,
    lengths, areas, angles, Gaussian, mean, and principal curvatures,
    cotan weights, length scales, tangent vectors and transport, normals,
-   centroids, tangent bases, dual mean curvature normals.
-   *Next:* the `Vector3` SIMD experiment on these kernels (Performance
-   experiments), then the operators on molina: cotan Laplacian, mass
-   matrices, DEC operators (compare with MojoDEC), then the connection
-   Laplacians (the complex-matrix question below), Crouzeix-Raviart, and
-   the polygon operators; then `MutationManager`.
+   centroids, tangent bases, dual mean curvature normals; the `Vector3`
+   SIMD layout (Performance experiments); and on molina, the cotan
+   Laplacian and the vertex (lumped, Galerkin) and face mass matrices,
+   entry for entry geometry-central's (molina's `from_coo` sums
+   duplicates in insertion order, as Eigen's `setFromTriplets` does);
+   the DEC operators (`d0`, `d1`, the Hodge stars and their inverses),
+   also checked against MojoDEC's.
+   *Next:* the connection Laplacians (the complex-matrix question
+   below), Crouzeix-Raviart, and the polygon operators; then
+   `MutationManager`.
 4. **Algorithms on fixed meshes**: heat method distance, vector heat
    method, signed heat method, direction fields, fast marching, exact
    geodesics (MMP), trace geodesic and surface points, parameterization

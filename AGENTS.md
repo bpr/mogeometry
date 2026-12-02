@@ -31,7 +31,9 @@ element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
 out) through `SimplePolygonMesh` and `meshio`; and the start of layer 3:
 the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
-with every quantity but the operators. The reference-data pipeline
+with every quantity, the cotan Laplacian, the mass matrices, and the
+DEC operators (molina `CSRMatrix`es); the connection Laplacians are
+next. The reference-data pipeline
 tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -47,6 +49,7 @@ pixi run package             # build/mogeometry.mojoc
 pixi run format              # mojo format mogeometry tests benchmarks
 pixi run doc-check           # doc string warnings vs docs/docstring-baseline.txt
 pixi run -e ref ref-data     # rebuild tests/data/*/reference.txt from geometry-central
+pixi run ref-mojodec         # rebuild tests/data/mojodec/ from ../MojoDEC
 pixi run bench-handles       # the element-handle experiment (release build)
 ```
 
@@ -391,6 +394,7 @@ Record each decision here, with its reason, when it is made.
   assets (`tests/meshes/`: `bob_small.ply`, `spot.ply`); its other
   assets carry no license, so they are not copied.
 - Geometry reference data (`tests/data/geometry/`) is every quantity
+  and operator (sparsity pattern compared exactly, values in roundoffs)
   of both geometries on a few meshes (one after splits, flips, and
   collapses, replayed by the test), compared in roundoffs: most within
   16; the halfedge vectors in faces and the transport across halfedges
@@ -398,6 +402,15 @@ Record each decision here, with its reason, when it is made.
   (`sqrt(H^2 - K)`) further, because Mojo fuses multiply-adds there
   (`_tolerance` in `tests/test_geometry.mojo` gives the bounds and the
   observed worst cases).
+- MojoDEC reference data (`tests/data/mojodec/`) is MojoDEC's
+  circumcentric DEC operators on the geometry meshes, written by
+  `tests/data/mojodec/export.mojo`, a driver that imports mojodec (the
+  library never does) and runs in MojoDEC's environment (`pixi run
+  ref-mojodec`). The test matches edges and faces by their vertices:
+  `d0` and `d1` agree exactly up to the edge orientations, `star1` and
+  the Laplacian `d0^T star1 d0` within 4 roundoffs of the cotan
+  formulas, `star2` within 13; the vertex stars differ (barycentric
+  against circumcentric duals) but sum to the same area.
 - Mutation reference data (`tests/data/mutation/`) is scripts of
   mutations with geometry-central's result for each and its raw arrays
   (dead elements included) and container contents after them; the test

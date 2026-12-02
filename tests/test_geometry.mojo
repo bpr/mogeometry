@@ -7,7 +7,7 @@
 # test/src/halfedge_geometry_test.cpp (on bob_small and spot, as lego.ply
 # and sphere_small.ply are not ours to copy) and cover the cache itself.
 
-from std.collections import Optional
+from std.collections import Dict, Optional
 from std.math import isnan, sqrt
 from std.memory import bitcast
 from std.testing import (
@@ -17,6 +17,8 @@ from std.testing import (
     assert_raises,
     assert_true,
 )
+
+from molina import CSRMatrix, SparseCholesky, real_vector
 
 from mogeometry import (
     PI,
@@ -43,6 +45,7 @@ from mogeometry import (
 comptime REFERENCE = "tests/data/geometry/reference.txt"
 comptime BOB = "tests/meshes/bob_small.ply"
 comptime SPOT = "tests/meshes/spot.ply"
+comptime MOJODEC = "tests/data/mojodec/reference.txt"
 comptime EPS = 2.220446049250313e-16
 
 
@@ -70,12 +73,27 @@ struct Record(Copyable, Movable):
     var values: List[Float64]
 
 
+@fieldwise_init
+struct MatrixRecord(Copyable, Movable):
+    """An operator: its shape and its stored entries in rows divisible by
+    `stride`, row by row."""
+
+    var name: String
+    var stride: Int
+    var nrows: Int
+    var ncols: Int
+    var rows: List[Int]
+    var cols: List[Int]
+    var values: List[Float64]
+
+
 struct Case(Copyable, Movable):
     var name: String
     var faces: List[List[Int]]
     var positions: List[Vector3]
     var ops: List[Op]
     var records: List[Record]
+    var matrices: List[MatrixRecord]
 
     def __init__(out self, name: String):
         self.name = name
@@ -83,6 +101,7 @@ struct Case(Copyable, Movable):
         self.positions = List[Vector3]()
         self.ops = List[Op]()
         self.records = List[Record]()
+        self.matrices = List[MatrixRecord]()
 
 
 def _bits(word: StringSlice) raises -> Float64:
@@ -139,6 +158,25 @@ def _cases() raises -> List[Case]:
                 for k in range(atol(x[3])):
                     values.append(_bits(x[4 + k]))
                 c.records.append(Record(String(x[1]), atol(x[2]), values^))
+            elif x[0] == "m":
+                var rows = List[Int]()
+                var cols = List[Int]()
+                var values = List[Float64]()
+                for k in range(atol(x[5])):
+                    rows.append(atol(x[6 + 3 * k]))
+                    cols.append(atol(x[7 + 3 * k]))
+                    values.append(_bits(x[8 + 3 * k]))
+                c.matrices.append(
+                    MatrixRecord(
+                        String(x[1]),
+                        atol(x[2]),
+                        atol(x[3]),
+                        atol(x[4]),
+                        rows^,
+                        cols^,
+                        values^,
+                    )
+                )
             else:
                 raise Error(String("unexpected line: ", x[0]))
         out.append(c^)
@@ -408,6 +446,73 @@ def _embedded(
     return o^
 
 
+def _operator[G: IntrinsicGeometry](mut g: G, name: String) raises -> CSRMatrix:
+    """Requires the named operator and returns a copy."""
+    comptime Q = Quantity
+    if name == "cotan_laplacian":
+        g.require[Q.COTAN_LAPLACIAN]()
+        return g.cotan_laplacian().copy()
+    if name == "vertex_lumped_mass_matrix":
+        g.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
+        return g.vertex_lumped_mass_matrix().copy()
+    if name == "vertex_galerkin_mass_matrix":
+        g.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
+        return g.vertex_galerkin_mass_matrix().copy()
+    if name == "face_galerkin_mass_matrix":
+        g.require[Q.FACE_GALERKIN_MASS_MATRIX]()
+        return g.face_galerkin_mass_matrix().copy()
+    if name.startswith("hodge") or name == "d0" or name == "d1":
+        g.require[Q.DEC_OPERATORS]()
+        ref d = g.dec_operators()
+        if name == "hodge0":
+            return d.hodge0.copy()
+        if name == "hodge0_inverse":
+            return d.hodge0_inverse.copy()
+        if name == "hodge1":
+            return d.hodge1.copy()
+        if name == "hodge1_inverse":
+            return d.hodge1_inverse.copy()
+        if name == "hodge2":
+            return d.hodge2.copy()
+        if name == "hodge2_inverse":
+            return d.hodge2_inverse.copy()
+        if name == "d0":
+            return d.d0.copy()
+        if name == "d1":
+            return d.d1.copy()
+    raise Error(String("not an operator: ", name))
+
+
+def _compare_matrix(
+    mut worst: Worst, case_name: String, rec: MatrixRecord, a: CSRMatrix
+) raises:
+    """The same shape, the same stored entries in the sampled rows, and
+    values within the quantity's tolerance."""
+    var what = String(case_name, " ", rec.name)
+    assert_equal(a.nrows, rec.nrows, what)
+    assert_equal(a.ncols, rec.ncols, what)
+    var got = List[Float64]()
+    var k = 0
+    for r in range(0, a.nrows, rec.stride):
+        for p in range(a.indptr[r], a.indptr[r + 1]):
+            assert_true(k < len(rec.rows), what)
+            assert_equal(rec.rows[k], r, what)
+            assert_equal(rec.cols[k], a.indices[p], what)
+            got.append(a.data[p])
+            k += 1
+    assert_equal(k, len(rec.rows), what)
+    var want = rec.values.copy()
+    if rec.name.endswith("_inverse"):
+        # An inverse star is one over the star's entry in both codes, and
+        # a cotan weight that is zero in exact arithmetic (a right angle)
+        # leaves a ~1e-17 residue of either sign, so the inverses
+        # themselves can differ without bound: compare their reciprocals.
+        for i in range(len(got)):
+            got[i] = 1.0 / got[i]
+            want[i] = 1.0 / want[i]
+    _compare(worst, case_name, Record(rec.name, rec.stride, want^), got)
+
+
 # ===----------------------------------------------------------------------=== #
 # Comparing
 # ===----------------------------------------------------------------------=== #
@@ -430,14 +535,16 @@ def _tolerance(name: String) -> Float64:
 
     - The halfedge vectors in a face place the third corner at
       `sqrt(l_ca^2 - h^2)`, which cancels when the corner's angle is near
-      90 degrees; the transport across halfedges divides two of them.
-      Observed: 152 and 1,731.
+      90 degrees; the transport across halfedges divides two of them, and
+      the face principal curvature directions square them. Observed:
+      152, 1,731, and 308.
     - The principal curvatures take `sqrt(H^2 - K)` of pointwise
       curvatures, after dividing by dual areas. Observed: 239.
     """
     if (
         name == "halfedge_vectors_in_face"
         or name == "transport_vectors_across_halfedge"
+        or name == "face_principal_curvature_directions"
     ):
         return 16384.0
     if (
@@ -540,10 +647,198 @@ def test_quantities_match_geometry_central() raises:
                     )
                 _compare(worst, c.name, rec, _intrinsic(elg.value(), name, s))
             n += 1
-    assert_true(n > 250)
+        for rec in c.matrices:
+            var parts = rec.name.split(".")
+            var name = String(parts[1])
+            if parts[0] == "vpg":
+                _compare_matrix(worst, c.name, rec, _operator(geom, name))
+            else:
+                _compare_matrix(
+                    worst, c.name, rec, _operator(elg.value(), name)
+                )
+            n += 1
+    assert_true(n > 370)
     print("    worst difference in roundoffs, per quantity:")
     for i in range(len(worst.names)):
         print("     ", worst.names[i], worst.worst[i], "at", worst.where_[i])
+
+
+# ===----------------------------------------------------------------------=== #
+# Against MojoDEC
+# ===----------------------------------------------------------------------=== #
+
+
+struct DecCase(Movable):
+    """MojoDEC's operators on one mesh (tests/data/mojodec/)."""
+
+    var name: String
+    var edges: List[Int]
+    """Sorted vertex pairs, flat."""
+    var faces: List[Int]
+    """Sorted vertex triples and parity, flat (4 per face)."""
+    var stars: List[List[Float64]]
+    var matrices: Dict[String, Dict[Int, Float64]]
+    """`d0`, `d1`, `laplacian`: entry `(r, c)` at key `r * 2^32 + c`."""
+
+    def __init__(out self, name: String):
+        self.name = name
+        self.edges = List[Int]()
+        self.faces = List[Int]()
+        self.stars = List[List[Float64]]()
+        self.matrices = Dict[String, Dict[Int, Float64]]()
+
+
+def _key(r: Int, c: Int) -> Int:
+    return (r << 32) + c
+
+
+def _dec_cases() raises -> List[DecCase]:
+    var out = List[DecCase]()
+    var text: String
+    with open(MOJODEC, "r") as f:
+        text = f.read()
+    var lines = text.splitlines()
+    var i = 0
+    while i < len(lines):
+        var c = DecCase(String(lines[i].split(" ")[1]))
+        i += 1
+        while lines[i] != "end":
+            var x = lines[i].split(" ")
+            i += 1
+            if x[0] == "edges":
+                for k in range(2 * atol(x[1])):
+                    c.edges.append(atol(x[2 + k]))
+            elif x[0] == "faces":
+                for k in range(4 * atol(x[1])):
+                    c.faces.append(atol(x[2 + k]))
+            elif x[0].startswith("star"):
+                var vals = List[Float64]()
+                for k in range(atol(x[1])):
+                    vals.append(_bits(x[2 + k]))
+                c.stars.append(vals^)
+            else:
+                var m = Dict[Int, Float64]()
+                for k in range(atol(x[1])):
+                    m[_key(atol(x[2 + 3 * k]), atol(x[3 + 3 * k]))] = _bits(
+                        x[4 + 3 * k]
+                    )
+                c.matrices[String(x[0])] = m^
+        i += 1
+        out.append(c^)
+    return out^
+
+
+def _entries(a: CSRMatrix) -> Dict[Int, Float64]:
+    var m = Dict[Int, Float64]()
+    for r in range(a.nrows):
+        for p in range(a.indptr[r], a.indptr[r + 1]):
+            m[_key(r, a.indices[p])] = a.data[p]
+    return m^
+
+
+def test_dec_operators_match_mojodec() raises:
+    """The DEC operators against MojoDEC's (circumcentric)
+    on the same meshes. After matching edges and faces by their vertices,
+    with the signs that relate the two orientations: `d0` and `d1` agree
+    exactly; `hodge1` is MojoDEC's `star1` (the circumcentric dual edge
+    over the edge is half the sum of the cotangents) and `hodge2` its
+    `star2`, within roundoffs of the two formulas; `hodge0` differs (the
+    barycentric dual against the circumcentric one) but both sum to the
+    area; and the cotan Laplacian is MojoDEC's `d0^T star1 d0`."""
+    var meshes = _cases()
+    var worst_star1 = 0.0
+    var worst_star2 = 0.0
+    var worst_lap = 0.0
+    var n = 0
+    for dc in _dec_cases():
+        var c = Case("")
+        for x in meshes:
+            if x.name == dc.name:
+                c = x.copy()
+        var geom = _geometry(c)
+        geom.require[Quantity.DEC_OPERATORS]()
+        geom.require[Quantity.COTAN_LAPLACIAN]()
+        geom.require[Quantity.VERTEX_INDICES]()
+        geom.require[Quantity.EDGE_INDICES]()
+        geom.require[Quantity.FACE_INDICES]()
+        ref mesh = geom.mesh()
+        for v in mesh.vertices():
+            assert_equal(geom.vertex_indices()[v], v.index())
+        ref d = geom.dec_operators()
+        var d0 = _entries(d.d0)
+        var d1 = _entries(d.d1)
+        var lap = _entries(geom.cotan_laplacian())
+        # edges: MojoDEC's k is (a, b), a < b, oriented a -> b
+        var n_e = len(dc.edges) // 2
+        assert_equal(n_e, mesh.n_edges())
+        var edge_of = Dict[Int, Int]()  # MojoDEC edge -> our dense index
+        var edge_sign = List[Float64]()
+        for k in range(n_e):
+            var a = dc.edges[2 * k]
+            var b = dc.edges[2 * k + 1]
+            var e = mesh.connecting_edge(Vertex(a), Vertex(b))
+            var ie = geom.edge_indices()[e]
+            var s = (
+                1.0 if mesh.tail_vertex(mesh.halfedge(e)).index() == a else -1.0
+            )
+            edge_of[k] = ie
+            edge_sign.append(s)
+            for v in [a, b]:
+                assert_equal(d0[_key(ie, v)], s * dc.matrices["d0"][_key(k, v)])
+            var w = d.hodge1.data[d.hodge1.indptr[ie]]
+            worst_star1 = max(worst_star1, _roundoffs(w, dc.stars[1][k]))
+        # faces: by their vertices; both orient them as the input does
+        # (MojoDEC's d1 applies the sorted simplices' parity)
+        var face_of = Dict[Int, Int]()
+        for f in mesh.faces():
+            var vs = List[Int]()
+            for v in mesh.adjacent_vertices(f):
+                vs.append(v.index())
+            sort(vs)
+            face_of[_key(vs[0], (vs[1] << 16) + vs[2])] = geom.face_indices()[f]
+        var n_f = len(dc.faces) // 4
+        assert_equal(n_f, mesh.n_faces())
+        for k in range(n_f):
+            var key = _key(
+                dc.faces[4 * k],
+                (dc.faces[4 * k + 1] << 16) + dc.faces[4 * k + 2],
+            )
+            var i_f = face_of[key]
+            for item in dc.matrices["d1"].items():
+                if item.key >> 32 != k:
+                    continue
+                var ke = item.key & 0xFFFFFFFF
+                var ie = edge_of[ke]
+                assert_equal(d1[_key(i_f, ie)], edge_sign[ke] * item.value)
+            var a2 = d.hodge2.data[d.hodge2.indptr[i_f]]
+            worst_star2 = max(worst_star2, _roundoffs(a2, dc.stars[2][k]))
+        assert_equal(len(d1), len(dc.matrices["d1"]))
+        # the vertex stars: different duals, the same total area
+        var bary = 0.0
+        var circ = 0.0
+        for x in d.hodge0.data:
+            bary += x
+        for x in dc.stars[0]:
+            circ += x
+        assert_true(_near(bary, circ, 1e-12 * bary), String(bary, " ", circ))
+        # the Laplacian, entry for entry
+        assert_equal(len(lap), len(dc.matrices["laplacian"]))
+        for item in dc.matrices["laplacian"].items():
+            var r = _roundoffs(lap[item.key], item.value)
+            worst_lap = max(worst_lap, r)
+        n += 1
+    assert_equal(n, 5)
+    print(
+        "    worst roundoffs against MojoDEC: star1",
+        worst_star1,
+        " star2",
+        worst_star2,
+        " laplacian",
+        worst_lap,
+    )
+    assert_true(worst_star1 < 64)
+    assert_true(worst_star2 < 64)
+    assert_true(worst_lap < 64)
 
 
 def test_polygon_meshes() raises:
@@ -865,13 +1160,25 @@ def test_gauss_bonnet() raises:
         assert_true(_near(k_f, want, 1e-2), String(path, ": ", k_f))
 
 
+def _entry_sum(a: CSRMatrix) -> Float64:
+    var s = 0.0
+    for x in a.data:
+        s += x
+    return s
+
+
 def test_surface_area_equivalence() raises:
-    """SurfaceAreaEquivalence (the parts without operators): the face areas
-    and the vertex dual areas sum to the same area."""
+    """SurfaceAreaEquivalence (without the DEC operators): the face areas,
+    the vertex dual areas, and the entries of the lumped, Galerkin, and
+    face mass matrices all sum to the surface area."""
     for path in [BOB, SPOT]:
         var geom = read_manifold_surface_mesh(path)
-        geom.require[Quantity.FACE_AREAS]()
-        geom.require[Quantity.VERTEX_DUAL_AREAS]()
+        comptime Q = Quantity
+        geom.require[Q.FACE_AREAS]()
+        geom.require[Q.VERTEX_DUAL_AREAS]()
+        geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
+        geom.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
+        geom.require[Q.FACE_GALERKIN_MASS_MATRIX]()
         var a_f = 0.0
         for f in geom.mesh().faces():
             a_f += geom.face_areas()[f]
@@ -879,6 +1186,180 @@ def test_surface_area_equivalence() raises:
         for v in geom.mesh().vertices():
             a_v += geom.vertex_dual_areas()[v]
         assert_true(_near(a_f, a_v, 1e-6))
+        assert_true(
+            _near(a_v, _entry_sum(geom.vertex_lumped_mass_matrix()), 1e-6)
+        )
+        assert_true(
+            _near(a_v, _entry_sum(geom.vertex_galerkin_mass_matrix()), 1e-6)
+        )
+        assert_true(
+            _near(a_f, _entry_sum(geom.face_galerkin_mass_matrix()), 1e-6)
+        )
+        geom.require[Q.DEC_OPERATORS]()
+        assert_true(_near(a_v, _entry_sum(geom.hodge0()), 1e-6))
+        assert_true(_near(a_f, _entry_sum(geom.hodge2_inverse()), 1e-6))
+
+
+def test_operator_shapes() raises:
+    """CotanLaplacian, VertexLumpedMassMatrix, VertexGalerkinMassMatrix
+    (on bob_small and spot, both geometries): the shapes, the number of
+    stored entries, and a Laplacian whose entries sum to zero."""
+    for path in [BOB, SPOT]:
+        var geom = read_manifold_surface_mesh(path)
+        geom.require[Quantity.EDGE_LENGTHS]()
+        var lengths = EdgeLengthGeometry(
+            geom.mesh().copy(), geom.edge_lengths().copy()
+        )
+        _check_operator_shapes(geom)
+        _check_operator_shapes(lengths)
+
+
+def _check_operator_shapes[G: IntrinsicGeometry](mut g: G) raises:
+    comptime Q = Quantity
+    g.require[Q.COTAN_LAPLACIAN]()
+    g.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
+    g.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
+    g.require[Q.FACE_GALERKIN_MASS_MATRIX]()
+    var n_v = g.mesh().n_vertices()
+    var n_e = g.mesh().n_edges()
+    var n_f = g.mesh().n_faces()
+    ref l = g.cotan_laplacian()
+    assert_equal(l.nrows, n_v)
+    assert_equal(l.ncols, n_v)
+    assert_equal(l.nnz(), n_v + 2 * n_e)
+    assert_true(_near(_entry_sum(l), 0.0, 1e-6))
+    assert_equal(g.vertex_lumped_mass_matrix().nrows, n_v)
+    assert_equal(g.vertex_lumped_mass_matrix().nnz(), n_v)
+    assert_equal(g.vertex_galerkin_mass_matrix().ncols, n_v)
+    assert_equal(g.vertex_galerkin_mass_matrix().nnz(), n_v + 2 * n_e)
+    assert_equal(g.face_galerkin_mass_matrix().nrows, n_f)
+    assert_equal(g.face_galerkin_mass_matrix().nnz(), n_f)
+
+
+def test_heat_step_with_molina() raises:
+    """The operators in a solve: one backward Euler step of heat flow,
+    `(M + t L) u = M u0` from a unit spike, with molina's sparse Cholesky
+    factor. The residual is at roundoff level and the total heat `1^T M u`
+    is conserved (`L` is symmetric and kills constants)."""
+    var geom = read_manifold_surface_mesh(SPOT)
+    comptime Q = Quantity
+    geom.require[Q.COTAN_LAPLACIAN]()
+    geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
+    geom.require[Q.MESH_LENGTH_SCALE]()
+    var h = geom.mesh_length_scale()
+    ref l = geom.cotan_laplacian()
+    ref m = geom.vertex_lumped_mass_matrix()
+    var a = m + l * (h * h)
+    var n = l.nrows
+    var u0 = real_vector(n)
+    u0.unsafe_set(0, 1.0)
+    var b = m @ u0
+    var u = SparseCholesky(a).solve(b)
+    var r = a @ u
+    var worst = 0.0
+    for i in range(n):
+        worst = max(worst, abs(r.unsafe_get(i) - b.unsafe_get(i)))
+    assert_true(worst < 1e-15, String(worst))
+    var mu = m @ u
+    var heat = 0.0
+    for i in range(n):
+        heat += mu.unsafe_get(i)
+    assert_true(_near(heat, b.unsafe_get(0), 1e-12 * b.unsafe_get(0)))
+    assert_true(u.unsafe_get(0) > 0 and u.unsafe_get(0) < 1)
+
+
+def test_dec_operators() raises:
+    """DECOperators, CotanLaplacianEquivalence, PurgeTestDEC (on bob_small
+    and spot, both geometries): the shapes; `d0^T hodge1 d0` is the cotan
+    Laplacian; `d1 d0 = 0`; each inverse star inverts its star; purging
+    frees all eight."""
+    for path in [BOB, SPOT]:
+        var geom = read_manifold_surface_mesh(path)
+        geom.require[Quantity.EDGE_LENGTHS]()
+        var lengths = EdgeLengthGeometry(
+            geom.mesh().copy(), geom.edge_lengths().copy()
+        )
+        _check_dec_operators(geom)
+        _check_dec_operators(lengths)
+
+
+def _check_dec_operators[G: IntrinsicGeometry](mut g: G) raises:
+    comptime Q = Quantity
+    assert_false(g.is_computed[Q.DEC_OPERATORS]())
+    g.require[Q.DEC_OPERATORS]()
+    g.require[Q.COTAN_LAPLACIAN]()
+    var n_v = g.mesh().n_vertices()
+    var n_e = g.mesh().n_edges()
+    var n_f = g.mesh().n_faces()
+    ref d = g.dec_operators()
+    for pair in [
+        (d.hodge0.shape(), n_v, n_v),
+        (d.hodge0_inverse.shape(), n_v, n_v),
+        (d.hodge1.shape(), n_e, n_e),
+        (d.hodge1_inverse.shape(), n_e, n_e),
+        (d.hodge2.shape(), n_f, n_f),
+        (d.hodge2_inverse.shape(), n_f, n_f),
+        (d.d0.shape(), n_e, n_v),
+        (d.d1.shape(), n_f, n_e),
+    ]:
+        assert_equal(pair[0][0], pair[1])
+        assert_equal(pair[0][1], pair[2])
+    var weak = d.d0.transpose() @ (d.hodge1 @ d.d0)
+    var diff = g.cotan_laplacian() - weak
+    var total = 0.0
+    for x in diff.data:
+        total += abs(x)
+    assert_true(total < 1e-6)
+    assert_equal((d.d1 @ d.d0).max_abs(), 0.0)
+    for pair in [
+        (d.hodge0.copy(), d.hodge0_inverse.copy()),
+        (d.hodge1.copy(), d.hodge1_inverse.copy()),
+        (d.hodge2.copy(), d.hodge2_inverse.copy()),
+    ]:
+        var one = pair[0] @ pair[1]
+        for x in one.data:
+            assert_true(_near(x, 1.0, 1e-14))
+    # the accessors read the same matrices
+    assert_true(g.d0().data == d.d0.data and g.d1().indices == d.d1.indices)
+    assert_true(g.hodge1().data == d.hodge1.data)
+    assert_true(g.hodge0_inverse().data == d.hodge0_inverse.data)
+    assert_true(g.hodge2().data == d.hodge2.data)
+    g.unrequire[Q.DEC_OPERATORS]()
+    assert_true(g.is_computed[Q.DEC_OPERATORS]())
+    g.purge()
+    assert_false(g.is_computed[Q.DEC_OPERATORS]())
+
+
+def test_operator_identities() raises:
+    """The Galerkin mass matrix's row sums are the barycentric dual areas;
+    half the cotan Laplacian of the positions is the dual mean curvature
+    normal; the Laplacian is symmetric and kills constants."""
+    var geom = read_manifold_surface_mesh(SPOT)
+    comptime Q = Quantity
+    geom.require[Q.COTAN_LAPLACIAN]()
+    geom.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
+    geom.require[Q.VERTEX_DUAL_AREAS]()
+    geom.require[Q.VERTEX_INDICES]()
+    geom.require[Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
+    ref mesh = geom.mesh()
+    ref l = geom.cotan_laplacian()
+    ref m = geom.vertex_galerkin_mass_matrix()
+    assert_true(_near((l - l.transpose()).max_abs(), 0.0, 1e-12))
+    for v in mesh.vertices():
+        var i = geom.vertex_indices()[v]
+        var row_m = 0.0
+        var row_l = 0.0
+        var lp = Vector3.zero()
+        for p in range(l.indptr[i], l.indptr[i + 1]):
+            row_l += l.data[p]
+            lp += l.data[p] * geom.vertex_positions()[mesh.vertex(l.indices[p])]
+        for p in range(m.indptr[i], m.indptr[i + 1]):
+            row_m += m.data[p]
+        var a = geom.vertex_dual_areas()[v]
+        assert_true(_near(row_m, a, 1e-14 * max(1.0, a)))
+        assert_true(_near(row_l, 0.0, 1e-9))
+        var hn = geom.vertex_dual_mean_curvature_normals()[v]
+        assert_true((0.5 * lp - hn).norm() < 1e-9)
 
 
 def _orthonormal(n: Vector3, b: TangentBasis) raises:
