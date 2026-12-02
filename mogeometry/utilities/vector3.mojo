@@ -7,8 +7,13 @@
 """
 Vectors in 3D (`mogeometry.utilities.vector3`)
 ==============================================
-`Vector3`, a point or direction in space: three `Float64` fields, with the
-arithmetic, norms, products, and angles that geometry code needs.
+`Vector3`, a point or direction in space, with the arithmetic, norms,
+products, and angles that geometry code needs. It is stored as a
+`SIMD[DType.float64, 4]`, `(x, y, z, 0)`, so sums, differences,
+scaling, and the cross product are a few vector instructions; `v.x`,
+`v.y`, `v.z` read and write the lanes. Dot products and norms multiply
+as a vector but add `x + y + z` in order, as geometry-central does
+(`reduce_add` would add in another order, a few roundoffs off).
 
 Differences from geometry-central:
 
@@ -23,10 +28,9 @@ Differences from geometry-central:
   instead of a `std::array`.
 - No stream input, `std::hash`, or `to_string`; `Vector3` is `Writable`
   and prints as geometry-central's `operator<<` does, `<x, y, z>`.
-
-The layout (three named fields rather than a `SIMD[DType.float64, 4]`)
-is provisional: `docs/plan.md` (Performance experiments) records the
-SIMD comparison to run.
+- The storage is a `SIMD[DType.float64, 4]` rather than three fields
+  (AGENTS.md, Architecture, has the measurements): 32 bytes per vector
+  instead of 24.
 """
 
 from std.math import acos, atan2, cos, inf, isfinite, isnan, nan, sin, sqrt
@@ -53,7 +57,6 @@ struct TangentBasis(TrivialRegisterPassable, Writable):
         writer.write("(", self.basis_x, ", ", self.basis_y, ")")
 
 
-@fieldwise_init
 struct Vector3(Equatable, TrivialRegisterPassable, Writable):
     """A vector in 3D, `(x, y, z)`.
 
@@ -62,12 +65,79 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
     for `/=`, which divides each component.
     """
 
-    var x: Float64
-    """The first component."""
-    var y: Float64
-    """The second component."""
-    var z: Float64
-    """The third component."""
+    var _v: SIMD[DType.float64, 4]
+    """`(x, y, z, w)`. The last lane is never read into the others (sums
+    take the first three lanes; the cross product's shuffles keep it in
+    place); it starts at zero and becomes NaN after scaling by an
+    infinity."""
+
+    @always_inline
+    def __init__(out self, x: Float64, y: Float64, z: Float64):
+        """The vector `(x, y, z)`.
+
+        Args:
+            x: The first component.
+            y: The second component.
+            z: The third component.
+        """
+        self._v = SIMD[DType.float64, 4](x, y, z, 0.0)
+
+    @always_inline
+    def __init__(out self, *, simd: SIMD[DType.float64, 4]):
+        """The vector of the first three lanes of `simd` (the last is
+        ignored).
+
+        Args:
+            simd: `(x, y, z, w)`.
+        """
+        self._v = simd
+
+    @always_inline
+    def __getattr__(self, name: StringLiteral) -> Float64:
+        """A component: `v.x`, `v.y`, or `v.z` (one lane extract, once
+        inlined).
+
+        Args:
+            name: `"x"`, `"y"`, or `"z"`.
+
+        Returns:
+            The component.
+        """
+        if name == "x":
+            return self._v[0]
+        elif name == "y":
+            return self._v[1]
+        return self._v[2]
+
+    @always_inline
+    def __setattr__(mut self, name: StringLiteral, value: Float64):
+        """Sets a component: `v.x = ...` (one blend, once inlined).
+
+        Args:
+            name: `"x"`, `"y"`, or `"z"`.
+            value: The new component.
+        """
+        if name == "x":
+            self._v[0] = value
+        elif name == "y":
+            self._v[1] = value
+        else:
+            self._v[2] = value
+
+    @always_inline
+    def simd(self) -> SIMD[DType.float64, 4]:
+        """The storage, `(x, y, z, w)` (`w` unspecified).
+
+        Returns:
+            The SIMD vector.
+        """
+        return self._v
+
+    @staticmethod
+    @always_inline
+    def _sum3(p: SIMD[DType.float64, 4]) -> Float64:
+        """`p[0] + p[1] + p[2]`, in that order."""
+        return p[0] + p[1] + p[2]
 
     # ===------------------------------------------------------------------=== #
     # Constructors
@@ -158,7 +228,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self + v`.
         """
-        return Self(self.x + v.x, self.y + v.y, self.z + v.z)
+        return Self(simd=self._v + v._v)
 
     def __sub__(self, v: Self) -> Self:
         """The componentwise difference.
@@ -169,7 +239,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self - v`.
         """
-        return Self(self.x - v.x, self.y - v.y, self.z - v.z)
+        return Self(simd=self._v - v._v)
 
     def __mul__(self, s: Float64) -> Self:
         """The vector scaled by `s`.
@@ -180,7 +250,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self * s`.
         """
-        return Self(self.x * s, self.y * s, self.z * s)
+        return Self(simd=self._v * s)
 
     def __rmul__(self, s: Float64) -> Self:
         """The vector scaled by `s`, written `s * v`.
@@ -191,7 +261,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `s * self`.
         """
-        return Self(s * self.x, s * self.y, s * self.z)
+        return Self(simd=s * self._v)
 
     def __truediv__(self, s: Float64) -> Self:
         """The vector divided by `s`, as a multiplication by `1 / s`.
@@ -203,7 +273,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
             `self * (1 / s)`.
         """
         var r = 1.0 / s
-        return Self(self.x * r, self.y * r, self.z * r)
+        return Self(simd=self._v * r)
 
     def __neg__(self) -> Self:
         """The negated vector.
@@ -211,7 +281,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `-self`.
         """
-        return Self(-self.x, -self.y, -self.z)
+        return Self(simd=-self._v)
 
     def __iadd__(mut self, v: Self):
         """Adds `v` in place.
@@ -219,9 +289,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Args:
             v: The vector to add.
         """
-        self.x += v.x
-        self.y += v.y
-        self.z += v.z
+        self._v += v._v
 
     def __isub__(mut self, v: Self):
         """Subtracts `v` in place.
@@ -229,9 +297,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Args:
             v: The vector to subtract.
         """
-        self.x -= v.x
-        self.y -= v.y
-        self.z -= v.z
+        self._v -= v._v
 
     def __imul__(mut self, s: Float64):
         """Scales by `s` in place.
@@ -239,9 +305,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Args:
             s: The scale factor.
         """
-        self.x *= s
-        self.y *= s
-        self.z *= s
+        self._v *= s
 
     def __itruediv__(mut self, s: Float64):
         """Divides each component by `s` in place (a true division, unlike
@@ -250,9 +314,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Args:
             s: The divisor.
         """
-        self.x /= s
-        self.y /= s
-        self.z /= s
+        self._v /= SIMD[DType.float64, 4](s, s, s, 1.0)
 
     def __eq__(self, v: Self) -> Bool:
         """Whether every component is equal.
@@ -294,7 +356,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `|self|`.
         """
-        return sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+        return sqrt(Self._sum3(self._v * self._v))
 
     def norm2(self) -> Float64:
         """The squared Euclidean length.
@@ -302,7 +364,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `|self|^2`.
         """
-        return self.x * self.x + self.y * self.y + self.z * self.z
+        return Self._sum3(self._v * self._v)
 
     def normalize(self) -> Self:
         """The unit vector in the same direction.
@@ -312,7 +374,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self / |self|`.
         """
-        var r = 1.0 / sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+        var r = 1.0 / sqrt(Self._sum3(self._v * self._v))
         return self * r
 
     def normalize_cutoff(self, mag: Float64 = 0.0) -> Self:
@@ -325,7 +387,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self / |self|`, or `self`.
         """
-        var len = sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+        var len = sqrt(Self._sum3(self._v * self._v))
         if len <= mag:
             len = 1.0
         var r = 1.0 / len
@@ -352,7 +414,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self . v`.
         """
-        return self.x * v.x + self.y * v.y + self.z * v.z
+        return Self._sum3(self._v * v._v)
 
     def cross(self, v: Self) -> Self:
         """The cross product.
@@ -363,10 +425,12 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `self x v`.
         """
-        var x = self.y * v.z - self.z * v.y
-        var y = self.z * v.x - self.x * v.z
-        var z = self.x * v.y - self.y * v.x
-        return Self(x, y, z)
+        var a = self._v
+        var b = v._v
+        return Self(
+            simd=a.shuffle[1, 2, 0, 3]() * b.shuffle[2, 0, 1, 3]()
+            - a.shuffle[2, 0, 1, 3]() * b.shuffle[1, 2, 0, 3]()
+        )
 
     def sum(self) -> Float64:
         """The sum of the components.
@@ -374,7 +438,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Returns:
             `x + y + z`.
         """
-        return self.x + self.y + self.z
+        return Self._sum3(self._v)
 
     def angle(self, v: Self) -> Float64:
         """The unsigned angle between `self` and `v`.

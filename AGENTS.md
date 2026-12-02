@@ -158,13 +158,28 @@ questions to settle before the mesh (element handles, containers that
 follow mesh mutation, cached geometry quantities, implicit twins).
 Record each decision here, with its reason, when it is made.
 
-- **Small vectors are three (or two) `Float64` fields.** `Vector2` and
-  `Vector3` are `TrivialRegisterPassable` structs with fields `x, y(, z)`,
-  as geometry-central's are; this keeps its order of operations. It is
-  provisional: a `SIMD[DType.float64, 4]` layout may be much faster, and
-  `docs/plan.md` (Performance experiments) records the comparison to
-  run. A struct's `__getattr__(self, name: StringLiteral)` lets a SIMD
-  layout keep the `v.x` syntax, so the swap can stay inside the module.
+- **`Vector3` is a `SIMD[DType.float64, 4]`; `Vector2` is two fields.**
+  `Vector3` stores `(x, y, z, w)` in one SIMD value, so `+`, `-`,
+  scaling, and `cross` are a few vector instructions; `v.x` and
+  `v.x = ...` go through `__getattr__(self, name: StringLiteral)` and
+  `__setattr__(mut self, name: StringLiteral, value)` (the
+  runtime-name forms; Mojo does not route assignment to the
+  `[name: StringLiteral]` parameter forms), which inline to one lane
+  extract and one blend, so no call site changed. `dot`, `norm2`, and
+  `sum` multiply as a vector but add `x + y + z` in order, keeping
+  geometry-central's order of operations (`reduce_add` drifted 35
+  roundoffs on the utilities reference). `benchmarks/vector3_layout.mojo`
+  (`pixi run bench-vector3`) measured the shipping `compute_*` kernels
+  with each layout on a 1M-face torus (i7-10875H; 2026-12-01; median of
+  three runs, whose spread was up to 2x): in grid order SIMD was 2 to
+  21% faster on all six (face normals, areas, cotan weights, the cotan
+  Laplacian of the positions, edge lengths); shuffled, -11% to +11%
+  (the gather-and-scatter Laplacian 11% slower, from 32-byte vectors).
+  A structure of arrays was slower than both everywhere. Accuracy was
+  the same or slightly better. The cost is memory: 32 bytes per vector
+  instead of 24. `Vector2` keeps its two fields, which is
+  geometry-central's layout (a `SIMD[DType.float64, 2]` has not been
+  measured).
 - **Element handles are bare typed indices; the mesh navigates.**
   `Vertex`, `Halfedge`, `Corner`, `Edge`, `Face`, `BoundaryLoop` are
   one-`Int` structs, aliases of `ElementHandle[kind]`

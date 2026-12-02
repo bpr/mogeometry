@@ -91,8 +91,9 @@ Comparisons to run before a choice hardens. Each records what to
 measure and where; the result and the decision go in AGENTS.md
 (Architecture).
 
-- **`Vector3` as `SIMD[DType.float64, 4]`.** `Vector3` is three
-  `Float64` fields (AGENTS.md, Architecture), which keeps
+- **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
+  in order* (AGENTS.md, Architecture). `Vector3` was three
+  `Float64` fields, which keeps
   geometry-central's operations in its order. A 4-lane SIMD layout (the
   fourth lane zero) could make arithmetic, `dot`, `cross`, and `norm`
   one or two vector instructions each, which may be a big win in the
@@ -120,6 +121,27 @@ measure and where; the result and the decision go in AGENTS.md
     will ship. If the swap stays inside `vector3.mojo` (the `__getattr__`
     route), deciding later costs little; if it needs call sites to
     change, decide before layer 3 grows.
+  - *Measured (2026-12-01, i7-10875H; `pixi run bench-vector3`,
+    `benchmarks/vector3_layout.mojo`).* The swap stays inside
+    `vector3.mojo`: `__getattr__(self, name: StringLiteral)` and
+    `__setattr__(mut self, name: StringLiteral, value)` (runtime-name
+    forms; the `[name: StringLiteral]` parameter forms are not used for
+    assignment) compile to one lane shuffle and one blend, and every call
+    site compiled unchanged. Accuracy: with sums in order (`p[0] + p[1] +
+    p[2]` after a SIMD multiply) the utilities reference stays within 8
+    roundoffs (fields: 8), and the geometry reference within its
+    tolerances; `reduce_add` reaches 35.5 roundoffs and fails. Speed of
+    the shipping `compute_*` kernels on a 1M-face torus, median of three
+    runs, SIMD vs fields: grid order, face normals -3%, face areas -17%,
+    halfedge cotan weights -8%, edge cotan weights -2%, Laplacian of the
+    positions (gather and scatter) -21%, edge lengths -14%; shuffled
+    (memory-bound), -10%, -5%, +1%, -2%, +11%, -11%. Run-to-run spread
+    was large (up to 2x on a single run), so only these medians mean
+    anything. Structure of arrays was slower than both array layouts in
+    every kernel (three cache lines per gathered position), so it is
+    out. Storage: 32 bytes per vector instead of 24. The costs that
+    dominate are memory traffic and the divisions and square roots of
+    the cotan weights, which the layout does not touch.
 
 - **Element order.** The handle experiment found memory order matters
   far more than handle style: on a 1M-face torus, the same kernels run

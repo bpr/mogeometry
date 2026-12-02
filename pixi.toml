@@ -20,6 +20,7 @@ package = "mkdir -p build && mojo precompile mogeometry -o build/mogeometry.mojo
 format = "mojo format mogeometry tests benchmarks"
 # the element-handle experiment (docs/plan.md; results in AGENTS.md)
 bench-handles = "mojo run -D ASSERT=none -I . benchmarks/handles.mojo"
+bench-vector3 = "mojo run -D ASSERT=none -I . benchmarks/vector3_layout.mojo"
 # `pixi run doc-check [--update | --list PATTERN]`: doc string warnings
 # against docs/docstring-baseline.txt (see docs/writing-docs.md)
 doc-check = "python docs/check_docstrings.py"
