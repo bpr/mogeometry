@@ -14,6 +14,7 @@ each with the C++ driver that wrote it:
 | `distance/`  | `distance/reference.cpp`   | `tests/test_distance.mojo`   |
 | `vector_heat/` | `vector_heat/reference.cpp` | `tests/test_vector_heat.mojo` |
 | `direction_fields/` | `direction_fields/reference.cpp` | `tests/test_direction_fields.mojo` |
+| `signed_heat/` | `signed_heat/reference.cpp` | `tests/test_signed_heat.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -143,6 +144,21 @@ iteration (geometry-central's energies, copied, and its
 `smallestEigenvectorSquare`) for 4000 steps. On the regular torus the
 smallest eigenvalue of the face energy for 4 directions is double, so
 that field is not determined and the test skips it.
+
+`signed_heat/reference.txt` holds, for the same five meshes, 22
+`SignedHeatSolver::computeDistance` queries run in order on one solver
+(the last two after `setDiffusionTimeCoefficient(0.5)`), around a vertex
+whose neighbors are all interior: the ring of its neighbors as a signed
+curve (under each level-set constraint, a soft constraint, and with the
+normals preserved), a loop through its spokes' midpoints and the faces
+between (nodes on edges and in faces), an unsigned path of edges through
+it, vertex point sources, combinations, a curve with a gap, two rings
+held to separate level sets, and two inputs geometry-central rejects (a
+point source on an edge, an unsigned curve off the edges). Each is
+followed by the distance at every vertex (every tenth on spot) or
+`threw`. Besides the two rejected inputs, geometry-central threw on four
+queries whose level-set system is singular in exact arithmetic and came
+out exactly singular (three on the regular torus, one on bob_small).
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

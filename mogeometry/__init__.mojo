@@ -23,17 +23,20 @@ lengths, areas, angles, curvatures, normals, tangent spaces, and
 operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
 mollification and Delaunay flips, the heat method distance, the vector
-heat method, and direction fields.
+heat method, direction fields, and the signed heat method.
 `docs/plan.md` gives the order of the rest.
 """
 
 from mogeometry.surface import (
     DEFAULT_RENUMBERING_HISTORY,
+    BarycentricVector,
+    BarycentricVectorType,
     BaseGeometry,
     BoundaryLoop,
     BoundaryLoopData,
     Corner,
     CornerData,
+    Curve,
     DECOperators,
     DiamondBoundary,
     Edge,
@@ -51,6 +54,7 @@ from mogeometry.surface import (
     HalfedgeData,
     HeatMethodDistanceSolver,
     IntrinsicGeometry,
+    LevelSetConstraint,
     LogMapStrategy,
     ManifoldSurfaceMesh,
     MeshFileType,
@@ -61,6 +65,8 @@ from mogeometry.surface import (
     ParameterizedMesh,
     Quantity,
     SeparatedEdge,
+    SignedHeatOptions,
+    SignedHeatSolver,
     SimplePolygonMesh,
     SurfacePoint,
     SurfacePointType,

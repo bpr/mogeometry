@@ -188,6 +188,28 @@ struct _Poisson(Movable):
         return self.factor.solve(b)
 
 
+def _vertex_components(
+    mesh: ManifoldSurfaceMesh, index: VertexData[Int]
+) raises -> List[Int]:
+    """The connected component of each vertex (by dense index), numbered
+    in order of each component's first vertex."""
+    var n = mesh.n_vertices()
+    var sets = DisjointSets(n)
+    for e in mesh.edges():
+        var h = mesh.halfedge(e)
+        sets.merge(index[mesh.vertex(h)], index[mesh.tip_vertex(h)])
+    var label = List[Int](length=n + 1, fill=-1)
+    var component = List[Int](capacity=n)
+    var n_components = 0
+    for i in range(n):
+        var r = sets.find(i)
+        if label[r] < 0:
+            label[r] = n_components
+            n_components += 1
+        component.append(label[r])
+    return component^
+
+
 def _complex_at(z: RealArray, i: Int) -> Vector2:
     """Entry `i` of a complex vector in real form."""
     return Vector2(z.unsafe_get(2 * i), z.unsafe_get(2 * i + 1))
@@ -415,21 +437,7 @@ struct VectorHeatMethodSolver(Movable):
         comptime Q = Quantity
         geom.require[Q.COTAN_LAPLACIAN]()
         geom.require[Q.VERTEX_INDICES]()
-        ref mesh = geom.mesh()
-        ref index = geom.vertex_indices()
-        var sets = DisjointSets(self._n_vertices)
-        for e in mesh.edges():
-            var h = mesh.halfedge(e)
-            sets.merge(index[mesh.vertex(h)], index[mesh.tip_vertex(h)])
-        var label = List[Int](length=self._n_vertices + 1, fill=-1)
-        var component = List[Int](capacity=self._n_vertices)
-        var n_components = 0
-        for i in range(self._n_vertices):
-            var r = sets.find(i)
-            if label[r] < 0:
-                label[r] = n_components
-                n_components += 1
-            component.append(label[r])
+        var component = _vertex_components(geom.mesh(), geom.vertex_indices())
         self._poisson = _Poisson(geom.cotan_laplacian(), component^)
         geom.unrequire[Q.COTAN_LAPLACIAN]()
         geom.unrequire[Q.VERTEX_INDICES]()

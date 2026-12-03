@@ -5,6 +5,10 @@ Halfedge meshes, the data stored on their elements, their geometry, and
 the algorithms on them: geometry-central's `surface/`.
 """
 
+from mogeometry.surface.barycentric_vector import (
+    BarycentricVector,
+    BarycentricVectorType,
+)
 from mogeometry.surface.base_geometry_interface import (
     BaseGeometry,
     DECOperators,
@@ -129,6 +133,12 @@ from mogeometry.surface.meshio import (
     read_manifold_surface_mesh,
     read_parameterized_manifold_surface_mesh,
     write_surface_mesh,
+)
+from mogeometry.surface.signed_heat_method import (
+    Curve,
+    LevelSetConstraint,
+    SignedHeatOptions,
+    SignedHeatSolver,
 )
 from mogeometry.surface.simple_polygon_mesh import (
     MeshFileType,

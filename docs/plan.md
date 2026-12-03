@@ -88,8 +88,10 @@ library is about 40,000 lines of C++.
    ones on molina's `SparseLU`), and direction fields (smoothest,
    boundary aligned, curvature aligned, at vertices and in faces, and
    their singularity indices; the smoothest by inverse iteration run to
-   convergence).
-   *Next:* the signed heat method.
+   convergence), and the signed heat method (`SignedHeatSolver`, with
+   `BarycentricVector`; its singular Poisson and level-set systems
+   grounded).
+   *Next:* trace geodesic.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

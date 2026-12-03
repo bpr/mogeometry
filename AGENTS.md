@@ -36,7 +36,8 @@ cotan Laplacian, the mass matrices, the DEC operators, the connection
 Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
 and `MutationManager`; and the start of layer 4 (algorithms on fixed
 meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
-the heat method distance, the vector heat method, and direction fields.
+the heat method distance, the vector heat method, direction fields,
+and the signed heat method (with `BarycentricVector`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -371,14 +372,14 @@ Record each decision here, with its reason, when it is made.
   containers, synced after each mutation, carry the mesh's tag, so in
   debug builds another mesh's handles stop the program).
 - **Solvers copy what they need; their queries take the geometry.**
-  An algorithm with state (geometry-central's `HeatMethodDistanceSolver`
-  and `VectorHeatMethodSolver`, and later the signed heat solver) keeps
+  An algorithm with state (geometry-central's `HeatMethodDistanceSolver`,
+  `VectorHeatMethodSolver`, and `SignedHeatSolver`) keeps
   its factorizations and copies of the per-element values each solve
   reads (the heat method: each face's three tail indices, halfedge
   vectors, and cotan weights), not a reference to the geometry; methods
   that need more (placing a `SurfacePoint` source takes the mesh and
   edge lengths) take the geometry as an argument, which must be the one
-  the solver was built from (checked by vertex count only). Reasons as
+  the solver was built from (checked by element counts only). Reasons as
   for `MutationManager`: no origin parameters, and a solver need not
   borrow the geometry for its lifetime. The copies cost about as much
   as the cached quantities they come from; the factorizations dominate
@@ -386,11 +387,23 @@ Record each decision here, with its reason, when it is made.
   copies nothing but the mass and reads the rest at query time, and
   builds each system the first time a query needs it, as
   geometry-central does (the vector heat solver: four systems, of which
-  a query uses one or two).
+  a query uses one or two; the signed heat solver keeps the
+  Crouzeix-Raviart mass and builds the rest on first use).
+- **Singular Laplacian solves are grounded.** Where geometry-central
+  factors a Laplacian with its constant null space still in it (the
+  Poisson solves of the vector and signed heat methods, the signed heat
+  method's level-set systems), relying on the last pivot coming out as
+  roundoff (when it comes out exactly zero, geometry-central throws:
+  four of the signed heat reference queries), the port removes the
+  right-hand side's mean and holds one vertex at zero per component
+  (per group of components the constraints tie together). Only a
+  constant changes, which the algorithms' own normalization removes.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
-  the same rule.
+  the same rule: `BarycentricVector`'s `dot`, `shared_face`, and
+  `shared_edge` are methods, taking the mesh (and the geometry, or the
+  mesh and edge lengths, to measure).
 
 ## Porting
 
@@ -519,6 +532,19 @@ Record each decision here, with its reason, when it is made.
   fields are parallel (in faces to roundoff; at vertices to 1e-10, since
   the Galerkin mass mixes neighboring tangent bases); indices sum to
   `n_sym` times the Euler characteristic on closed meshes.
+- Signed heat reference data (`tests/data/signed_heat/`) is 22 queries
+  per mesh on one solver (the vector heat meshes): signed curves along
+  edges and through faces, unsigned curves, points, each level-set
+  constraint, soft constraints, preserved normals, a curve with a gap,
+  two time steps, and two inputs geometry-central rejects. Within 1024
+  roundoffs of the query's largest value (observed 336). Four queries
+  failed in geometry-central (its singular level-set systems; the port
+  grounds them), and the test requires finite values there. Exact
+  answers: the signed distance to a line across a flat square (to
+  1e-12), convergence to the Euclidean distance from a point, the
+  level-set constraints, a component without sources. `BarycentricVector`
+  is tested against the 3D vectors on an embedded mesh (geometry-central
+  has no tests of it).
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
