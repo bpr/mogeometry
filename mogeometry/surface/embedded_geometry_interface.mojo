@@ -18,15 +18,51 @@ realizes it.
 As in geometry-central, an embedded geometry computes edge lengths, face
 areas, corner angles, and cotan weights from the positions directly, not
 from edge lengths, so its values differ from an `EdgeLengthGeometry`'s
-in the last bits. Face areas, centroids, normals, and corner angles work
-on polygons; the rest need triangles.
+in the last bits. Face areas, centroids, normals, corner angles, and the
+vertex tangent bases work on polygons; the face tangent bases and the
+cotan weights need triangles.
 
-Differences from geometry-central: see `base_geometry_interface`. The
-polygon operators (Bunge et al.'s virtual refinement Laplacian and its
-relatives) are not ported yet.
+The polygon operators work on any polygons: Bunge, Herholz, Kazhdan, and
+Botsch, "Polygon Laplacian Made Simple" (Eurographics 2020), whose code
+(https://github.com/mbotsch/polygon-laplacian, MIT, Copyright (C) 2020
+Astrid Bunge, Philipp Herholz, Misha Kazhdan, Mario Botsch)
+geometry-central adapted. Each face gets a virtual vertex, the point
+minimizing the squared areas of the triangle fan it spans with the
+face's edges, written as an affine combination of the face's vertices
+(`virtual_refinement_area_weights()`, solved with molina's
+`CompleteOrthogonalDecomposition`, as geometry-central uses Eigen's);
+the Laplacian (`simple_polygon_laplacian()`), mass matrices, gradient,
+and divergence are the fan's piecewise-linear ones with the virtual
+vertex eliminated through those weights (the prolongation,
+`simple_polygon_prolongation_matrix()`). On triangles they equal the
+cotan Laplacian and the mass matrices. The weights' system is built from
+cross products with the absolute positions, as geometry-central builds
+it, so they lose precision as a face gets small relative to its
+distance from the origin (on spot.ply, whose smallest faces have area
+2.5e-5 at distance 1, a triangle's weights are within 6.4e-9 of 1/3).
+
+Differences from geometry-central: see `base_geometry_interface`; and
+
+- the polygon vertex connection Laplacian has a rotation for every pair
+  of a face's vertices; geometry-central's drops the pairs across a
+  diagonal (see `compute_simple_polygon_vertex_connection_laplacian`);
+- the polygon mass and stiffness matrices take a fan triangle's Heron
+  argument as 0 when roundoff makes it negative (a degenerate face, such
+  as one with collinear vertices); geometry-central's square root then
+  gives NaN, which spreads through the vertex's row;
+- the polygon gradient reads the positions of the vertices themselves;
+  geometry-central's reads `vertexPositions[vertexIndices[v]]`, the
+  wrong vertex on a mesh with deleted elements (not compressed).
 """
 
-from std.math import acos, atan2
+from std.math import acos, atan2, sqrt
+
+from molina import (
+    CSRMatrix,
+    CompleteOrthogonalDecomposition,
+    real_array,
+    real_vector,
+)
 
 from mogeometry.surface.base_geometry_interface import (
     Quantity,
@@ -40,12 +76,15 @@ from mogeometry.surface.extrinsic_geometry_interface import (
 from mogeometry.surface.halfedge_element_types import (
     CornerData,
     EdgeData,
+    Face,
     FaceData,
     Halfedge,
     HalfedgeData,
+    Vertex,
     VertexData,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
+from mogeometry.utilities.linear_algebra_utilities import ComplexTriplets
 from mogeometry.utilities.utilities import clamp
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import TangentBasis, Vector3
@@ -408,6 +447,704 @@ def compute_edge_cotan_weights_from_positions(
     return w^
 
 
+# ===------------------------------------------------------------------------=== #
+# The polygon operators
+# ===------------------------------------------------------------------------=== #
+
+
+def _face_positions(
+    mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3], f: Face
+) -> List[Vector3]:
+    """The positions of a face's vertices, in order (geometry-central's
+    `polygonPositionMatrix`, one row per vertex)."""
+    var poly = List[Vector3](capacity=mesh.degree(f))
+    for v in mesh.adjacent_vertices(f):
+        poly.append(positions[v])
+    return poly^
+
+
+def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
+    """The affine weights of a polygon's virtual vertex: the point that
+    minimizes the sum of the squared areas of the triangle fan it spans
+    with the polygon's edges, as the minimum-norm affine combination of
+    the vertices (geometry-central's `simplePolygonVirtualVertex`: an
+    `(n + 1) x n` least-squares system, the gradient conditions and the
+    affine one, solved by a complete orthogonal decomposition)."""
+    var n = len(poly)
+    var a = real_array(n + 1, n)
+    var b = real_vector(n + 1)
+    for i in range(n):
+        var pk = poly[i]
+        var bk1_d2 = 0.0
+        var bk1_d1 = 0.0
+        var bk2_d0 = 0.0
+        var bk2_d2 = 0.0
+        var bk3_d0 = 0.0
+        var bk3_d1 = 0.0
+        var cbk = 0.0
+        for j in range(n):
+            var p_i = poly[j]
+            var p_j = poly[(j + 1) % n]
+            var d = p_i - p_j
+
+            var bik1 = d.y * pk.z - d.z * pk.y
+            var bik2 = d.z * pk.x - d.x * pk.z
+            var bik3 = d.x * pk.y - d.y * pk.x
+
+            var ci1 = d.y * p_i.z - d.z * p_i.y
+            var ci2 = d.z * p_i.x - d.x * p_i.z
+            var ci3 = d.x * p_i.y - d.y * p_i.x
+
+            bk1_d1 += d.y * bik1
+            bk1_d2 += d.z * bik1
+
+            bk2_d0 += d.x * bik2
+            bk2_d2 += d.z * bik2
+
+            bk3_d0 += d.x * bik3
+            bk3_d1 += d.y * bik3
+
+            cbk += ci1 * bik1 + ci2 * bik2 + ci3 * bik3
+        for k in range(n):
+            var xj = poly[k]
+            var jik = 0.5 * (
+                xj.z * bk1_d1
+                - xj.y * bk1_d2
+                + xj.x * bk2_d2
+                - xj.z * bk2_d0
+                + xj.y * bk3_d0
+                - xj.x * bk3_d1
+            )
+            a.unsafe_set(i * n + k, 4.0 * jik)
+        b.unsafe_set(i, 4.0 * (0.5 * cbk))
+    for k in range(n):
+        a.unsafe_set(n * n + k, 1.0)
+    b.unsafe_set(n, 1.0)
+    var x = CompleteOrthogonalDecomposition(a).solve(b)
+    var weights = List[Float64](capacity=n)
+    for i in range(n):
+        weights.append(x.unsafe_get(i))
+    return weights^
+
+
+def compute_virtual_refinement_area_weights(
+    mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
+) raises -> HalfedgeData[Float64]:
+    """The affine weights of each face's virtual vertex (Bunge et al.'s
+    virtual refinement): the point minimizing the sum of the squared
+    areas of the triangles it forms with the face's edges, written as the
+    minimum-norm affine combination of the face's vertices.
+
+    Args:
+        mesh: The mesh (any polygons).
+        positions: The position of each vertex.
+
+    Returns:
+        For each interior halfedge, the weight of its tail vertex in its
+        face's virtual vertex (0 on boundary halfedges).
+
+    Raises:
+        If molina cannot allocate the per-face systems.
+    """
+    var weights = HalfedgeData[Float64](mesh, 0.0)
+    for f in mesh.faces():
+        var w = _virtual_vertex_weights(_face_positions(mesh, positions, f))
+        var i = 0
+        for he in mesh.adjacent_halfedges(f):
+            weights[he] = w[i]
+            i += 1
+    return weights^
+
+
+def compute_virtual_refinement_area_points(
+    mesh: ManifoldSurfaceMesh,
+    positions: VertexData[Vector3],
+    virtual_refinement_area_weights: HalfedgeData[Float64],
+) -> FaceData[Vector3]:
+    """Each face's virtual vertex: its vertices combined with the weights
+    of `compute_virtual_refinement_area_weights`.
+
+    Args:
+        mesh: The mesh.
+        positions: The position of each vertex.
+        virtual_refinement_area_weights: The weight of each halfedge's
+            tail vertex in its face.
+
+    Returns:
+        The virtual vertex of each face.
+    """
+    var points = FaceData[Vector3](mesh, Vector3.zero())
+    for f in mesh.faces():
+        var p = Vector3.zero()
+        for he in mesh.adjacent_halfedges(f):
+            p += (
+                virtual_refinement_area_weights[he] * positions[mesh.vertex(he)]
+            )
+        points[f] = p
+    return points^
+
+
+def _face_weights(
+    mesh: ManifoldSurfaceMesh, weights: HalfedgeData[Float64], f: Face
+) -> List[Float64]:
+    """A face's virtual vertex weights, in the order of its vertices."""
+    var w = List[Float64](capacity=mesh.degree(f))
+    for he in mesh.adjacent_halfedges(f):
+        w.append(weights[he])
+    return w^
+
+
+def _prolongate(
+    mut m: List[Float64], w: List[Float64], ln: List[Float64], n: Int
+):
+    """Eliminates the virtual vertex from a fan's `(n + 1) x (n + 1)`
+    matrix, given its `n x n` block `m` and its last row `ln`: adds
+    `w_i ln_j + w_j ln_i + w_i w_j ln_n` to `m[i, j]` (the virtual vertex
+    is `sum_i w_i p_i`)."""
+    for j in range(n):
+        for i in range(n):
+            m[i * n + j] += w[i] * ln[j] + w[j] * ln[i] + w[i] * w[j] * ln[n]
+
+
+def _simple_polygon_mass_matrix(
+    poly: List[Vector3], w: List[Float64], virtual_vertex: Vector3
+) -> List[Float64]:
+    """A polygon's Galerkin mass matrix (`n x n`, row-major): the
+    triangle fan's around its virtual vertex, with the virtual vertex
+    eliminated (geometry-central's `simplePolygonMassMatrix`)."""
+    var n = len(poly)
+    var m = List[Float64](length=n * n, fill=0.0)
+    var ln = List[Float64](length=n + 1, fill=0.0)
+    for i in range(n):
+        var i1 = (i + 1) % n
+        var l2_2 = (poly[i] - poly[i1]).norm2()
+        var l2_0 = (poly[i1] - virtual_vertex).norm2()
+        var l2_1 = (poly[i] - virtual_vertex).norm2()
+        var l0 = sqrt(l2_0)
+        var l1 = sqrt(l2_1)
+        var l2 = sqrt(l2_2)
+        var arg = (
+            (l0 + (l1 + l2))
+            * (l2 - (l0 - l1))
+            * (l2 + (l0 - l1))
+            * (l0 + (l1 - l2))
+        )
+        var area = 0.25 * sqrt(max(arg, 0.0))
+        var sixth = 1.0 / 6.0 * area
+        var twelfth = 1.0 / 12.0 * area
+        m[i1 * n + i1] += sixth
+        m[i * n + i] += sixth
+        m[i1 * n + i] += twelfth
+        m[i * n + i1] += twelfth
+        ln[i1] += twelfth
+        ln[i] += twelfth
+        ln[n] += sixth
+    _prolongate(m, w, ln, n)
+    return m^
+
+
+def _simple_polygon_stiffness_matrix(
+    poly: List[Vector3], w: List[Float64], virtual_vertex: Vector3
+) -> List[Float64]:
+    """A polygon's stiffness matrix (`n x n`, row-major): the triangle
+    fan's cotan Laplacian around its virtual vertex, with the virtual
+    vertex eliminated; fan triangles of (twice the) area under `1e-7`
+    are skipped (geometry-central's `simplePolygonStiffnessMatrix`)."""
+    var n = len(poly)
+    var s = List[Float64](length=n * n, fill=0.0)
+    var ln = List[Float64](length=n + 1, fill=0.0)
+    for i in range(n):
+        var i1 = (i + 1) % n
+        var l2_2 = (poly[i] - poly[i1]).norm2()
+        var l2_0 = (poly[i1] - virtual_vertex).norm2()
+        var l2_1 = (poly[i] - virtual_vertex).norm2()
+        var l0 = sqrt(l2_0)
+        var l1 = sqrt(l2_1)
+        var l2 = sqrt(l2_2)
+        var arg = (
+            (l0 + (l1 + l2))
+            * (l2 - (l0 - l1))
+            * (l2 + (l0 - l1))
+            * (l0 + (l1 - l2))
+        )
+        var area = 0.5 * sqrt(max(arg, 0.0))
+        if area > 1e-7:
+            var c0 = 0.25 * (l2_1 + l2_2 - l2_0) / area
+            var c1 = 0.25 * (l2_2 + l2_0 - l2_1) / area
+            var c2 = 0.25 * (l2_0 + l2_1 - l2_2) / area
+
+            s[i1 * n + i1] += c0
+            s[i * n + i] += c1
+            s[i1 * n + i] -= c2
+            s[i * n + i1] -= c2
+            s[i * n + i] += c2
+            s[i1 * n + i1] += c2
+
+            ln[i1] -= c0
+            ln[i] -= c1
+            ln[n] += c0 + c1
+    _prolongate(s, w, ln, n)
+    return s^
+
+
+comptime _GALERKIN = 0
+comptime _LUMPED = 1
+comptime _STIFFNESS = 2
+
+
+def _assemble_polygon_matrices[
+    kind: Int
+](
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    positions: VertexData[Vector3],
+    weights: HalfedgeData[Float64],
+    points: FaceData[Vector3],
+) raises -> CSRMatrix:
+    """Sums the per-face matrices into a `V x V` one: the mass matrices
+    entry by entry or, lumped, each row onto the diagonal; the stiffness
+    matrices entry by entry."""
+    var nv = mesh.n_vertices()
+    var rows = List[Int]()
+    var cols = List[Int]()
+    var vals = List[Float64]()
+    for f in mesh.faces():
+        var idx = List[Int](capacity=mesh.degree(f))
+        for v in mesh.adjacent_vertices(f):
+            idx.append(vertex_indices[v])
+        var n = len(idx)
+        var poly = _face_positions(mesh, positions, f)
+        var w = _face_weights(mesh, weights, f)
+        var m: List[Float64]
+        comptime if kind == _STIFFNESS:
+            m = _simple_polygon_stiffness_matrix(poly, w, points[f])
+        else:
+            m = _simple_polygon_mass_matrix(poly, w, points[f])
+        for j in range(n):
+            for i in range(n):
+                rows.append(idx[i])
+                comptime if kind == _LUMPED:
+                    cols.append(idx[i])
+                else:
+                    cols.append(idx[j])
+                vals.append(m[i * n + j])
+    return CSRMatrix.from_coo(nv, nv, rows, cols, vals)
+
+
+def compute_simple_polygon_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    positions: VertexData[Vector3],
+    virtual_refinement_area_weights: HalfedgeData[Float64],
+    virtual_refinement_area_points: FaceData[Vector3],
+) raises -> CSRMatrix:
+    """The polygon Laplacian of Bunge et al., "Polygon Laplacian Made
+    Simple" (2020): on each face, the cotan Laplacian of the triangle fan
+    around its virtual vertex, with the virtual vertex eliminated through
+    its weights. Positive semidefinite, like `cotan_laplacian`, which it
+    equals on triangles.
+
+    Args:
+        mesh: The mesh (any polygons).
+        vertex_indices: The dense index of each vertex.
+        positions: The position of each vertex.
+        virtual_refinement_area_weights: The virtual vertex weights.
+        virtual_refinement_area_points: The virtual vertices.
+
+    Returns:
+        The `V x V` Laplacian.
+
+    Raises:
+        If molina cannot build the matrix.
+    """
+    return _assemble_polygon_matrices[_STIFFNESS](
+        mesh,
+        vertex_indices,
+        positions,
+        virtual_refinement_area_weights,
+        virtual_refinement_area_points,
+    )
+
+
+def compute_simple_polygon_vertex_galerkin_mass_matrix(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    positions: VertexData[Vector3],
+    virtual_refinement_area_weights: HalfedgeData[Float64],
+    virtual_refinement_area_points: FaceData[Vector3],
+) raises -> CSRMatrix:
+    """The polygon Galerkin mass matrix: on each face, the triangle
+    fan's piecewise-linear mass matrix with the virtual vertex
+    eliminated. Equals `vertex_galerkin_mass_matrix` on triangles.
+
+    Args:
+        mesh: The mesh (any polygons).
+        vertex_indices: The dense index of each vertex.
+        positions: The position of each vertex.
+        virtual_refinement_area_weights: The virtual vertex weights.
+        virtual_refinement_area_points: The virtual vertices.
+
+    Returns:
+        The `V x V` mass matrix.
+
+    Raises:
+        If molina cannot build the matrix.
+    """
+    return _assemble_polygon_matrices[_GALERKIN](
+        mesh,
+        vertex_indices,
+        positions,
+        virtual_refinement_area_weights,
+        virtual_refinement_area_points,
+    )
+
+
+def compute_simple_polygon_vertex_lumped_mass_matrix(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    positions: VertexData[Vector3],
+    virtual_refinement_area_weights: HalfedgeData[Float64],
+    virtual_refinement_area_points: FaceData[Vector3],
+) raises -> CSRMatrix:
+    """The polygon lumped mass matrix: the diagonal of the Galerkin
+    one's row sums. Equals `vertex_lumped_mass_matrix` on triangles.
+
+    Args:
+        mesh: The mesh (any polygons).
+        vertex_indices: The dense index of each vertex.
+        positions: The position of each vertex.
+        virtual_refinement_area_weights: The virtual vertex weights.
+        virtual_refinement_area_points: The virtual vertices.
+
+    Returns:
+        The `V x V` diagonal mass matrix.
+
+    Raises:
+        If molina cannot build the matrix.
+    """
+    return _assemble_polygon_matrices[_LUMPED](
+        mesh,
+        vertex_indices,
+        positions,
+        virtual_refinement_area_weights,
+        virtual_refinement_area_points,
+    )
+
+
+def compute_simple_polygon_prolongation_matrix(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    face_indices: FaceData[Int],
+    virtual_refinement_area_weights: HalfedgeData[Float64],
+) raises -> CSRMatrix:
+    """The prolongation from the vertices to the vertices and the virtual
+    vertices: the identity on the first `V` rows, then row `V + f` holds
+    face `f`'s virtual vertex weights.
+
+    Args:
+        mesh: The mesh.
+        vertex_indices: The dense index of each vertex.
+        face_indices: The dense index of each face.
+        virtual_refinement_area_weights: The virtual vertex weights.
+
+    Returns:
+        The `(V + F) x V` prolongation.
+
+    Raises:
+        If molina cannot build the matrix.
+    """
+    var nv = mesh.n_vertices()
+    var nf = mesh.n_faces()
+    var rows = List[Int](capacity=nv + mesh.n_halfedges())
+    var cols = List[Int](capacity=nv + mesh.n_halfedges())
+    var vals = List[Float64](capacity=nv + mesh.n_halfedges())
+    for i in range(nv):
+        rows.append(i)
+        cols.append(i)
+        vals.append(1.0)
+    for f in mesh.faces():
+        var j = face_indices[f]
+        for he in mesh.adjacent_halfedges(f):
+            rows.append(nv + j)
+            cols.append(vertex_indices[mesh.vertex(he)])
+            vals.append(virtual_refinement_area_weights[he])
+    return CSRMatrix.from_coo(nv + nf, nv, rows, cols, vals)
+
+
+def _divide(v: Vector3, s: Float64) -> Vector3:
+    """`v` divided by `s` component by component (as Eigen divides;
+    `Vector3`'s `/` multiplies by `1 / s`)."""
+    return Vector3(v.x / s, v.y / s, v.z / s)
+
+
+def _gradient_hat_function(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+    """The gradient, in triangle `abc`, of the linear function that is 1
+    at `a` and 0 at `b` and `c` (geometry-central's
+    `gradientHatFunction`)."""
+    var site = a - b
+    var base = c - b
+    var area = 0.5 * site.cross(base).norm()
+    var base_norm = base.norm()
+    var grad = site - _divide((site.dot(base) / base_norm) * base, base_norm)
+    grad = _divide(base_norm * grad, grad.norm())
+    return _divide(grad, 2.0 * area)
+
+
+def compute_simple_polygon_gradient_matrix(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    face_indices: FaceData[Int],
+    positions: VertexData[Vector3],
+    virtual_refinement_area_points: FaceData[Vector3],
+    simple_polygon_prolongation_matrix: CSRMatrix,
+) raises -> CSRMatrix:
+    """The gradient of a function on the vertices, on each triangle of
+    the faces' fans: the fans' piecewise-linear gradient after the
+    prolongation.
+
+    Args:
+        mesh: The mesh (any polygons).
+        vertex_indices: The dense index of each vertex.
+        face_indices: The dense index of each face.
+        positions: The position of each vertex.
+        virtual_refinement_area_points: The virtual vertices.
+        simple_polygon_prolongation_matrix: The prolongation.
+
+    Returns:
+        The `3T x V` gradient, `T` the number of fan triangles (one per
+        interior halfedge, face by face in order, each halfedge's in
+        rows `3k, 3k + 1, 3k + 2`).
+
+    Raises:
+        If molina cannot build the matrix.
+    """
+    var nv = mesh.n_vertices()
+    var nf = mesh.n_faces()
+    var rows = List[Int]()
+    var cols = List[Int]()
+    var vals = List[Float64]()
+    var k = 0
+    for f in mesh.faces():
+        var fi = face_indices[f]
+        var p = virtual_refinement_area_points[f]
+        for he in mesh.adjacent_halfedges(f):
+            var tail = mesh.tail_vertex(he)
+            var tip = mesh.tip_vertex(he)
+            var v0 = vertex_indices[tail]
+            var v1 = vertex_indices[tip]
+            var p0 = positions[tail]
+            var p1 = positions[tip]
+            var grad_p = _gradient_hat_function(p, p0, p1)
+            var grad_p0 = _gradient_hat_function(p0, p1, p)
+            var grad_p1 = _gradient_hat_function(p1, p, p0)
+            for j in range(3):
+                rows.append(3 * k + j)
+                cols.append(nv + fi)
+                vals.append(grad_p[j])
+                rows.append(3 * k + j)
+                cols.append(v0)
+                vals.append(grad_p0[j])
+                rows.append(3 * k + j)
+                cols.append(v1)
+                vals.append(grad_p1[j])
+            k += 1
+    var g = CSRMatrix.from_coo(3 * k, nv + nf, rows, cols, vals)
+    return g @ simple_polygon_prolongation_matrix
+
+
+def compute_simple_polygon_divergence_matrix(
+    mesh: ManifoldSurfaceMesh,
+    positions: VertexData[Vector3],
+    virtual_refinement_area_points: FaceData[Vector3],
+    simple_polygon_gradient_matrix: CSRMatrix,
+) raises -> CSRMatrix:
+    """The divergence of a vector field on the fan triangles: minus the
+    gradient's transpose, weighted by the triangles' areas
+    (`-G^T M`, `M` the gradient mass matrix, each fan triangle's area
+    three times).
+
+    Args:
+        mesh: The mesh (any polygons).
+        positions: The position of each vertex.
+        virtual_refinement_area_points: The virtual vertices.
+        simple_polygon_gradient_matrix: The gradient.
+
+    Returns:
+        The `V x 3T` divergence.
+
+    Raises:
+        If molina cannot build the matrix.
+    """
+    var areas = List[Float64](capacity=simple_polygon_gradient_matrix.nrows)
+    for f in mesh.faces():
+        var ap = virtual_refinement_area_points[f]
+        for he in mesh.adjacent_halfedges(f):
+            var p0 = positions[mesh.tail_vertex(he)]
+            var p1 = positions[mesh.tip_vertex(he)]
+            var area = 0.5 * (p0 - ap).cross(p1 - ap).norm()
+            for _ in range(3):
+                areas.append(area)
+    if len(areas) != simple_polygon_gradient_matrix.nrows:
+        raise Error(
+            "compute_simple_polygon_divergence_matrix: the gradient is"
+            " not this mesh's"
+        )
+    var d = simple_polygon_gradient_matrix.transpose()
+    for p in range(len(d.data)):
+        d.data[p] = -d.data[p] * areas[d.indices[p]]
+    return d^
+
+
+def _find_entry(a: CSRMatrix, i: Int, j: Int) raises -> Int:
+    """The position of stored entry `(i, j)` in `a.data`."""
+    for p in range(a.indptr[i], a.indptr[i + 1]):
+        if a.indices[p] == j:
+            return p
+    raise Error("no stored entry")
+
+
+def _rotation_between(
+    ni: Vector3, nj: Vector3, ei: Vector3, ej: Vector3
+) -> Vector2:
+    """The rotation (a unit complex number) from the tangent plane with
+    normal `ni` and x axis `ei` to the one with normal `nj` and x axis
+    `ej`: rotate `ei` by the rotation taking `ni` to `nj`, then measure
+    its angle to `ej` about `nj`."""
+    var axis = ni.cross(nj)
+    var r_ei = ei
+    if axis.norm() > 1e-8:
+        var angle = ni.angle_in_plane(nj, axis)
+        r_ei = ei.rotate_around(axis, angle)
+    return Vector2.from_angle(r_ei.angle_in_plane(ej, nj))
+
+
+def _record_rotation(
+    mut rot: List[Vector2],
+    mut have: List[Bool],
+    lap: CSRMatrix,
+    vertex_indices: VertexData[Int],
+    vertex_normals: VertexData[Vector3],
+    vertex_tangent_basis: VertexData[TangentBasis],
+    vi: Vertex,
+    vj: Vertex,
+    only_new: Bool,
+) raises:
+    """Stores the rotation from `vi` to `vj` at `lap`'s entry for the
+    pair with the lower index first, and its conjugate at the other
+    (geometry-central's `rotations[(min, max)]`, last write wins); with
+    `only_new`, only if the pair has none yet."""
+    var i = vertex_indices[vi]
+    var j = vertex_indices[vj]
+    if only_new and have[_find_entry(lap, i, j)]:
+        return
+    var r = _rotation_between(
+        vertex_normals[vi],
+        vertex_normals[vj],
+        vertex_tangent_basis[vi].basis_x,
+        vertex_tangent_basis[vj].basis_x,
+    )
+    var lo = i
+    var hi = j
+    if i > j:
+        r = r.conj()
+        lo = j
+        hi = i
+    var at = _find_entry(lap, lo, hi)
+    rot[at] = r
+    have[at] = True
+    var back = _find_entry(lap, hi, lo)
+    rot[back] = r.conj()
+    have[back] = True
+
+
+def compute_simple_polygon_vertex_connection_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    simple_polygon_laplacian: CSRMatrix,
+    vertex_normals: VertexData[Vector3],
+    vertex_tangent_basis: VertexData[TangentBasis],
+) raises -> CSRMatrix:
+    """The polygon vertex connection Laplacian: each off-diagonal entry
+    of `simple_polygon_laplacian` times the rotation between the two
+    vertices' tangent planes (the extrinsic one: the rotation about
+    `ni x nj` taking one normal to the other, then the angle between the
+    bases' x axes).
+
+    The polygon Laplacian couples every pair of a face's vertices, not
+    only the neighbors along an edge, so this needs a rotation for every
+    pair. geometry-central computes them along the halfedges only, and
+    takes the missing ones as 0 (`std::map::operator[]`), dropping the
+    couplings across the diagonals of quads and larger faces; this port
+    computes them all (each pair once, from the lower index to the
+    higher, the halfedges' first, as geometry-central does). On
+    triangles the two agree.
+
+    Args:
+        mesh: The mesh (any polygons).
+        vertex_indices: The dense index of each vertex.
+        simple_polygon_laplacian: The polygon Laplacian.
+        vertex_normals: The unit normal of each vertex.
+        vertex_tangent_basis: The tangent basis at each vertex.
+
+    Returns:
+        The `2V x 2V` real form of the complex `V x V` Laplacian
+        (`ComplexTriplets.to_real`).
+
+    Raises:
+        If the Laplacian is not this mesh's.
+    """
+    ref lap = simple_polygon_laplacian
+    # The rotation for each stored entry: entry (i, j) holds r_ij, the
+    # rotation from i to j, for i < j; entry (j, i) its conjugate.
+    var rot = List[Vector2](length=len(lap.data), fill=Vector2(0.0, 0.0))
+    var have = List[Bool](length=len(lap.data), fill=False)
+    for f in mesh.faces():
+        for he in mesh.adjacent_halfedges(f):
+            _record_rotation(
+                rot,
+                have,
+                lap,
+                vertex_indices,
+                vertex_normals,
+                vertex_tangent_basis,
+                mesh.tail_vertex(he),
+                mesh.tip_vertex(he),
+                False,
+            )
+    for f in mesh.faces():
+        if mesh.is_triangle(f):
+            continue
+        var vs = List[Vertex](capacity=mesh.degree(f))
+        for v in mesh.adjacent_vertices(f):
+            vs.append(v)
+        var n = len(vs)
+        for a in range(n):
+            for b in range(a + 2, n):
+                if a == 0 and b == n - 1:
+                    continue
+                _record_rotation(
+                    rot,
+                    have,
+                    lap,
+                    vertex_indices,
+                    vertex_normals,
+                    vertex_tangent_basis,
+                    vs[a],
+                    vs[b],
+                    True,
+                )
+
+    var t = ComplexTriplets(capacity=len(lap.data))
+    for i in range(lap.nrows):
+        for p in range(lap.indptr[i], lap.indptr[i + 1]):
+            var j = lap.indices[p]
+            if i == j:
+                t.add(i, j, lap.data[p])
+            else:
+                t.add(i, j, rot[p] * lap.data[p])
+    return t.to_real(lap.nrows, lap.ncols)
+
+
 def embedded_dependencies(q: Int) -> UInt64:
     """What each quantity of an embedded geometry is computed from: the
     embedded quantities, and the intrinsic ones it computes from
@@ -446,6 +1183,46 @@ def embedded_dependencies(q: Int) -> UInt64:
         )
     if q == Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
         return depends(Q.EDGE_COTAN_WEIGHTS, Q.VERTEX_POSITIONS)
+    if q == Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+        return depends(Q.VERTEX_POSITIONS)
+    if q == Q.VIRTUAL_REFINEMENT_AREA_POINTS:
+        return depends(Q.VERTEX_POSITIONS, Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS)
+    if (
+        q == Q.SIMPLE_POLYGON_LAPLACIAN
+        or q == Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX
+        or q == Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX
+    ):
+        return depends(
+            Q.VERTEX_INDICES,
+            Q.VERTEX_POSITIONS,
+            Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS,
+            Q.VIRTUAL_REFINEMENT_AREA_POINTS,
+        )
+    if q == Q.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+        return depends(
+            Q.VERTEX_INDICES, Q.FACE_INDICES, Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS
+        )
+    if q == Q.SIMPLE_POLYGON_GRADIENT_MATRIX:
+        return depends(
+            Q.VERTEX_INDICES,
+            Q.FACE_INDICES,
+            Q.VERTEX_POSITIONS,
+            Q.VIRTUAL_REFINEMENT_AREA_POINTS,
+            Q.SIMPLE_POLYGON_PROLONGATION_MATRIX,
+        )
+    if q == Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+        return depends(
+            Q.VERTEX_POSITIONS,
+            Q.VIRTUAL_REFINEMENT_AREA_POINTS,
+            Q.SIMPLE_POLYGON_GRADIENT_MATRIX,
+        )
+    if q == Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+        return depends(
+            Q.VERTEX_INDICES,
+            Q.SIMPLE_POLYGON_LAPLACIAN,
+            Q.VERTEX_NORMALS,
+            Q.VERTEX_TANGENT_BASIS,
+        )
     return extrinsic_dependencies(q)
 
 
@@ -545,6 +1322,80 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().edge_cotan_weights.unsafe_value(),
             )
             self._cache().vertex_dual_mean_curvature_normals = r^
+        elif q == Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+            var r = compute_virtual_refinement_area_weights(
+                self.mesh(), self._cache().vertex_positions.unsafe_value()
+            )
+            self._cache().virtual_refinement_area_weights = r^
+        elif q == Q.VIRTUAL_REFINEMENT_AREA_POINTS:
+            var r = compute_virtual_refinement_area_points(
+                self.mesh(),
+                self._cache().vertex_positions.unsafe_value(),
+                self._cache().virtual_refinement_area_weights.unsafe_value(),
+            )
+            self._cache().virtual_refinement_area_points = r^
+        elif q == Q.SIMPLE_POLYGON_LAPLACIAN:
+            var r = compute_simple_polygon_laplacian(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().vertex_positions.unsafe_value(),
+                self._cache().virtual_refinement_area_weights.unsafe_value(),
+                self._cache().virtual_refinement_area_points.unsafe_value(),
+            )
+            self._cache().simple_polygon_laplacian = r^
+        elif q == Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
+            var r = compute_simple_polygon_vertex_galerkin_mass_matrix(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().vertex_positions.unsafe_value(),
+                self._cache().virtual_refinement_area_weights.unsafe_value(),
+                self._cache().virtual_refinement_area_points.unsafe_value(),
+            )
+            self._cache().simple_polygon_vertex_galerkin_mass_matrix = r^
+        elif q == Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
+            var r = compute_simple_polygon_vertex_lumped_mass_matrix(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().vertex_positions.unsafe_value(),
+                self._cache().virtual_refinement_area_weights.unsafe_value(),
+                self._cache().virtual_refinement_area_points.unsafe_value(),
+            )
+            self._cache().simple_polygon_vertex_lumped_mass_matrix = r^
+        elif q == Q.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+            var r = compute_simple_polygon_prolongation_matrix(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().face_indices.unsafe_value(),
+                self._cache().virtual_refinement_area_weights.unsafe_value(),
+            )
+            self._cache().simple_polygon_prolongation_matrix = r^
+        elif q == Q.SIMPLE_POLYGON_GRADIENT_MATRIX:
+            var r = compute_simple_polygon_gradient_matrix(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().face_indices.unsafe_value(),
+                self._cache().vertex_positions.unsafe_value(),
+                self._cache().virtual_refinement_area_points.unsafe_value(),
+                self._cache().simple_polygon_prolongation_matrix.unsafe_value(),
+            )
+            self._cache().simple_polygon_gradient_matrix = r^
+        elif q == Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+            var r = compute_simple_polygon_divergence_matrix(
+                self.mesh(),
+                self._cache().vertex_positions.unsafe_value(),
+                self._cache().virtual_refinement_area_points.unsafe_value(),
+                self._cache().simple_polygon_gradient_matrix.unsafe_value(),
+            )
+            self._cache().simple_polygon_divergence_matrix = r^
+        elif q == Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+            var r = compute_simple_polygon_vertex_connection_laplacian(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().simple_polygon_laplacian.unsafe_value(),
+                self._cache().vertex_normals.unsafe_value(),
+                self._cache().vertex_tangent_basis.unsafe_value(),
+            )
+            self._cache().simple_polygon_vertex_connection_laplacian = r^
         else:
             self._compute_extrinsic[q]()
 
@@ -647,4 +1498,155 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
         self._check[Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
         return widen[o](
             self._cache().vertex_dual_mean_curvature_normals.unsafe_value()
+        )
+
+    def virtual_refinement_area_weights[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] HalfedgeData[Float64]:
+        """The weight of each interior halfedge's tail vertex in its face's
+        virtual vertex
+        (`Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the weights.
+        """
+        self._check[Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
+        return widen[o](
+            self._cache().virtual_refinement_area_weights.unsafe_value()
+        )
+
+    def virtual_refinement_area_points[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] FaceData[Vector3]:
+        """Each face's virtual vertex
+        (`Quantity.VIRTUAL_REFINEMENT_AREA_POINTS`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the points.
+        """
+        self._check[Quantity.VIRTUAL_REFINEMENT_AREA_POINTS]()
+        return widen[o](
+            self._cache().virtual_refinement_area_points.unsafe_value()
+        )
+
+    def simple_polygon_laplacian[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
+        """The polygon Laplacian, `V x V`
+        (`Quantity.SIMPLE_POLYGON_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_LAPLACIAN]()
+        return widen[o](self._cache().simple_polygon_laplacian.unsafe_value())
+
+    def simple_polygon_vertex_galerkin_mass_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The polygon Galerkin mass matrix, `V x V`
+        (`Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
+        return widen[o](
+            self._cache().simple_polygon_vertex_galerkin_mass_matrix.unsafe_value()
+        )
+
+    def simple_polygon_vertex_lumped_mass_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The polygon lumped mass matrix, `V x V`
+        (`Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
+        return widen[o](
+            self._cache().simple_polygon_vertex_lumped_mass_matrix.unsafe_value()
+        )
+
+    def simple_polygon_prolongation_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The prolongation to the virtual vertices, `(V + F) x V`
+        (`Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
+        return widen[o](
+            self._cache().simple_polygon_prolongation_matrix.unsafe_value()
+        )
+
+    def simple_polygon_gradient_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The gradient on the fan triangles, `3T x V`
+        (`Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX]()
+        return widen[o](
+            self._cache().simple_polygon_gradient_matrix.unsafe_value()
+        )
+
+    def simple_polygon_divergence_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The divergence from the fan triangles, `V x 3T`
+        (`Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
+        return widen[o](
+            self._cache().simple_polygon_divergence_matrix.unsafe_value()
+        )
+
+    def simple_polygon_vertex_connection_laplacian[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The polygon vertex connection Laplacian, in real form
+        (`2V x 2V`)
+        (`Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
+        return widen[o](
+            self._cache().simple_polygon_vertex_connection_laplacian.unsafe_value()
         )

@@ -34,7 +34,7 @@ mojo = "==1.3.0.dev2026110305"
 max-core = "==26.8.0.dev2026110305"
 # the linear algebra (github.com/bpr/molina); to work on both at once,
 # use { path = "../molina" } locally and don't commit it
-molina = { git = "https://github.com/bpr/molina", rev = "9e87f60a2724616cde61ed9be01af9356cf509b3" }
+molina = { git = "https://github.com/bpr/molina", rev = "c3ba98ced2bce066df409eccab5e9c0d36966d12" }
 python = ">=3.12,<3.14"
 
 # Reference data: C++ drivers that call geometry-central and write the

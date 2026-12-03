@@ -18,16 +18,23 @@ Crouzeix-Raviart operators (molina `CSRMatrix`es, rows and columns by the
 dense `vertex_indices()`, `edge_indices()`, or `face_indices()`; the
 connection Laplacians, complex in geometry-central, in real form, two
 rows and columns per element: see
-`mogeometry.utilities.linear_algebra_utilities`). `IntrinsicGeometry` is the trait (geometry-central's
-`IntrinsicGeometryInterface`); `EdgeLengthGeometry` and
-`VertexPositionGeometry` realize it.
+`mogeometry.utilities.linear_algebra_utilities`). `IntrinsicGeometry`
+is the trait (geometry-central's `IntrinsicGeometryInterface`);
+`EdgeLengthGeometry` and `VertexPositionGeometry` realize it.
 
 Each quantity is also a function of the quantities it is computed from
 (`compute_face_areas(mesh, edge_lengths)`), with geometry-central's
 formulas and order of operations. Faces must be triangles; the functions
 raise otherwise (geometry-central's `GC_SAFETY_ASSERT`).
 
-Differences from geometry-central: see `base_geometry_interface`.
+Differences from geometry-central: see `base_geometry_interface`; and
+`compute_halfedge_vectors_in_vertex` orbits a vertex through the
+halfedge before each one in its face, so it works on polygons (with
+the scaled corner angles of a `VertexPositionGeometry`).
+geometry-central's steps two halfedges ahead, which is the previous one
+only in a triangle, so on polygons it walks across faces instead of
+around the vertex, and its vectors, and the vertex tangent bases built
+from them, are wrong. On triangles the two agree.
 """
 
 from std.math import acos, sqrt
@@ -444,7 +451,7 @@ def compute_halfedge_vectors_in_vertex(
     are the scaled corner angles.
 
     Args:
-        mesh: The mesh (triangles).
+        mesh: The mesh.
         edge_lengths: The length of each edge.
         corner_scaled_angles: The scaled angle at each corner.
 
@@ -463,7 +470,10 @@ def compute_halfedge_vectors_in_vertex(
             if not mesh.is_interior(cur):
                 break
             coord_sum += corner_scaled_angles[mesh.corner(cur)]
-            cur = mesh.twin(mesh.next(mesh.next(cur)))
+            var prev = mesh.next(mesh.next(cur))
+            if mesh.next(prev) != cur:
+                prev = mesh.prev_orbit_face(cur)
+            cur = mesh.twin(prev)
             if cur == first:
                 break
     return vecs^

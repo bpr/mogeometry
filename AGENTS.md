@@ -31,10 +31,11 @@ element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
 out) through `SimplePolygonMesh` and `meshio`; and the start of layer 3:
 the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
-with every quantity, the cotan Laplacian, the mass matrices, the DEC
-operators, the connection Laplacians, and the Crouzeix-Raviart
-operators (molina `CSRMatrix`es); the polygon operators are next. The reference-data pipeline
-tests all of it against geometry-central.
+with every quantity and every operator (molina `CSRMatrix`es): the
+cotan Laplacian, the mass matrices, the DEC operators, the connection
+Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
+`MutationManager` is next. The reference-data pipeline tests all of it
+against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
 ## Commands
@@ -413,7 +414,11 @@ Record each decision here, with its reason, when it is made.
   (a `sqrt(l^2 - h^2)` that cancels) and the principal curvatures
   (`sqrt(H^2 - K)`) further, because Mojo fuses multiply-adds there
   (`_tolerance` in `tests/test_geometry.mojo` gives the bounds and the
-  observed worst cases). Complex operators are stored as complex
+  observed worst cases). The polygon operators differ more (up to
+  ~70,000 roundoffs): they rest on a least-squares solve per face whose
+  error is its conditioning in either code, so the tests also check
+  them against exact answers (a triangle's weights are 1/3, linear
+  precision on a planar mesh). Complex operators are stored as complex
   entries (`c` records) and expanded to the real form by the test.
 - MojoDEC reference data (`tests/data/mojodec/`) is MojoDEC's
   circumcentric DEC operators on the geometry meshes, written by

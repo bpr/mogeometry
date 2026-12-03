@@ -488,6 +488,14 @@ def _embedded(
         g.require[Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
         for x in s.v:
             _put(o, g.vertex_dual_mean_curvature_normals()[x])
+    elif name == "virtual_refinement_area_weights":
+        g.require[Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
+        for x in s.h:
+            _put(o, g.virtual_refinement_area_weights()[x])
+    elif name == "virtual_refinement_area_points":
+        g.require[Q.VIRTUAL_REFINEMENT_AREA_POINTS]()
+        for x in s.f:
+            _put(o, g.virtual_refinement_area_points()[x])
     else:
         return _intrinsic(g, name, s)
     return o^
@@ -543,6 +551,36 @@ def _operator[G: IntrinsicGeometry](mut g: G, name: String) raises -> CSRMatrix:
         if name == "d1":
             return d.d1.copy()
     raise Error(String("not an operator: ", name))
+
+
+def _embedded_operator(
+    mut g: VertexPositionGeometry, name: String
+) raises -> CSRMatrix:
+    """Requires the named operator of a VertexPositionGeometry (the polygon
+    operators, or any intrinsic one) and returns a copy."""
+    comptime Q = Quantity
+    if name == "simple_polygon_laplacian":
+        g.require[Q.SIMPLE_POLYGON_LAPLACIAN]()
+        return g.simple_polygon_laplacian().copy()
+    if name == "simple_polygon_vertex_galerkin_mass_matrix":
+        g.require[Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
+        return g.simple_polygon_vertex_galerkin_mass_matrix().copy()
+    if name == "simple_polygon_vertex_lumped_mass_matrix":
+        g.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
+        return g.simple_polygon_vertex_lumped_mass_matrix().copy()
+    if name == "simple_polygon_prolongation_matrix":
+        g.require[Q.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
+        return g.simple_polygon_prolongation_matrix().copy()
+    if name == "simple_polygon_gradient_matrix":
+        g.require[Q.SIMPLE_POLYGON_GRADIENT_MATRIX]()
+        return g.simple_polygon_gradient_matrix().copy()
+    if name == "simple_polygon_divergence_matrix":
+        g.require[Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
+        return g.simple_polygon_divergence_matrix().copy()
+    if name == "simple_polygon_vertex_connection_laplacian":
+        g.require[Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
+        return g.simple_polygon_vertex_connection_laplacian().copy()
+    return _operator(g, name)
 
 
 def _compare_matrix(
@@ -624,6 +662,20 @@ def _tolerance(name: String) -> Float64:
       1,250, and 308.
     - The principal curvatures take `sqrt(H^2 - K)` of pointwise
       curvatures, after dividing by dual areas. Observed: 239.
+
+    And the polygon operators rest on a least-squares solve per face (the
+    virtual vertex weights), whose error is its conditioning times eps in
+    either code, so the two differ by that, not by the port's roundoff.
+    On triangles the exact weights are 1/3; where the two differ most on
+    bob_small, geometry-central's is off by 4e-13, the port's by 2e-14
+    (`test_virtual_vertex_of_a_triangle`). The weights (and the
+    prolongation, which holds them) differ by up to 13,800 roundoffs on
+    wavy_quads and 21,310 on the mutated mesh (whose collinear triangles
+    are rank-deficient systems); the gradient, a sum of the fan's hat
+    gradients that cancels, by 69,595 on wavy_quads. What is computed
+    from the weights is closer: observed 1,734 (the virtual vertices),
+    2,543 (the Laplacian), 1,276 (its connection Laplacian), 2,951 (the
+    divergence), and 909 (the lumped mass matrix).
     """
     if (
         name == "halfedge_vectors_in_face"
@@ -637,6 +689,14 @@ def _tolerance(name: String) -> Float64:
         or name == "vertex_max_principal_curvatures"
     ):
         return 4096.0
+    if (
+        name == "virtual_refinement_area_weights"
+        or name == "simple_polygon_prolongation_matrix"
+        or name == "simple_polygon_gradient_matrix"
+    ):
+        return 262144.0
+    if name.startswith("simple_polygon") or name.startswith("virtual"):
+        return 16384.0
     return 32.0
 
 
@@ -736,7 +796,9 @@ def test_quantities_match_geometry_central() raises:
             var parts = rec.name.split(".")
             var name = String(parts[1])
             if parts[0] == "vpg":
-                _compare_matrix(worst, c.name, rec, _operator(geom, name))
+                _compare_matrix(
+                    worst, c.name, rec, _embedded_operator(geom, name)
+                )
             else:
                 _compare_matrix(
                     worst, c.name, rec, _operator(elg.value(), name)
@@ -1628,6 +1690,292 @@ def test_connection_laplacians_flat() raises:
     )
     for i in range(len(le)):
         assert_true(le[i].norm() < 1e-12, String("edge ", i, " ", le[i].norm()))
+
+
+# ===----------------------------------------------------------------------=== #
+# The polygon operators (geometry-central's polygon_operators_test.cpp, and
+# what they satisfy in exact arithmetic)
+# ===----------------------------------------------------------------------=== #
+
+
+def _wavy_quads() raises -> VertexPositionGeometry:
+    for c in _cases():
+        if c.name == "wavy_quads":
+            return _geometry(c)
+    raise Error("no wavy_quads in the reference data")
+
+
+def _flat_quads(n: Int) raises -> VertexPositionGeometry:
+    """An `n x n` grid of planar, irregular (but convex) quads."""
+    var faces = List[List[Int]]()
+    var ps = List[Vector3]()
+    for i in range(n):
+        for j in range(n):
+            ps.append(
+                Vector3(
+                    Float64(i) + 0.2 * Float64(j % 3),
+                    Float64(j) + 0.1 * Float64(i % 3),
+                    0,
+                )
+            )
+    for i in range(n - 1):
+        for j in range(n - 1):
+            var a = i * n + j
+            faces.append([a, a + n, a + n + 1, a + 1])
+    return make_manifold_surface_mesh_and_geometry(faces, ps)
+
+
+def _frobenius(a: CSRMatrix) -> Float64:
+    var s = 0.0
+    for x in a.data:
+        s += x * x
+    return sqrt(s)
+
+
+def test_polygon_mass_lumping() raises:
+    """MassLumpingTest: the lumped mass matrix is the Galerkin one's row
+    sums (on triangles, quads, and flat quads)."""
+    var geoms = List[VertexPositionGeometry]()
+    geoms.append(_bob())
+    geoms.append(read_manifold_surface_mesh(SPOT))
+    geoms.append(_wavy_quads())
+    geoms.append(_flat_quads(5))
+    comptime Q = Quantity
+    for ref geom in geoms:
+        geom.require[Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
+        geom.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
+        ref g = geom.simple_polygon_vertex_galerkin_mass_matrix()
+        ref l = geom.simple_polygon_vertex_lumped_mass_matrix()
+        assert_equal(l.nnz(), l.nrows)
+        for i in range(g.nrows):
+            var row = 0.0
+            for p in range(g.indptr[i], g.indptr[i + 1]):
+                row += g.data[p]
+            assert_true(abs(row - _coeff(l, i, i)) < 1e-13, String(i))
+
+
+def test_polygon_operators_on_triangles() raises:
+    """TriangularTest: on triangle meshes the polygon Laplacian and mass
+    matrices are the cotan ones (geometry-central allows 1e-8 relative in
+    the Frobenius norm; here 1e-13)."""
+    for path in [BOB, SPOT]:
+        var geom = read_manifold_surface_mesh(path)
+        comptime Q = Quantity
+        geom.require[Q.COTAN_LAPLACIAN]()
+        geom.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
+        geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
+        geom.require[Q.SIMPLE_POLYGON_LAPLACIAN]()
+        geom.require[Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
+        geom.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
+        var pairs = List[Tuple[String, CSRMatrix, CSRMatrix]]()
+        pairs.append(
+            (
+                "laplacian",
+                geom.simple_polygon_laplacian().copy(),
+                geom.cotan_laplacian().copy(),
+            )
+        )
+        pairs.append(
+            (
+                "galerkin",
+                geom.simple_polygon_vertex_galerkin_mass_matrix().copy(),
+                geom.vertex_galerkin_mass_matrix().copy(),
+            )
+        )
+        pairs.append(
+            (
+                "lumped",
+                geom.simple_polygon_vertex_lumped_mass_matrix().copy(),
+                geom.vertex_lumped_mass_matrix().copy(),
+            )
+        )
+        for ref t in pairs:
+            var rel = _frobenius(t[1] - t[2]) / _frobenius(t[2])
+            assert_true(rel < 1e-13, String(path, " ", t[0], " ", rel))
+            assert_equal(t[1].nnz(), t[2].nnz(), t[0])
+
+
+def test_virtual_vertex_of_a_triangle() raises:
+    """A triangle's virtual vertex (the point minimizing the squared
+    areas of its fan) is its centroid: the weights are 1/3. How close
+    they come depends on the face's size relative to its distance from
+    the origin, since the system is built from cross products with the
+    absolute positions (geometry-central's formulation): on bob_small the
+    weights are within 2.2e-12 and the points within 3.6e-13 of the
+    centroids; on spot, whose smallest faces have area 2.5e-5 at distance
+    1, within 6.4e-9 and 8.1e-11."""
+    var paths: List[String] = [BOB, SPOT]
+    var weight_tol: List[Float64] = [1e-11, 1e-7]
+    var point_tol: List[Float64] = [1e-12, 1e-9]
+    for k in range(2):
+        var geom = read_manifold_surface_mesh(paths[k])
+        comptime Q = Quantity
+        geom.require[Q.VIRTUAL_REFINEMENT_AREA_POINTS]()
+        geom.require[Q.FACE_CENTROIDS]()
+        ref mesh = geom.mesh()
+        var worst = 0.0
+        var worst_point = 0.0
+        for f in mesh.faces():
+            for he in mesh.adjacent_halfedges(f):
+                var w = geom.virtual_refinement_area_weights()[he]
+                worst = max(worst, abs(w - 1.0 / 3.0))
+            var d = (
+                geom.virtual_refinement_area_points()[f]
+                - geom.face_centroids()[f]
+            ).norm()
+            worst_point = max(worst_point, d)
+        assert_true(worst < weight_tol[k], String(paths[k], " ", worst))
+        assert_true(
+            worst_point < point_tol[k], String(paths[k], " ", worst_point)
+        )
+
+
+def test_polygon_operators_flat() raises:
+    """On a planar quad mesh: the Laplacian of a linear function is zero
+    at interior vertices, and of a constant everywhere (Bunge et al.'s
+    linear precision); the gradient of a linear function is its constant
+    gradient on every fan triangle; and the connection Laplacian maps a
+    constant vector field (in each vertex's tangent basis) to zero
+    everywhere, which needs the couplings across the quads' diagonals
+    that geometry-central drops."""
+    var geom = _flat_quads(6)
+    comptime Q = Quantity
+    geom.require[Q.SIMPLE_POLYGON_LAPLACIAN]()
+    geom.require[Q.SIMPLE_POLYGON_GRADIENT_MATRIX]()
+    geom.require[Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
+    geom.require[Q.VERTEX_TANGENT_BASIS]()
+    geom.require[Q.VERTEX_INDICES]()
+    ref mesh = geom.mesh()
+    var nv = mesh.n_vertices()
+    var xs = real_vector(nv)
+    var ys = real_vector(nv)
+    var ones = real_vector(nv)
+    for v in mesh.vertices():
+        var i = geom.vertex_indices()[v]
+        xs.unsafe_set(i, geom.vertex_positions()[v].x)
+        ys.unsafe_set(i, geom.vertex_positions()[v].y)
+        ones.unsafe_set(i, 1.0)
+    ref lap = geom.simple_polygon_laplacian()
+    var lx = lap @ xs
+    var ly = lap @ ys
+    var l1 = lap @ ones
+    var interior = 0
+    for v in mesh.vertices():
+        var i = geom.vertex_indices()[v]
+        assert_true(abs(l1.unsafe_get(i)) < 1e-13)
+        if not mesh.is_boundary(v):
+            assert_true(abs(lx.unsafe_get(i)) < 1e-13, String(i))
+            assert_true(abs(ly.unsafe_get(i)) < 1e-13, String(i))
+            interior += 1
+    assert_equal(interior, 16)
+
+    ref g = geom.simple_polygon_gradient_matrix()
+    assert_equal(g.nrows, 3 * 4 * mesh.n_faces())
+    var gx = g @ xs
+    var gy = g @ ys
+    for t in range(g.nrows // 3):
+        for j in range(3):
+            var want_x = 1.0 if j == 0 else 0.0
+            var want_y = 1.0 if j == 1 else 0.0
+            assert_true(abs(gx.unsafe_get(3 * t + j) - want_x) < 1e-12)
+            assert_true(abs(gy.unsafe_get(3 * t + j) - want_y) < 1e-12)
+
+    var d = Vector3(0.6, 0.8, 0.0)
+    var z = List[Vector2](length=nv, fill=Vector2(0.0, 0.0))
+    for v in mesh.vertices():
+        ref b = geom.vertex_tangent_basis()[v]
+        z[geom.vertex_indices()[v]] = Vector2(
+            d.dot(b.basis_x), d.dot(b.basis_y)
+        )
+    var lz = real_to_complex(
+        geom.simple_polygon_vertex_connection_laplacian() @ complex_to_real(z)
+    )
+    for i in range(nv):
+        assert_true(lz[i].norm() < 1e-12, String("vertex ", i, " ", lz[i]))
+
+
+def test_vertex_tangent_spaces_on_polygons() raises:
+    """On a planar quad mesh, each interior vertex's halfedge vectors are
+    its edges in its tangent basis (lengths and angles both), which needs
+    the orbit around the vertex to step to the previous halfedge of each
+    face, not two ahead (geometry-central's, right on triangles only)."""
+    var geom = _flat_quads(5)
+    comptime Q = Quantity
+    geom.require[Q.HALFEDGE_VECTORS_IN_VERTEX]()
+    geom.require[Q.VERTEX_TANGENT_BASIS]()
+    ref mesh = geom.mesh()
+    var checked = 0
+    for v in mesh.vertices():
+        if mesh.is_boundary(v):
+            continue
+        ref b = geom.vertex_tangent_basis()[v]
+        for he in mesh.outgoing_halfedges(v):
+            var e = (
+                geom.vertex_positions()[mesh.tip_vertex(he)]
+                - geom.vertex_positions()[mesh.tail_vertex(he)]
+            )
+            var want = Vector2(e.dot(b.basis_x), e.dot(b.basis_y))
+            var got = geom.halfedge_vectors_in_vertex()[he]
+            assert_true((got - want).norm() < 1e-12, String(got, want))
+            checked += 1
+    assert_equal(checked, 9 * 4)
+
+
+def test_polygon_divergence_and_shapes() raises:
+    """The divergence is minus the gradient's transpose weighted by the
+    fan triangles' areas, so `-D G` is the Laplacian; and the operators'
+    shapes and stored entries: on triangles, pairs of a face's vertices are
+    edges; a quad adds its two diagonals; each fan triangle's gradient
+    row involves its face's vertices. The connection Laplacian is in real
+    form, with every one of the Laplacian's couplings (its entries have
+    the Laplacian's magnitudes)."""
+    var geoms = List[VertexPositionGeometry]()
+    geoms.append(_bob())
+    geoms.append(_wavy_quads())
+    comptime Q = Quantity
+    for k in range(len(geoms)):
+        ref geom = geoms[k]
+        geom.require[Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
+        geom.require[Q.SIMPLE_POLYGON_LAPLACIAN]()
+        geom.require[Q.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
+        geom.require[Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
+        ref mesh = geom.mesh()
+        var nv = mesh.n_vertices()
+        var ne = mesh.n_edges()
+        var nf = mesh.n_faces()
+        var deg = 3 if k == 0 else 4
+        var diagonals = 0 if k == 0 else 2 * nf
+        ref lap = geom.simple_polygon_laplacian()
+        ref g = geom.simple_polygon_gradient_matrix()
+        ref d = geom.simple_polygon_divergence_matrix()
+        ref p = geom.simple_polygon_prolongation_matrix()
+        ref c = geom.simple_polygon_vertex_connection_laplacian()
+        assert_equal(lap.nnz(), nv + 2 * ne + 2 * diagonals)
+        assert_equal(p.nrows, nv + nf)
+        assert_equal(p.nnz(), nv + deg * nf)
+        assert_equal(g.nrows, 3 * deg * nf)
+        assert_equal(g.ncols, nv)
+        assert_equal(g.nnz(), 3 * deg * nf * deg)
+        assert_equal(d.nrows, nv)
+        assert_equal(d.ncols, g.nrows)
+        assert_equal(d.nnz(), g.nnz())
+        var dg = -(d @ g)
+        var err = (dg - lap).max_abs() / lap.max_abs()
+        assert_true(err < 1e-12, String(err))
+
+        assert_equal(c.nrows, 2 * nv)
+        assert_equal(c.nnz(), 4 * lap.nnz())
+        _check_complex_form(c, "simple_polygon_vertex_connection_laplacian")
+        for i in range(nv):
+            for q in range(lap.indptr[i], lap.indptr[i + 1]):
+                var j = lap.indices[q]
+                var x = _coeff(c, 2 * i, 2 * j)
+                var y = _coeff(c, 2 * i + 1, 2 * j)
+                var m = sqrt(x * x + y * y)
+                assert_true(
+                    abs(m - abs(lap.data[q])) <= 1e-14 * lap.max_abs(),
+                    String(i, " ", j),
+                )
 
 
 def _orthonormal(n: Vector3, b: TangentBasis) raises:

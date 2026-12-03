@@ -29,6 +29,15 @@ from mogeometry.surface.embedded_geometry_interface import (
     compute_vertex_dual_mean_curvature_normals,
     compute_vertex_normals,
     compute_vertex_tangent_basis,
+    compute_virtual_refinement_area_weights,
+    compute_virtual_refinement_area_points,
+    compute_simple_polygon_laplacian,
+    compute_simple_polygon_vertex_galerkin_mass_matrix,
+    compute_simple_polygon_vertex_lumped_mass_matrix,
+    compute_simple_polygon_prolongation_matrix,
+    compute_simple_polygon_gradient_matrix,
+    compute_simple_polygon_divergence_matrix,
+    compute_simple_polygon_vertex_connection_laplacian,
 )
 from mogeometry.surface.extrinsic_geometry_interface import (
     ExtrinsicGeometry,

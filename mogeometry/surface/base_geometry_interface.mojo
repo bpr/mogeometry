@@ -59,7 +59,11 @@ Differences from geometry-central:
 - The complex operators (the connection Laplacians) are real
   `CSRMatrix`es of twice the size, in the layout of geometry-central's
   `complexToReal` (`mogeometry.utilities.linear_algebra_utilities`).
-- Not ported yet: the polygon operators.
+- The polygon operators' virtual vertex weights are a public quantity
+  (`Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS`, one per halfedge: the
+  weight of its tail vertex), as are the virtual vertices
+  (`Quantity.VIRTUAL_REFINEMENT_AREA_POINTS`); geometry-central keeps
+  them protected, the weights as one vector per face.
 """
 
 from std.collections import Optional
@@ -197,7 +201,27 @@ struct Quantity:
     comptime CROUZEIX_RAVIART_CONNECTION_LAPLACIAN = 45
     """`crouzeix_raviart_connection_laplacian()`."""
 
-    comptime COUNT = 46
+    # Embedded operators: the polygon operators
+    comptime VIRTUAL_REFINEMENT_AREA_WEIGHTS = 46
+    """`virtual_refinement_area_weights()`."""
+    comptime VIRTUAL_REFINEMENT_AREA_POINTS = 47
+    """`virtual_refinement_area_points()`."""
+    comptime SIMPLE_POLYGON_LAPLACIAN = 48
+    """`simple_polygon_laplacian()`."""
+    comptime SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX = 49
+    """`simple_polygon_vertex_galerkin_mass_matrix()`."""
+    comptime SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX = 50
+    """`simple_polygon_vertex_lumped_mass_matrix()`."""
+    comptime SIMPLE_POLYGON_PROLONGATION_MATRIX = 51
+    """`simple_polygon_prolongation_matrix()`."""
+    comptime SIMPLE_POLYGON_GRADIENT_MATRIX = 52
+    """`simple_polygon_gradient_matrix()`."""
+    comptime SIMPLE_POLYGON_DIVERGENCE_MATRIX = 53
+    """`simple_polygon_divergence_matrix()`."""
+    comptime SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN = 54
+    """`simple_polygon_vertex_connection_laplacian()`."""
+
+    comptime COUNT = 55
     """The number of quantities (they fit in a `UInt64` bit mask)."""
 
     @staticmethod
@@ -210,6 +234,8 @@ struct Quantity:
         Returns:
             A `GeometryLevel`.
         """
+        if q >= Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+            return GeometryLevel.EMBEDDED
         if q >= Quantity.COTAN_LAPLACIAN:
             return GeometryLevel.INTRINSIC
         if q < Quantity.EDGE_LENGTHS:
@@ -277,6 +303,15 @@ struct Quantity:
             "crouzeix_raviart_laplacian",
             "crouzeix_raviart_mass_matrix",
             "crouzeix_raviart_connection_laplacian",
+            "virtual_refinement_area_weights",
+            "virtual_refinement_area_points",
+            "simple_polygon_laplacian",
+            "simple_polygon_vertex_galerkin_mass_matrix",
+            "simple_polygon_vertex_lumped_mass_matrix",
+            "simple_polygon_prolongation_matrix",
+            "simple_polygon_gradient_matrix",
+            "simple_polygon_divergence_matrix",
+            "simple_polygon_vertex_connection_laplacian",
         ]
         comptime for i in range(len(names)):
             if q == i:
@@ -496,6 +531,25 @@ struct GeometryCache(Copyable, Movable):
     var crouzeix_raviart_connection_laplacian: Optional[CSRMatrix]
     """`Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN`."""
 
+    var virtual_refinement_area_weights: Optional[HalfedgeData[Float64]]
+    """`Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS`."""
+    var virtual_refinement_area_points: Optional[FaceData[Vector3]]
+    """`Quantity.VIRTUAL_REFINEMENT_AREA_POINTS`."""
+    var simple_polygon_laplacian: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_LAPLACIAN`."""
+    var simple_polygon_vertex_galerkin_mass_matrix: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX`."""
+    var simple_polygon_vertex_lumped_mass_matrix: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX`."""
+    var simple_polygon_prolongation_matrix: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX`."""
+    var simple_polygon_gradient_matrix: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX`."""
+    var simple_polygon_divergence_matrix: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX`."""
+    var simple_polygon_vertex_connection_laplacian: Optional[CSRMatrix]
+    """`Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN`."""
+
     def __init__(out self, tick: Int):
         """An empty cache.
 
@@ -552,6 +606,15 @@ struct GeometryCache(Copyable, Movable):
         self.crouzeix_raviart_laplacian = None
         self.crouzeix_raviart_mass_matrix = None
         self.crouzeix_raviart_connection_laplacian = None
+        self.virtual_refinement_area_weights = None
+        self.virtual_refinement_area_points = None
+        self.simple_polygon_laplacian = None
+        self.simple_polygon_vertex_galerkin_mass_matrix = None
+        self.simple_polygon_vertex_lumped_mass_matrix = None
+        self.simple_polygon_prolongation_matrix = None
+        self.simple_polygon_gradient_matrix = None
+        self.simple_polygon_divergence_matrix = None
+        self.simple_polygon_vertex_connection_laplacian = None
 
     def has(self, q: Int) -> Bool:
         """Whether a quantity is stored.
@@ -663,6 +726,24 @@ struct GeometryCache(Copyable, Movable):
             self.crouzeix_raviart_mass_matrix = None
         elif q == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
             self.crouzeix_raviart_connection_laplacian = None
+        elif q == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+            self.virtual_refinement_area_weights = None
+        elif q == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
+            self.virtual_refinement_area_points = None
+        elif q == Quantity.SIMPLE_POLYGON_LAPLACIAN:
+            self.simple_polygon_laplacian = None
+        elif q == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
+            self.simple_polygon_vertex_galerkin_mass_matrix = None
+        elif q == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
+            self.simple_polygon_vertex_lumped_mass_matrix = None
+        elif q == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+            self.simple_polygon_prolongation_matrix = None
+        elif q == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
+            self.simple_polygon_gradient_matrix = None
+        elif q == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+            self.simple_polygon_divergence_matrix = None
+        elif q == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+            self.simple_polygon_vertex_connection_laplacian = None
 
 
 @always_inline

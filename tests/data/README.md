@@ -81,11 +81,17 @@ value; complex operators (the connection Laplacians, `c vpg.NAME ...`,
 written for the `VertexPositionGeometry` only) the same with a real and
 an imaginary part per entry, which the test expands to the real form
 mogeometry stores. On bob_small only every fifth element (STRIDE), or
-every fifth row of an operator, is written, to keep the file under
-2 MB; the quantities are still computed in full. The meshes are generated (a tetrahedron, a wavy
-grid, a torus, an open tube, a quad grid) or `tests/meshes/bob_small.ply`,
-plain and after splits, flips, and collapses. The driver's header gives
-the layout.
+every fifth row of an operator, is written, and the polygon gradient
+and divergence only on the tetrahedron, the quad grid, and bob_small,
+to keep the file near 2 MB (2.3 MB, 0.8 MB compressed); the quantities
+are still computed in full. The meshes are generated (a tetrahedron, a
+wavy grid, a torus, an open tube, a quad grid) or
+`tests/meshes/bob_small.ply`, plain and after splits, flips, and
+collapses. Where geometry-central is wrong (the polygon operators'
+connection Laplacian on polygons, their gradient on a mesh with deleted
+elements, NaN mass entries from degenerate faces), the driver leaves the
+record out and the Mojo tests cover the port. The driver's header
+gives the layout.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

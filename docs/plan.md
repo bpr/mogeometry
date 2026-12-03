@@ -65,10 +65,13 @@ library is about 40,000 lines of C++.
    the DEC operators (`d0`, `d1`, the Hodge stars and their inverses),
    also checked against MojoDEC's; the vertex and face connection
    Laplacians in real form (Complex operators, below), and the
-   Crouzeix-Raviart Laplacian, mass matrix, and connection Laplacian.
-   *Next:* the polygon operators (`simplePolygon*` in
-   `embedded_geometry_interface`, with dense per-face matrices); then
-   `MutationManager`.
+   Crouzeix-Raviart Laplacian, mass matrix, and connection Laplacian;
+   the polygon operators (Bunge et al.'s virtual refinement: Laplacian,
+   mass matrices, prolongation, gradient, divergence, vertex connection
+   Laplacian), their per-face least-squares systems solved with molina's
+   `CompleteOrthogonalDecomposition`, the one dense solver they needed
+   (added to molina for them).
+   *Next:* `MutationManager`.
 4. **Algorithms on fixed meshes**: heat method distance, vector heat
    method, signed heat method, direction fields, fast marching, exact
    geodesics (MMP), trace geodesic and surface points, parameterization

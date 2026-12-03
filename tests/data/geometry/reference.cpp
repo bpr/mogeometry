@@ -48,6 +48,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -203,7 +204,72 @@ static void emitComplexOperators(VertexPositionGeometry& g, const char* p) {
      crouzeixRaviartConnectionLaplacian);
 }
 
-static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh& mesh, bool triangles) {
+static bool hasNaN(const Eigen::SparseMatrix<double>& A) {
+  for (int k = 0; k < A.outerSize(); ++k)
+    for (Eigen::SparseMatrix<double>::InnerIterator it(A, k); it; ++it)
+      if (std::isnan(it.value())) return true;
+  return false;
+}
+
+// The virtual refinement's weights and points are protected; a member pointer
+// taken in a derived class reads them from any geometry.
+struct Peek : VertexPositionGeometry {
+  static FaceData<Eigen::VectorXd>& weights(VertexPositionGeometry& g) {
+    return g.*(&Peek::virtualRefinementAreaWeights);
+  }
+  static FaceData<Eigen::Vector3d>& points(VertexPositionGeometry& g) {
+    return g.*(&Peek::virtualRefinementAreaPoints);
+  }
+};
+
+// The polygon operators (on any polygons). The weights are written per
+// halfedge, each the weight of its tail vertex in its face (0 on boundary
+// halfedges), as the Mojo port stores them. The gradient and divergence
+// (a third of the file if written for every mesh) only where `gradients`
+// is set, which must be a compressed mesh: geometry-central's gradient
+// reads vertexPositions[vertexIndices[v]], the wrong vertex when elements
+// were deleted. The connection Laplacian only on triangle meshes: on polygons
+// geometry-central's drops the couplings across diagonals, and its vertex
+// tangent bases are wrong (see the Mojo port's doc strings).
+static void emitPolygonOperators(VertexPositionGeometry& g, const char* p, ManifoldSurfaceMesh& mesh,
+                                 bool triangles, bool gradients) {
+  g.requireSimplePolygonProlongationMatrix(); // computes the weights and points
+  HalfedgeData<double> w(mesh, 0.);
+  for (Face f : mesh.faces()) {
+    size_t i = 0;
+    for (Halfedge he : f.adjacentHalfedges()) w[he] = Peek::weights(g)[f][i++];
+  }
+  FaceData<Vector3> pts(mesh);
+  for (Face f : mesh.faces()) {
+    const Eigen::Vector3d& x = Peek::points(g)[f];
+    pts[f] = Vector3{x[0], x[1], x[2]};
+  }
+  emitData(std::string(p) + ".virtual_refinement_area_weights", mesh.halfedges(), w);
+  emitData(std::string(p) + ".virtual_refinement_area_points", mesh.faces(), pts);
+  M(g, p, "simple_polygon_laplacian", SimplePolygonLaplacian, simplePolygonLaplacian);
+  // On a degenerate face (the mutated mesh has collinear triangles), a fan
+  // triangle's Heron argument is a roundoff of either sign, and its square
+  // root NaN or not by chance; the port takes it as 0, so a mass matrix with
+  // NaN entries is not written.
+  g.requireSimplePolygonVertexGalerkinMassMatrix();
+  if (!hasNaN(g.simplePolygonVertexGalerkinMassMatrix))
+    emitMatrix(std::string(p) + ".simple_polygon_vertex_galerkin_mass_matrix", g.simplePolygonVertexGalerkinMassMatrix);
+  g.requireSimplePolygonVertexLumpedMassMatrix();
+  if (!hasNaN(g.simplePolygonVertexLumpedMassMatrix))
+    emitMatrix(std::string(p) + ".simple_polygon_vertex_lumped_mass_matrix", g.simplePolygonVertexLumpedMassMatrix);
+  M(g, p, "simple_polygon_prolongation_matrix", SimplePolygonProlongationMatrix, simplePolygonProlongationMatrix);
+  if (gradients) {
+    if (!mesh.isCompressed()) throw std::runtime_error("polygon gradient on a mesh with deleted elements");
+    M(g, p, "simple_polygon_gradient_matrix", SimplePolygonGradientMatrix, simplePolygonGradientMatrix);
+    M(g, p, "simple_polygon_divergence_matrix", SimplePolygonDivergenceMatrix, simplePolygonDivergenceMatrix);
+  }
+  if (triangles)
+    MC(g, p, "simple_polygon_vertex_connection_laplacian", SimplePolygonVertexConnectionLaplacian,
+       simplePolygonVertexConnectionLaplacian);
+}
+
+static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh& mesh, bool triangles,
+                                 bool gradients) {
   const char* p = "vpg";
   emitPolygonIntrinsic(g, p, mesh);
   Q(g, p, "vertex_positions", VertexPositions, vertexPositions, mesh.vertices());
@@ -230,6 +296,7 @@ static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh&
     mesh.vertices());
   Q(g, p, "vertex_max_principal_curvatures", VertexMaxPrincipalCurvatures, vertexMaxPrincipalCurvatures,
     mesh.vertices());
+  emitPolygonOperators(g, p, mesh, triangles, gradients);
   if (!triangles) return;
   Q(g, p, "vertex_principal_curvature_directions", VertexPrincipalCurvatureDirections,
     vertexPrincipalCurvatureDirections, mesh.vertices());
@@ -296,7 +363,7 @@ static void mutate(ManifoldSurfaceMesh& mesh, VertexPositionGeometry& geom) {
 }
 
 static void emitMesh(const std::string& name, const Polygons& faces, const std::vector<Vector3>& ps, bool withLengths,
-                     bool mutated = false, size_t stride = 1) {
+                     bool mutated = false, size_t stride = 1, bool gradients = false) {
   STRIDE = stride;
   std::unique_ptr<ManifoldSurfaceMesh> mesh(new ManifoldSurfaceMesh(faces));
   VertexData<Vector3> positions(*mesh);
@@ -310,7 +377,7 @@ static void emitMesh(const std::string& name, const Polygons& faces, const std::
     geom.refreshQuantities();
   }
   bool triangles = mesh->isTriangular();
-  emitPositionGeometry(geom, *mesh, triangles);
+  emitPositionGeometry(geom, *mesh, triangles, gradients);
   if (withLengths && triangles) {
     geom.requireEdgeLengths();
     EdgeLengthGeometry lengths(*mesh, geom.edgeLengths);
@@ -365,7 +432,7 @@ int main() {
   const double PI_ = 3.14159265358979323846;
 
   emitMesh("tet", {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}},
-           {{0.0, 0.0, 0.0}, {1.0, 0.1, 0.0}, {0.2, 1.0, 0.1}, {0.3, 0.2, 1.1}}, true);
+           {{0.0, 0.0, 0.0}, {1.0, 0.1, 0.0}, {0.2, 1.0, 0.1}, {0.3, 0.2, 1.1}}, true, false, 1, true);
 
   emitMesh("wavy_grid", grid(7, 6, true), wavy(7, 6), true);
 
@@ -393,7 +460,7 @@ int main() {
     emitMesh("open_tube", tube(n, m, false), ps, true);
   }
 
-  emitMesh("wavy_quads", grid(6, 5, false), wavy(6, 5), false);
+  emitMesh("wavy_quads", grid(6, 5, false), wavy(6, 5), false, false, 1, true);
 
   {
     std::unique_ptr<ManifoldSurfaceMesh> mesh;
@@ -402,7 +469,7 @@ int main() {
     Polygons faces = mesh->getFaceVertexList();
     std::vector<Vector3> ps;
     for (Vertex v : mesh->vertices()) ps.push_back(geom->vertexPositions[v]);
-    emitMesh("bob_small", faces, ps, true, false, 5);
+    emitMesh("bob_small", faces, ps, true, false, 5, true);
     emitMesh("bob_small_mutated", faces, ps, false, true, 5);
   }
   return 0;
