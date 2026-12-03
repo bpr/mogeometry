@@ -94,6 +94,10 @@ from mogeometry.surface.halfedge_element_types import (
     Vertex,
     VertexData,
 )
+from mogeometry.surface.fast_marching_method import (
+    InitialDistance,
+    fmm_distance,
+)
 from mogeometry.surface.heat_method_distance import (
     HeatMethodDistanceSolver,
     heat_method_distance,

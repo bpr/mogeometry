@@ -91,8 +91,10 @@ library is about 40,000 lines of C++.
    convergence), and the signed heat method (`SignedHeatSolver`, with
    `BarycentricVector`; its singular Poisson and level-set systems
    grounded), and geodesic tracing (`trace_geodesic`,
-   `trim_trace_result`, the barycentric coordinate helpers).
-   *Next:* fast marching.
+   `trim_trace_result`, the barycentric coordinate helpers), and the
+   fast marching method (`fmm_distance`; geometry-central's signed
+   variant, with its limits).
+   *Next:* exact geodesics (MMP).
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

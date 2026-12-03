@@ -16,6 +16,7 @@ each with the C++ driver that wrote it:
 | `direction_fields/` | `direction_fields/reference.cpp` | `tests/test_direction_fields.mojo` |
 | `signed_heat/` | `signed_heat/reference.cpp` | `tests/test_signed_heat.mojo` |
 | `trace_geodesic/` | `trace_geodesic/reference.cpp` | `tests/test_trace_geodesic.mojo` |
+| `fast_marching/` | `fast_marching/reference.cpp` | `tests/test_fast_marching.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -172,6 +173,22 @@ each edge out of one vertex, its path trimmed at the tip by
 `trimTraceResult`. From the boundary edge, traces pointing out of the
 mesh end where they start, and geometry-central's length there is an
 uninitialized value.
+
+`fast_marching/reference.txt` holds, for the same five meshes, 18 to
+20 `FMMDistance` queries around the same vertex as `signed_heat`:
+unsigned distance from it, from it and a second vertex (as one list and
+as two, with and without an initial distance), from an edge point, a
+face point, a mix, the ring of its neighbors, and the boundary loop;
+signed distance to the ring and to the loop through its spokes'
+midpoints and faces (both ways round), to a loop through points on its
+spokes, to two rings, and to the boundary loop; both overloads; and a
+signed curve whose points share no face (geometry-central throws; on
+bob_small they happen to share one). Each is followed by the distance
+at every vertex (every tenth on spot) or `threw`. geometry-central's
+signed results are often wrong (reversing a curve does not negate them;
+see the port's doc string), and the port reproduces them, except on the
+loop through the spokes, where geometry-central's `BarycentricVector`
+sign error swaps sides; the test checks that one by its signs.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

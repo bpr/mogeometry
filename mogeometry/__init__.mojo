@@ -23,8 +23,8 @@ lengths, areas, angles, curvatures, normals, tangent spaces, and
 operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
 mollification and Delaunay flips, the heat method distance, the vector
-heat method, direction fields, the signed heat method, and geodesic
-tracing.
+heat method, direction fields, the signed heat method, geodesic
+tracing, and the fast marching method.
 `docs/plan.md` gives the order of the rest.
 """
 
@@ -54,6 +54,7 @@ from mogeometry.surface import (
     Halfedge,
     HalfedgeData,
     HeatMethodDistanceSolver,
+    InitialDistance,
     IntrinsicGeometry,
     LevelSetConstraint,
     LogMapStrategy,
@@ -133,6 +134,7 @@ from mogeometry.surface import (
     permute_barycentric_to_canonical,
     project_inside_triangle,
     trace_geodesic,
+    fmm_distance,
     trim_trace_result,
     compute_vertex_lumped_mass_matrix,
     compute_vertex_max_principal_curvatures,

@@ -37,8 +37,9 @@ Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
 and `MutationManager`; and the start of layer 4 (algorithms on fixed
 meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
 the heat method distance, the vector heat method, direction fields,
-and the signed heat method (with `BarycentricVector`), and geodesic
-tracing (`trace_geodesic`).
+and the signed heat method (with `BarycentricVector`), geodesic
+tracing (`trace_geodesic`), and the fast marching method
+(`fmm_distance`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -570,6 +571,21 @@ Record each decision here, with its reason, when it is made.
   answers: straight traces in a plane (to 1e-14), a flat torus period,
   the boundary, barriers, the iteration limit, the angle scaling at a
   corner.
+- Fast marching reference data (`tests/data/fast_marching/`) is 18 to
+  20 queries per mesh: unsigned distance from vertices, edge points,
+  and face points, with initial distances; signed distance to closed
+  curves along edges and through faces, both ways round, and to the
+  boundary loop; both overloads. The front is libstdc++'s heap, so it
+  pops in geometry-central's order and results agree within 128
+  roundoffs of the query's largest value (observed 26). geometry-central's
+  signed results are often wrong, and the port keeps its algorithm (the
+  module doc string says when); the one query where they differ (a loop
+  of edge points, through geometry-central's `BarycentricVector` sign
+  error) is checked by its signs. Exact answers: on flat grids the
+  distance along grid lines, the convergence to Euclidean distance from
+  above, initial distances as a shift, edge and face sources, a
+  counterclockwise square (signed, exact inside); a flat torus from edge
+  lengths.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
