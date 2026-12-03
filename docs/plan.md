@@ -39,10 +39,8 @@ library is about 40,000 lines of C++.
    clean-ups except the outward orientation, which needs the ray
    tracer), `meshio`, and `surface_mesh_factories`, which return a
    `VertexPositionGeometry` (layer 3).
-   *Next:* the construction from a twin list (when a user needs it),
-   then layer 3. *Deferred:* `MutationManager` (it moves positions and
-   other geometry along with the mutations: layer 3), the general
-   `SurfaceMesh` (decided: manifold only, for now), `MeshData`
+   *Next:* the construction from a twin list (when a user needs it).
+   *Deferred:* the general `SurfaceMesh` (decided: manifold only, for now), `MeshData`
    arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
@@ -70,8 +68,10 @@ library is about 40,000 lines of C++.
    mass matrices, prolongation, gradient, divergence, vertex connection
    Laplacian), their per-face least-squares systems solved with molina's
    `CompleteOrthogonalDecomposition`, the one dense solver they needed
-   (added to molina for them).
-   *Next:* `MutationManager`.
+   (added to molina for them); and `MutationManager` (layer 2's last
+   piece, done here since it moves positions along with the mutations;
+   AGENTS.md, Architecture, for its policies).
+   *Next:* layer 4.
 4. **Algorithms on fixed meshes**: heat method distance, vector heat
    method, signed heat method, direction fields, fast marching, exact
    geodesics (MMP), trace geodesic and surface points, parameterization

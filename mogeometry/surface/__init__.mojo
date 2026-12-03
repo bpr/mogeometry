@@ -100,6 +100,12 @@ from mogeometry.surface.manifold_surface_mesh import (
     ManifoldSurfaceMesh,
     SeparatedEdge,
 )
+from mogeometry.surface.mutation_manager import (
+    MutationManager,
+    MutationPolicy,
+    MutationPolicyPair,
+    NoMutationPolicy,
+)
 from mogeometry.surface.meshio import (
     pack_to_param,
     read_manifold_surface_mesh,

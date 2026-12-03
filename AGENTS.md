@@ -34,8 +34,8 @@ the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
 with every quantity and every operator (molina `CSRMatrix`es): the
 cotan Laplacian, the mass matrices, the DEC operators, the connection
 Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
-`MutationManager` is next. The reference-data pipeline tests all of it
-against geometry-central.
+and `MutationManager`. Layer 4 (algorithms on fixed meshes) is next.
+The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
 ## Commands
@@ -344,6 +344,26 @@ Record each decision here, with its reason, when it is made.
   apply unchanged (each eigenvalue appears twice); complex scalars in
   molina would be a large port for three algorithms. The cost is four
   stored entries per complex one. `docs/plan.md` has the reasoning.
+- **`MutationManager` takes its policy as a type parameter and the mesh
+  as an argument.** geometry-central's manager holds references to the
+  mesh and geometry and a run-time list of policy objects (virtual
+  classes, and `std::function` lambdas through `register*Handlers`).
+  Here a policy is a struct implementing the `MutationPolicy` trait,
+  whose methods do nothing unless overridden, fixed when the manager is
+  made (`MutationManager(MyPolicy())`; `MutationPolicyPair` combines
+  two); it keeps its own state, including what a `before_*` method
+  hands to its `after_*`, and its methods receive the mesh. Each
+  mutation takes the geometry, or for connectivity alone the mesh, it
+  changes (`mm.split_edge(geom, e, t)`). Reasons: AGENTS.md's rule
+  (traits where geometry-central has virtual interfaces); static calls,
+  so no cost without a policy; no origin parameters (a manager holding
+  a reference would need one, and owning the geometry would hide it
+  from the algorithms, which in geometry-central take the mesh, the
+  geometry, and the manager anyway). The cost: policies cannot be added
+  or removed after the manager is made (a policy can carry its own
+  on/off switch), and a manager does not know its mesh (its constraint
+  containers, synced after each mutation, carry the mesh's tag, so in
+  debug builds another mesh's handles stop the program).
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -435,6 +455,12 @@ Record each decision here, with its reason, when it is made.
   replays each script and compares exactly. Where geometry-central is
   wrong (see `manifold_surface_mesh`'s doc string), the driver records
   a recount or skips the script, and Mojo-only tests cover the port.
+- `MutationManager` reference data (`tests/data/manager/`) is scripts
+  of manager operations with constraints and a policy recording every
+  callback; the test replays them and compares the results, the
+  callbacks, the raw arrays, and the constraints exactly (parameters
+  and positions in roundoffs). geometry-central has no tests of its
+  own for the manager.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

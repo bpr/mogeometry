@@ -19,8 +19,9 @@ handles, navigation, data containers, and mutations (flips, splits,
 collapses, `compress()`), mesh files (OBJ, PLY, STL, OFF) through
 `SimplePolygonMesh` and `read_manifold_surface_mesh`, and the cached
 geometry: `VertexPositionGeometry` and `EdgeLengthGeometry` with their
-lengths, areas, angles, curvatures, normals, and tangent spaces
-(`require[Quantity.X]()`; `mogeometry.surface`). `docs/plan.md` gives the order of the rest.
+lengths, areas, angles, curvatures, normals, tangent spaces, and
+operators (`require[Quantity.X]()`; `mogeometry.surface`), and
+`MutationManager`. `docs/plan.md` gives the order of the rest.
 """
 
 from mogeometry.surface import (
@@ -47,6 +48,10 @@ from mogeometry.surface import (
     IntrinsicGeometry,
     ManifoldSurfaceMesh,
     MeshFileType,
+    MutationManager,
+    MutationPolicy,
+    MutationPolicyPair,
+    NoMutationPolicy,
     ParameterizedMesh,
     Quantity,
     SeparatedEdge,

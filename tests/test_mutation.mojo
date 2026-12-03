@@ -5,10 +5,14 @@
 # test/src/halfedge_mutation_test.cpp) and records each operation's result
 # and the mesh's raw arrays after them. The port numbers new elements as
 # geometry-central does, so the test replays each script and compares
-# everything exactly. The other tests cover what geometry-central does
-# differently or not at all.
+# everything exactly. tests/data/manager/reference.txt holds scripts of
+# geometry-central's MutationManager (with constraints and a policy that
+# records each callback; tests/data/manager/reference.cpp), replayed the
+# same way. The other tests cover what geometry-central does differently
+# or not at all.
 
 from std.collections import Dict, Set
+from std.memory import bitcast
 from std.testing import (
     TestSuite,
     assert_equal,
@@ -30,11 +34,21 @@ from mogeometry import (
     Halfedge,
     HalfedgeData,
     ManifoldSurfaceMesh,
+    MutationManager,
+    MutationPolicy,
+    MutationPolicyPair,
+    NoMutationPolicy,
+    Vector3,
     Vertex,
     VertexData,
+    VertexPositionGeometry,
+    make_manifold_surface_mesh_and_geometry,
+    point_line_segment_nearest_location,
 )
 
 comptime REFERENCE = "tests/data/mutation/reference.txt"
+comptime MANAGER_REFERENCE = "tests/data/manager/reference.txt"
+comptime EPS = 2.220446049250313e-16
 
 
 # ===----------------------------------------------------------------------=== #
@@ -807,6 +821,666 @@ def test_triangulate_and_compress_round_trip() raises:
     var rebuilt = ManifoldSurfaceMesh(mesh.get_face_vertex_list())
     assert_equal(rebuilt.n_edges(), mesh.n_edges())
     rebuilt.validate_connectivity()
+
+
+# ===----------------------------------------------------------------------=== #
+# MutationManager against geometry-central
+# ===----------------------------------------------------------------------=== #
+
+
+@fieldwise_init
+struct Event(Copyable, Movable):
+    """A callback (or an operation): its name, its integer arguments
+    (element indices), and its floating-point ones."""
+
+    var name: String
+    var ints: List[Int]
+    var doubles: List[Float64]
+
+
+struct Recorder(MutationPolicy):
+    """A policy that records every callback, as the driver's does."""
+
+    var events: List[Event]
+
+    def __init__(out self):
+        self.events = List[Event]()
+
+    def before_vertex_reposition(
+        mut self, mesh: ManifoldSurfaceMesh, v: Vertex, offset: Vector3
+    ) raises:
+        self.events.append(
+            Event(
+                "before_reposition", [v.index()], [offset.x, offset.y, offset.z]
+            )
+        )
+
+    def before_edge_flip(mut self, mesh: ManifoldSurfaceMesh, e: Edge) raises:
+        self.events.append(Event("before_flip", [e.index()], []))
+
+    def after_edge_flip(mut self, mesh: ManifoldSurfaceMesh, e: Edge) raises:
+        self.events.append(Event("after_flip", [e.index()], []))
+
+    def before_edge_split(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
+    ) raises:
+        self.events.append(Event("before_split", [e.index()], [t]))
+
+    def after_edge_split(
+        mut self,
+        mesh: ManifoldSurfaceMesh,
+        he1: Halfedge,
+        he2: Halfedge,
+        t: Float64,
+    ) raises:
+        self.events.append(
+            Event("after_split", [he1.index(), he2.index()], [t])
+        )
+
+    def before_edge_collapse(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
+    ) raises:
+        self.events.append(Event("before_collapse", [e.index()], [t]))
+
+    def after_edge_collapse(
+        mut self, mesh: ManifoldSurfaceMesh, v: Vertex, t: Float64
+    ) raises:
+        self.events.append(Event("after_collapse", [v.index()], [t]))
+
+    def before_face_split(
+        mut self, mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
+    ) raises:
+        self.events.append(Event("before_face_split", [f.index()], bary.copy()))
+
+    def after_face_split(
+        mut self, mesh: ManifoldSurfaceMesh, v: Vertex, bary: List[Float64]
+    ) raises:
+        self.events.append(Event("after_face_split", [v.index()], bary.copy()))
+
+
+struct ManagerOp(Copyable, Movable):
+    var op: Event
+    var events: List[Event]
+    """The callbacks the operation made."""
+    var result: Int
+    var threw: Bool
+
+    def __init__(out self, var op: Event, var events: List[Event]):
+        self.op = op^
+        self.events = events^
+        self.result = 0
+        self.threw = False
+
+
+struct ManagerScript(Copyable, Movable):
+    var name: String
+    var geometry: Bool
+    var faces: List[List[Int]]
+    var positions: List[Vector3]
+    var ops: List[ManagerOp]
+    var state: Step
+    var moved: List[Int]
+    var constraints: Dict[String, List[Int]]
+
+    def __init__(out self, name: String, geometry: Bool):
+        self.name = name
+        self.geometry = geometry
+        self.faces = List[List[Int]]()
+        self.positions = List[Vector3]()
+        self.ops = List[ManagerOp]()
+        self.state = Step("state")
+        self.moved = List[Int]()
+        self.constraints = Dict[String, List[Int]]()
+
+
+def _float(word: StringSlice) raises -> Float64:
+    return bitcast[DType.float64](Int64(atol(word)))
+
+
+def _event(words: List[StringSlice[_]]) raises -> Event:
+    """`KIND NAME INTS... ; DOUBLES...` (up to an `=` if there is one)."""
+    var e = Event(String(words[1]), List[Int](), List[Float64]())
+    var k = 2
+    while words[k] != ";":
+        e.ints.append(atol(words[k]))
+        k += 1
+    k += 1
+    while k < len(words) and words[k] != "=":
+        e.doubles.append(_float(words[k]))
+        k += 1
+    return e^
+
+
+def _manager_scripts() raises -> List[ManagerScript]:
+    var out = List[ManagerScript]()
+    var text: String
+    with open(MANAGER_REFERENCE, "r") as f:
+        text = f.read()
+    var lines = text.split("\n")
+    var i = 0
+    while i < len(lines):
+        var words = lines[i].split()
+        i += 1
+        if len(words) == 0:
+            continue
+        if words[0] != "script":
+            raise Error("unexpected line: " + String(lines[i - 1]))
+        var s = ManagerScript(String(words[1]), words[2] == "geometry")
+        var n_faces = atol(lines[i].split()[1])
+        i += 1
+        for _ in range(n_faces):
+            var w = lines[i].split()
+            i += 1
+            var face = List[Int]()
+            for k in range(1, len(w)):
+                face.append(atol(w[k]))
+            s.faces.append(face^)
+        var pending = List[Event]()
+        while True:
+            var w = lines[i].split()
+            i += 1
+            if w[0] == "end":
+                break
+            if w[0] == "positions":
+                for k in range(2, len(w), 3):
+                    s.positions.append(
+                        Vector3(
+                            _float(w[k]), _float(w[k + 1]), _float(w[k + 2])
+                        )
+                    )
+            elif w[0] == "ev":
+                pending.append(_event(w))
+            elif w[0] == "op":
+                var op = ManagerOp(_event(w), pending^)
+                pending = List[Event]()
+                if w[len(w) - 1] == "threw":
+                    op.threw = True
+                else:
+                    op.result = atol(w[len(w) - 1])
+                s.ops.append(op^)
+            elif w[0] == "state":
+                while True:
+                    var a = lines[i].split()
+                    i += 1
+                    if a[0] == "endstate":
+                        break
+                    var xs = List[Int]()
+                    for k in range(2, len(a)):
+                        xs.append(atol(a[k]))
+                    s.state.arrays[String(a[0])] = xs^
+            elif w[0] == "moved":
+                for k in range(2, len(w)):
+                    s.moved.append(atol(w[k]))
+            elif w[0] == "constraint":
+                var xs = List[Int]()
+                for k in range(3, len(w)):
+                    xs.append(atol(w[k]))
+                s.constraints[String(w[1])] = xs^
+            else:
+                raise Error("unexpected line: " + String(lines[i - 1]))
+        out.append(s^)
+    if len(out) == 0:
+        raise Error("no scripts in " + MANAGER_REFERENCE)
+    return out^
+
+
+def _set_constraints[
+    P: MutationPolicy
+](mut mm: MutationManager[P], mesh: ManifoldSurfaceMesh):
+    """The driver's constraints, by element index on the starting mesh."""
+    var rep = VertexData[Bool](mesh, True)
+    for v in mesh.vertices():
+        rep[v] = v.index() % 9 != 4
+    mm.set_repositionable_vertices(rep^, True)
+    var split = EdgeData[Bool](mesh, True)
+    var collapse = EdgeData[Bool](mesh, True)
+    var flip = EdgeData[Bool](mesh, True)
+    for e in mesh.edges():
+        split[e] = e.index() % 7 != 3
+        collapse[e] = e.index() % 5 != 1
+        flip[e] = e.index() % 6 != 2
+    mm.set_splittable_edges(split^, True)
+    mm.set_collapsible_edges(collapse^, False)
+    mm.set_flippable_edges(flip^, True)
+    var face_split = FaceData[Bool](mesh, True)
+    for f in mesh.faces():
+        face_split[f] = f.index() % 8 != 5
+    mm.set_splittable_faces(face_split^, True)
+
+
+def _index(h: Halfedge) -> Int:
+    return -1 if h == Halfedge() else h.index()
+
+
+def _index(v: Vertex) -> Int:
+    return -1 if v == Vertex() else v.index()
+
+
+def _vec(d: List[Float64], k: Int) -> Vector3:
+    return Vector3(d[k], d[k + 1], d[k + 2])
+
+
+def _run_manager_op(
+    mut mm: MutationManager[Recorder],
+    mut geom: VertexPositionGeometry,
+    op: Event,
+) raises -> Int:
+    var i = op.ints[0]
+    ref d = op.doubles
+    if op.name == "split_t":
+        return _index(mm.split_edge(geom, geom.mesh().edge(i), d[0]))
+    if op.name == "split_p":
+        return _index(mm.split_edge(geom, geom.mesh().edge(i), _vec(d, 0)))
+    if op.name == "split_tp":
+        return _index(
+            mm.split_edge(geom, geom.mesh().edge(i), d[0], _vec(d, 1))
+        )
+    if op.name == "flip":
+        return Int(mm.flip_edge(geom, geom.mesh().edge(i)))
+    if op.name == "collapse_t":
+        return _index(mm.collapse_edge(geom, geom.mesh().edge(i), d[0]))
+    if op.name == "collapse_p":
+        return _index(mm.collapse_edge(geom, geom.mesh().edge(i), _vec(d, 0)))
+    if op.name == "split_face":
+        return _index(mm.split_face(geom, geom.mesh().face(i), d))
+    if op.name == "reposition":
+        return Int(
+            mm.reposition_vertex(geom, geom.mesh().vertex(i), _vec(d, 0))
+        )
+    raise Error("unknown op " + op.name)
+
+
+def _run_manager_op(
+    mut mm: MutationManager[Recorder],
+    mut mesh: ManifoldSurfaceMesh,
+    op: Event,
+) raises -> Int:
+    var i = op.ints[0]
+    ref d = op.doubles
+    if op.name == "split_t":
+        return _index(mm.split_edge(mesh, mesh.edge(i), d[0]))
+    if op.name == "flip":
+        return Int(mm.flip_edge(mesh, mesh.edge(i)))
+    if op.name == "collapse_t":
+        return _index(mm.collapse_edge(mesh, mesh.edge(i), d[0]))
+    if op.name == "split_face":
+        return _index(mm.split_face(mesh, mesh.face(i), d))
+    raise Error("unknown op " + op.name)
+
+
+def _close(got: Float64, want: Float64) -> Bool:
+    """Within 16 roundoffs (the port fuses multiply-adds the reference
+    does not)."""
+    return abs(got - want) <= 16.0 * EPS * max(1.0, abs(want))
+
+
+def _same_events(
+    context: String,
+    got: List[Event],
+    want: List[Event],
+) raises:
+    if len(got) != len(want):
+        raise Error(
+            String(
+                context,
+                ": ",
+                len(got),
+                " callbacks, geometry-central's ",
+                len(want),
+            )
+        )
+    for k in range(len(got)):
+        ref g = got[k]
+        ref w = want[k]
+        var at = String(context, " callback ", k, " (", w.name, ")")
+        assert_equal(g.name, w.name, at)
+        _same(at, "indices", g.ints, w.ints)
+        assert_equal(len(g.doubles), len(w.doubles), at)
+        for j in range(len(g.doubles)):
+            if w.name == "before_collapse" and w.doubles[j] == -1.0:
+                # geometry-central's collapseEdge(e, position) shadows its
+                # tCollapse, so its policies get -1; the port's get the
+                # parameter of the nearest point
+                assert_true(0.0 <= g.doubles[j] <= 1.0, at)
+                continue
+            if w.name == "after_collapse" and w.doubles[j] == -1.0:
+                assert_true(0.0 <= g.doubles[j] <= 1.0, at)
+                continue
+            assert_true(
+                _close(g.doubles[j], w.doubles[j]),
+                String(at, ": ", g.doubles[j], " vs ", w.doubles[j]),
+            )
+
+
+def _check_manager_end(
+    mut mm: MutationManager[Recorder],
+    m: ManifoldSurfaceMesh,
+    script: ManagerScript,
+) raises:
+    """The mesh's raw arrays and the constraints at the end of a script."""
+    _check_state(m, script.state, script.name)
+    mm.sync(m)
+    var rep = List[Int]()
+    for v in m.vertices():
+        rep.append(Int(mm.repositionable_vertices.value()[v]))
+    var split = List[Int]()
+    var collapse = List[Int]()
+    var flip = List[Int]()
+    for e in m.edges():
+        split.append(Int(mm.splittable_edges.value()[e]))
+        collapse.append(Int(mm.collapsible_edges.value()[e]))
+        flip.append(Int(mm.flippable_edges.value()[e]))
+    var face_split = List[Int]()
+    for f in m.faces():
+        face_split.append(Int(mm.splittable_faces.value()[f]))
+    _same(
+        script.name,
+        "repositionable",
+        rep,
+        script.constraints["repositionable_vertices"],
+    )
+    _same(
+        script.name, "splittable", split, script.constraints["splittable_edges"]
+    )
+    _same(
+        script.name,
+        "collapsible",
+        collapse,
+        script.constraints["collapsible_edges"],
+    )
+    _same(script.name, "flippable", flip, script.constraints["flippable_edges"])
+    _same(
+        script.name,
+        "splittable faces",
+        face_split,
+        script.constraints["splittable_faces"],
+    )
+
+
+def test_manager_scripts_match_geometry_central() raises:
+    """Every MutationManager operation of the driver's scripts gives
+    geometry-central's result and callbacks (indices exactly, parameters
+    and positions within 16 roundoffs), and the mesh, the positions, and
+    the constraints (split edges passing theirs to their halves, new
+    elements taking the default) end up as geometry-central's."""
+    var n_ops = 0
+    var n_collapse_p = 0
+    for script in _manager_scripts():
+        var mm = MutationManager(Recorder())
+        var geom = Optional[VertexPositionGeometry]()
+        var mesh = ManifoldSurfaceMesh(script.faces)
+        if script.geometry:
+            geom = make_manifold_surface_mesh_and_geometry(
+                script.faces, script.positions
+            )
+            _set_constraints(mm, geom.value().mesh())
+        else:
+            _set_constraints(mm, mesh)
+        for k in range(len(script.ops)):
+            ref op = script.ops[k]
+            var context = String(script.name, " op ", k, " (", op.op.name, ")")
+            mm.policy.events.clear()
+            var got = 0
+            var threw = False
+            try:
+                if script.geometry:
+                    got = _run_manager_op(mm, geom.value(), op.op)
+                else:
+                    got = _run_manager_op(mm, mesh, op.op)
+            except err:
+                threw = True
+                if not op.threw:
+                    raise Error(String(context, ": raised ", err))
+            if op.threw and not threw:
+                raise Error(context + ": geometry-central threw")
+            if not threw:
+                assert_equal(got, op.result, context)
+            _same_events(context, mm.policy.events, op.events)
+            if op.op.name == "collapse_p" and len(op.events) > 0:
+                n_collapse_p += 1
+            n_ops += 1
+
+        if script.geometry:
+            _check_manager_end(mm, geom.value().mesh(), script)
+        else:
+            _check_manager_end(mm, mesh, script)
+        if script.geometry:
+            ref g = geom.value()
+            var k = 0
+            for v in g.mesh().vertices():
+                assert_equal(v.index(), script.moved[k], script.name)
+                var p = g.vertex_positions()[v]
+                for j in range(3):
+                    var want = bitcast[DType.float64](
+                        Int64(script.moved[k + 1 + j])
+                    )
+                    assert_true(
+                        _close(p[j], want),
+                        String(
+                            script.name,
+                            " vertex ",
+                            v.index(),
+                            ": ",
+                            p,
+                            " coordinate ",
+                            j,
+                        ),
+                    )
+                k += 4
+            assert_equal(k, len(script.moved))
+    print("replayed", n_ops, "manager operations")
+    assert_true(n_ops == 640)
+    assert_true(n_collapse_p > 20)
+
+
+# ===----------------------------------------------------------------------=== #
+# MutationManager: what the reference data does not cover
+# ===----------------------------------------------------------------------=== #
+
+
+def _wavy_geometry(n: Int, m: Int) raises -> VertexPositionGeometry:
+    """A triangulated `n x m` grid with positions off the plane."""
+    var mesh = _grid(n, m, True)
+    var ps = List[Vector3]()
+    for i in range(n):
+        for j in range(m):
+            var x = Float64(i) + 0.1 * Float64(j % 3)
+            var y = Float64(j) + 0.05 * Float64(i % 2)
+            ps.append(Vector3(x, y, 0.1 * x * y))
+    return make_manifold_surface_mesh_and_geometry(
+        mesh.get_face_vertex_list(), ps
+    )
+
+
+struct Names(MutationPolicy):
+    """Records callback names with a tag, to see the order of a pair."""
+
+    var tag: String
+    var log: List[String]
+
+    def __init__(out self, tag: String):
+        self.tag = tag
+        self.log = List[String]()
+
+    def before_edge_split(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
+    ) raises:
+        self.log.append(self.tag + " before")
+
+    def after_edge_split(
+        mut self,
+        mesh: ManifoldSurfaceMesh,
+        he1: Halfedge,
+        he2: Halfedge,
+        t: Float64,
+    ) raises:
+        self.log.append(self.tag + " after")
+
+
+def test_manager_policies() raises:
+    """A manager without a policy works; a pair calls its first policy,
+    then its second, before and after."""
+    var geom = _wavy_geometry(4, 4)
+    var plain = MutationManager()
+    var he = plain.split_edge(geom, geom.mesh().edge(0), 0.5)
+    assert_true(he != Halfedge())
+    var mm = MutationManager(MutationPolicyPair(Names("a"), Names("b")))
+    _ = mm.split_edge(geom, geom.mesh().edge(1), 0.5)
+    assert_equal(len(mm.policy.first.log), 2)
+    assert_equal(mm.policy.first.log[0], "a before")
+    assert_equal(mm.policy.second.log[1], "b after")
+    geom.mesh().validate_connectivity()
+
+
+struct Interpolate(MutationPolicy):
+    """Keeps a value per vertex through edge splits and collapses, by
+    linear interpolation (geometry-central's commented-out
+    `managePointwiseScalarData`); a collapse's ends are handed from
+    `before` to `after` in the policy's fields."""
+
+    var values: VertexData[Float64]
+    var ends: Tuple[Float64, Float64]
+
+    def __init__(out self, var values: VertexData[Float64]):
+        self.values = values^
+        self.ends = (0.0, 0.0)
+
+    def after_edge_split(
+        mut self,
+        mesh: ManifoldSurfaceMesh,
+        he1: Halfedge,
+        he2: Halfedge,
+        t: Float64,
+    ) raises:
+        self.values.sync(mesh)
+        var a = self.values[mesh.tip_vertex(he2)]
+        var b = self.values[mesh.tip_vertex(he1)]
+        self.values[mesh.vertex(he1)] = (1.0 - t) * a + t * b
+
+    def before_edge_collapse(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
+    ) raises:
+        var he = mesh.halfedge(e)
+        self.ends = (
+            self.values[mesh.tail_vertex(he)],
+            self.values[mesh.tip_vertex(he)],
+        )
+
+    def after_edge_collapse(
+        mut self, mesh: ManifoldSurfaceMesh, v: Vertex, t: Float64
+    ) raises:
+        self.values[v] = (1.0 - t) * self.ends[0] + t * self.ends[1]
+
+
+def test_manager_policy_tracks_data() raises:
+    """A policy keeps a vertex function (the x coordinate) up to date
+    through splits and collapses at parameters, which place new vertices
+    by the same interpolation: it stays the x coordinate everywhere."""
+    var geom = _wavy_geometry(6, 5)
+    var x = VertexData[Float64](geom.mesh(), 0.0)
+    for v in geom.mesh().vertices():
+        x[v] = geom.vertex_positions()[v].x
+    var mm = MutationManager(Interpolate(x^))
+    var done = 0
+    for k in range(40):
+        var es = List[Edge]()
+        for e in geom.mesh().edges():
+            es.append(e)
+        var e = es[(37 * k + 11) % len(es)]
+        var t = 0.1 + 0.02 * Float64(k % 30)
+        if k % 3 == 2:
+            if mm.collapse_edge(geom, e, t) != Vertex():
+                done += 1
+        elif mm.split_edge(geom, e, t) != Halfedge():
+            done += 1
+    assert_true(done > 30, String(done))
+    for v in geom.mesh().vertices():
+        var want = geom.vertex_positions()[v].x
+        assert_true(abs(mm.policy.values[v] - want) < 1e-12, String(v.index()))
+
+
+def test_manager_constraints() raises:
+    """Refused mutations change nothing and call no policy; a vertex that
+    may not move keeps its edges from collapsing; `clear_*` lifts a
+    constraint; past a container's end (elements added behind the
+    manager's back) the default applies."""
+    var geom = _wavy_geometry(4, 4)
+    var mm = MutationManager(Recorder())
+    var e0 = geom.mesh().edge(0)
+    var split = EdgeData[Bool](geom.mesh(), True)
+    split[e0] = False
+    mm.set_splittable_edges(split^, False)
+    var tick = geom.mesh().modification_tick()
+    assert_true(mm.split_edge(geom, e0, 0.5) == Halfedge())
+    assert_true(mm.split_edge(geom, e0, Vector3(0, 0, 0)) == Halfedge())
+    assert_equal(len(mm.policy.events), 0)
+    assert_equal(geom.mesh().modification_tick(), tick)
+
+    var he = geom.mesh().halfedge(geom.mesh().edge(5))
+    var fixed = VertexData[Bool](geom.mesh(), True)
+    fixed[geom.mesh().tail_vertex(he)] = False
+    mm.set_repositionable_vertices(fixed^)
+    assert_false(mm.may_collapse_edge(geom.mesh(), geom.mesh().edge(5)))
+    assert_true(mm.collapse_edge(geom, geom.mesh().edge(5), 0.5) == Vertex())
+    assert_false(
+        mm.reposition_vertex(
+            geom, geom.mesh().tail_vertex(he), Vector3(1, 0, 0)
+        )
+    )
+    mm.clear_repositionable_vertices()
+    assert_true(mm.may_collapse_edge(geom.mesh(), geom.mesh().edge(5)))
+    mm.clear_splittable_edges()
+    assert_true(mm.may_split_edge(e0))
+
+    var faces = FaceData[Bool](geom.mesh(), True)
+    var old_size = len(faces)
+    mm.set_splittable_faces(faces^, False)
+    var center = geom.mesh_mut().insert_vertex(geom.mesh().face(0))
+    var newest = Face()
+    for f in geom.mesh().adjacent_faces(center):  # not synced
+        if newest == Face() or f.index() > newest.index():
+            newest = f
+    assert_true(newest.index() >= old_size)  # past the container's end
+    assert_false(mm.may_split_face(newest))
+    with assert_raises(contains="weights"):
+        _ = mm.split_face(geom, geom.mesh().face(1), [0.5, 0.5])
+
+
+def test_manager_collapse_parameter() raises:
+    """`collapse_edge(geom, e, position)` tells the policy the parameter
+    of the point of `e` nearest `position` (geometry-central's always
+    says -1) and puts the vertex at `position`."""
+    var geom = _wavy_geometry(5, 5)
+    var mm = MutationManager(Recorder())
+    var e = geom.mesh().edge(12)
+    var he = geom.mesh().halfedge(e)
+    var a = geom.vertex_positions()[geom.mesh().tail_vertex(he)]
+    var b = geom.vertex_positions()[geom.mesh().tip_vertex(he)]
+    var p = 0.25 * a + 0.75 * b + Vector3(0.0, 0.0, 0.01)
+    var v = mm.collapse_edge(geom, e, p)
+    assert_true(v != Vertex())
+    var t = point_line_segment_nearest_location(p, a, b)
+    assert_true(abs(t - 0.75) < 1e-3)
+    assert_equal(mm.policy.events[0].doubles[0], t)
+    assert_equal(mm.policy.events[1].doubles[0], t)
+    assert_true(geom.vertex_positions()[v] == p)
+
+
+def test_manager_flip_labels_as_geometry_central() raises:
+    """The manager flips three times, as geometry-central does: the edge
+    ends between the same vertices as after one flip, but with its
+    halfedge reversed, so the meshes are labeled differently."""
+    var mesh = _grid(4, 4, True)
+    var once = mesh.copy()
+    var mm = MutationManager()
+    var e = mesh.edge(7)
+    assert_true(once.flip(e))
+    assert_true(mm.flip_edge(mesh, e))
+    var h1 = once.halfedge(e)
+    var h3 = mesh.halfedge(e)
+    assert_equal(mesh.tail_vertex(h3), once.tip_vertex(h1))
+    assert_equal(mesh.tip_vertex(h3), once.tail_vertex(h1))
+    mesh.validate_connectivity()
 
 
 def main() raises:

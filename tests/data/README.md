@@ -9,6 +9,7 @@ each with the C++ driver that wrote it:
 | `surface/`   | `surface/reference.cpp`    | `tests/test_surface_mesh.mojo` |
 | `meshio/`    | `meshio/reference.cpp`     | `tests/test_meshio.mojo`     |
 | `mutation/`  | `mutation/reference.cpp`   | `tests/test_mutation.mojo`   |
+| `manager/`   | `manager/reference.cpp`    | `tests/test_mutation.mojo`   |
 | `geometry/`  | `geometry/reference.cpp`   | `tests/test_geometry.mojo`   |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -67,6 +68,16 @@ labeled, -1 for elements made later), up to `end`. The operations and
 their arguments are chosen by the driver, after geometry-central's
 `halfedge_mutation_test.cpp`; the test only replays them. The driver's
 header gives the layout.
+
+`manager/reference.txt` holds scripts of `MutationManager` operations
+(edge splits and collapses by parameter, by position, or both, flips,
+face splits, vertex moves) on a mesh with positions or on connectivity
+alone, with constraints set by element index and a policy that writes
+every callback (`ev NAME INTS ; DOUBLES`, before the line of its op);
+then the mesh's raw arrays (as above), the positions, and each
+constraint over the live elements. The test replays them with the same
+constraints and a recording policy, and compares results, callbacks,
+and arrays exactly, parameters and positions in roundoffs.
 
 `geometry/reference.txt` holds, for each mesh, its faces and vertex
 positions (bit patterns), the mutations applied to it if any (`split E
