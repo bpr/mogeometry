@@ -15,6 +15,7 @@ each with the C++ driver that wrote it:
 | `vector_heat/` | `vector_heat/reference.cpp` | `tests/test_vector_heat.mojo` |
 | `direction_fields/` | `direction_fields/reference.cpp` | `tests/test_direction_fields.mojo` |
 | `signed_heat/` | `signed_heat/reference.cpp` | `tests/test_signed_heat.mojo` |
+| `trace_geodesic/` | `trace_geodesic/reference.cpp` | `tests/test_trace_geodesic.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -159,6 +160,18 @@ followed by the distance at every vertex (every tenth on spot) or
 `threw`. Besides the two rejected inputs, geometry-central threw on four
 queries whose level-set system is singular in exact arithmetic and came
 out exactly singular (three on the regular torus, one on bob_small).
+
+`trace_geodesic/reference.txt` holds, for the same five meshes, the
+result of `traceGeodesic` (end point, hit-boundary flag, length, ending
+direction, and for some the path) from three vertices (on the wavy grid
+one is a boundary corner), two edge points (one on a boundary edge), and
+two face points, in eight directions at half an edge, 3 edges, and 15
+edges (the mean length); a few long traces with `maxIters` 3 or every
+fifth edge a barrier; three barycentric-form traces; and a trace along
+each edge out of one vertex, its path trimmed at the tip by
+`trimTraceResult`. From the boundary edge, traces pointing out of the
+mesh end where they start, and geometry-central's length there is an
+uninitialized value.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

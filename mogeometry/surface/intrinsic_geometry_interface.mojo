@@ -35,6 +35,12 @@ geometry-central's steps two halfedges ahead, which is the previous one
 only in a triangle, so on polygons it walks across faces instead of
 around the vertex, and its vectors, and the vertex tangent bases built
 from them, are wrong. On triangles the two agree.
+`compute_halfedge_vectors_in_face` places each face's third vertex at
+the law of cosines' offset, `(l_ab^2 - l_bc^2 + l_ca^2) / (2 l_ab)`, not
+geometry-central's `sqrt(l_ca^2 - h^2)`, which loses half its digits
+near a right angle at the first vertex (and, with fused multiply-adds,
+put the vertices of an axis-aligned grid's right triangles 1e-9 off the
+axis).
 """
 
 from std.math import acos, sqrt
@@ -400,9 +406,11 @@ def compute_halfedge_vectors_in_face(
         var p_b = Vector2(l_ab, 0.0)
         # The altitude from C, and the offset of its foot from A.
         var h = 2.0 * face_areas[f] / l_ab
-        var w = sqrt(_max0(l_ca * l_ca - h * h))
-        if l_bc * l_bc > (l_ab * l_ab + l_ca * l_ca):
-            w *= -1.0
+        # the offset of the foot by the law of cosines, signed, as
+        # geometry-central's layoutTriangleVertex: its sqrt(l_ca^2 - h^2)
+        # loses half the digits near a right angle at A (a vertex 1e-9
+        # off the axis in a grid of right triangles)
+        var w = (l_ab * l_ab - l_bc * l_bc + l_ca * l_ca) / (2.0 * l_ab)
         var p_c = Vector2(w, h)
         vecs[he_ab] = p_b
         vecs[he_bc] = p_c - p_b

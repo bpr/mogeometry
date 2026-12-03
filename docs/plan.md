@@ -90,8 +90,9 @@ library is about 40,000 lines of C++.
    their singularity indices; the smoothest by inverse iteration run to
    convergence), and the signed heat method (`SignedHeatSolver`, with
    `BarycentricVector`; its singular Poisson and level-set systems
-   grounded).
-   *Next:* trace geodesic.
+   grounded), and geodesic tracing (`trace_geodesic`,
+   `trim_trace_result`, the barycentric coordinate helpers).
+   *Next:* fast marching.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

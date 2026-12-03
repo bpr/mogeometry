@@ -23,7 +23,8 @@ lengths, areas, angles, curvatures, normals, tangent spaces, and
 operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
 mollification and Delaunay flips, the heat method distance, the vector
-heat method, direction fields, and the signed heat method.
+heat method, direction fields, the signed heat method, and geodesic
+tracing.
 `docs/plan.md` gives the order of the rest.
 """
 
@@ -70,10 +71,14 @@ from mogeometry.surface import (
     SimplePolygonMesh,
     SurfacePoint,
     SurfacePointType,
+    TraceGeodesicResult,
+    TraceOptions,
     VectorHeatMethodSolver,
     Vertex,
     VertexData,
     VertexPositionGeometry,
+    barycentric_displacement_to_cartesian,
+    cartesian_vector_to_barycentric,
     check_adjacent,
     compute_corner_angles,
     compute_corner_angles_from_positions,
@@ -118,6 +123,17 @@ from mogeometry.surface import (
     compute_vertex_galerkin_mass_matrix,
     compute_vertex_gaussian_curvatures,
     compute_vertex_index,
+    displacement_length,
+    displacement_length2,
+    halfedge_index_in_triangle,
+    is_inside_triangle,
+    normalize_barycentric,
+    normalize_barycentric_displacement,
+    permute_barycentric_from_canonical,
+    permute_barycentric_to_canonical,
+    project_inside_triangle,
+    trace_geodesic,
+    trim_trace_result,
     compute_vertex_lumped_mass_matrix,
     compute_vertex_max_principal_curvatures,
     compute_vertex_mean_curvatures,

@@ -5,6 +5,19 @@ Halfedge meshes, the data stored on their elements, their geometry, and
 the algorithms on them: geometry-central's `surface/`.
 """
 
+from mogeometry.surface.barycentric_coordinate_helpers import (
+    barycentric_displacement_to_cartesian,
+    cartesian_vector_to_barycentric,
+    displacement_length,
+    displacement_length2,
+    halfedge_index_in_triangle,
+    is_inside_triangle,
+    normalize_barycentric,
+    normalize_barycentric_displacement,
+    permute_barycentric_from_canonical,
+    permute_barycentric_to_canonical,
+    project_inside_triangle,
+)
 from mogeometry.surface.barycentric_vector import (
     BarycentricVector,
     BarycentricVectorType,
@@ -158,6 +171,12 @@ from mogeometry.surface.surface_point import (
     on_same_element,
     shared_edge,
     shared_face,
+)
+from mogeometry.surface.trace_geodesic import (
+    TraceGeodesicResult,
+    TraceOptions,
+    trace_geodesic,
+    trim_trace_result,
 )
 from mogeometry.surface.vector_heat_method import (
     LogMapStrategy,

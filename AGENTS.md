@@ -37,7 +37,8 @@ Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
 and `MutationManager`; and the start of layer 4 (algorithms on fixed
 meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
 the heat method distance, the vector heat method, direction fields,
-and the signed heat method (with `BarycentricVector`).
+and the signed heat method (with `BarycentricVector`), and geodesic
+tracing (`trace_geodesic`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -150,6 +151,11 @@ toolchain; their AGENTS.md files have the details and more.
   It is why the port does not match geometry-central bit for bit: even
   `Vector3.norm2()` differs in the last bit (the reference is built with
   `-ffp-contract=off`). Tests compare in roundoffs instead (Testing).
+  Contraction is not just a last-bit matter where a difference cancels:
+  `a * a - b * b` with `a == b` fuses to `fma(a, a, -b*b)`, the rounding
+  error of `b*b`, not 0, and a `sqrt` of it is `1e-9`. Avoid such
+  formulas (`compute_halfedge_vectors_in_face` uses the law of cosines,
+  not geometry-central's `sqrt(l^2 - h^2)`).
 - Mojo does not merge overloads of a name imported from two modules
   (`from .a import f` and `from .b import f` is an "ambiguous import"
   error), so a function geometry-central overloads across headers (a
@@ -467,8 +473,10 @@ Record each decision here, with its reason, when it is made.
   of both geometries on a few meshes (one after splits, flips, and
   collapses, replayed by the test), compared in roundoffs: most within
   16; the halfedge vectors in faces and the transport across halfedges
-  (a `sqrt(l^2 - h^2)` that cancels) and the principal curvatures
-  (`sqrt(H^2 - K)`) further, because Mojo fuses multiply-adds there
+  further (geometry-central places each face's third vertex at
+  `sqrt(l^2 - h^2)`, which loses half its digits near a right angle; the
+  port uses the law of cosines), and the principal curvatures
+  (`sqrt(H^2 - K)`), because Mojo fuses multiply-adds there
   (`_tolerance` in `tests/test_geometry.mojo` gives the bounds and the
   observed worst cases). The polygon operators differ more (up to
   ~70,000 roundoffs): they rest on a least-squares solve per face whose
@@ -502,9 +510,10 @@ Record each decision here, with its reason, when it is made.
   steps; the robust Laplacian), and the mollified lengths and the
   Delaunay flips (flip count, faces, lengths) on four meshes. The flips
   must match exactly; lengths within 16 roundoffs; distances within
-  256, since two factorizations solve the systems (observed 57 on
-  spot). Exact-answer tests cover the rest: convergence to Euclidean
-  distance on flat grids, sources given as equivalent surface points
+  1024, since two factorizations solve the systems and the gradient is
+  taken in the face frames (observed 378 on spot, robust).
+  Exact-answer tests cover the rest: convergence to Euclidean distance
+  on flat grids, sources given as equivalent surface points
   giving identical distances.
 - Vector heat reference data (`tests/data/vector_heat/`) is scalar
   extension, vector transport, and the log map by each strategy on five
@@ -527,8 +536,9 @@ Record each decision here, with its reason, when it is made.
   steps are not; `tests/data/README.md`). Each vector is a solution
   entry normalized to unit length, so where the field is small (near
   its singularities) its error is magnified: tolerances are 8192
-  roundoffs for boundary-aligned fields, 65536 for the others (observed
-  2214, 14414, 20978). Exact-answer tests: on a flat torus the smoothest
+  roundoffs for boundary-aligned fields, 65536 for smoothest, 262144 for
+  curvature-aligned (observed 4762, 46859, 84733, all in faces, whose
+  frames differ from geometry-central's: see the geometry bullet). Exact-answer tests: on a flat torus the smoothest
   fields are parallel (in faces to roundoff; at vertices to 1e-10, since
   the Galerkin mass mixes neighboring tangent bases); indices sum to
   `n_sym` times the Euler characteristic on closed meshes.
@@ -545,6 +555,21 @@ Record each decision here, with its reason, when it is made.
   level-set constraints, a component without sources. `BarycentricVector`
   is tested against the 3D vectors on an embedded mesh (geometry-central
   has no tests of it).
+- Trace reference data (`tests/data/trace_geodesic/`) is 180 to 190
+  traces per mesh: from vertices, edge points, and face points in eight
+  directions at three lengths (half an edge to 15 edges), the
+  barycentric form, the iteration limit, barrier edges, and traces along
+  each edge of a vertex trimmed at the tip. The end point's element, the
+  path's elements, and `hit_boundary` must match exactly; coordinates,
+  lengths, and directions in roundoffs by trace length
+  (`tests/test_trace_geodesic.mojo` gives the bounds and observed worst
+  cases; up to 6e-11 after 15 edges). Two kinds are compared otherwise:
+  a trace out of the mesh from a boundary edge (geometry-central reports
+  an uninitialized length; the port 0), and a trace exactly along an
+  edge, whose end face at the tip vertex is decided by rounding. Exact
+  answers: straight traces in a plane (to 1e-14), a flat torus period,
+  the boundary, barriers, the iteration limit, the angle scaling at a
+  corner.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

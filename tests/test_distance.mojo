@@ -249,13 +249,15 @@ def _roundoffs(got: Float64, want: Float64) -> Float64:
 # ===----------------------------------------------------------------------=== #
 
 
-comptime DISTANCE_TOLERANCE = 256.0
+comptime DISTANCE_TOLERANCE = 1024.0
 """Roundoffs (`EPS * max(1, |d|)`) between the port's distances and
 geometry-central's. Two sparse factorizations (molina's and Eigen's
 `SimplicialLDLT`, with different orderings) solve the heat and Poisson
 systems, so the distances differ by the solves' conditioning, which
-grows with the mesh: observed at most 15 roundoffs on the small meshes
-and 57 on spot (2,930 vertices)."""
+grows with the mesh; and the gradient is taken in the face frames, which
+the port lays out by the law of cosines where geometry-central uses
+`sqrt(l^2 - h^2)` (AGENTS.md, Testing). Observed: at most 123 roundoffs,
+and 378 on spot with the robust Laplacian (2,930 vertices)."""
 
 
 def test_distance_matches_geometry_central() raises:

@@ -656,10 +656,12 @@ def _tolerance(name: String) -> Float64:
 
     - The halfedge vectors in a face place the third corner at
       `sqrt(l_ca^2 - h^2)`, which cancels when the corner's angle is near
-      90 degrees; the transport across halfedges divides two of them, the
-      face connection Laplacian is the transport (negated), and the face
-      principal curvature directions square them. Observed: 152, 1,731,
-      1,250, and 308.
+      90 degrees (the port computes `(l_ca - h)(l_ca + h)`, exactly 0 when
+      `h == l_ca`, where geometry-central's own rounding decides); the
+      transport across halfedges divides two of them, the face connection
+      Laplacian is the transport (negated), and the face principal
+      curvature directions square them. Observed: 560, 3,026, 1,300, and
+      320.
     - The principal curvatures take `sqrt(H^2 - K)` of pointwise
       curvatures, after dividing by dual areas. Observed: 239.
 
