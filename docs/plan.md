@@ -71,13 +71,19 @@ library is about 40,000 lines of C++.
    (added to molina for them); and `MutationManager` (layer 2's last
    piece, done here since it moves positions along with the mutations;
    AGENTS.md, Architecture, for its policies).
-   *Next:* layer 4.
+   Layer 3 is done.
 4. **Algorithms on fixed meshes**: heat method distance, vector heat
    method, signed heat method, direction fields, fast marching, exact
    geodesics (MMP), trace geodesic and surface points, parameterization
    (BFF, `parameterize`), stripe patterns, tufted Laplacian,
    uniformization, marching triangles, mesh graph algorithms, ray
    tracing.
+   *Done:* `SurfacePoint` (its conversions, interpolation, and adjacency
+   queries), intrinsic mollification and `flip_to_delaunay` (layers 5
+   and 6, but small, and the robust Laplacian needs them), and the heat
+   method distance (`HeatMethodDistanceSolver`, robust Laplacian
+   included; AGENTS.md, Architecture, for how solvers hold state).
+   *Next:* the vector heat method, then direction fields.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

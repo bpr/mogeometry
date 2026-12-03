@@ -34,7 +34,9 @@ the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
 with every quantity and every operator (molina `CSRMatrix`es): the
 cotan Laplacian, the mass matrices, the DEC operators, the connection
 Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
-and `MutationManager`. Layer 4 (algorithms on fixed meshes) is next.
+and `MutationManager`; and the start of layer 4 (algorithms on fixed
+meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
+and the heat method distance.
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -50,6 +52,7 @@ pixi run package             # build/mogeometry.mojoc
 pixi run format              # mojo format mogeometry tests benchmarks
 pixi run doc-check           # doc string warnings vs docs/docstring-baseline.txt
 pixi run -e ref ref-data     # rebuild tests/data/*/reference.txt from geometry-central
+                             # (or name areas: ref-data distance)
 pixi run ref-mojodec         # rebuild tests/data/mojodec/ from ../MojoDEC
 pixi run bench-handles       # the element-handle experiment (release build)
 ```
@@ -364,6 +367,18 @@ Record each decision here, with its reason, when it is made.
   on/off switch), and a manager does not know its mesh (its constraint
   containers, synced after each mutation, carry the mesh's tag, so in
   debug builds another mesh's handles stop the program).
+- **Solvers copy what they need; their queries take the geometry.**
+  An algorithm with state (geometry-central's `HeatMethodDistanceSolver`
+  and, later, the vector heat and signed heat solvers) keeps its
+  factorizations and copies of the per-element values each solve reads
+  (the heat method: each face's three tail indices, halfedge vectors,
+  and cotan weights), not a reference to the geometry; methods that
+  need more (placing a `SurfacePoint` source takes the mesh and edge
+  lengths) take the geometry as an argument, which must be the one the
+  solver was built from. Reasons as for `MutationManager`: no origin
+  parameters, and a solver need not borrow the geometry for its
+  lifetime. The copies cost about as much as the cached quantities
+  they come from; the factorizations dominate anyway.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -461,6 +476,15 @@ Record each decision here, with its reason, when it is made.
   callbacks, the raw arrays, and the constraints exactly (parameters
   and positions in roundoffs). geometry-central has no tests of its
   own for the manager.
+- Distance reference data (`tests/data/distance/`) is the heat method
+  distance (sources at vertices, along edges, in faces; three time
+  steps; the robust Laplacian), and the mollified lengths and the
+  Delaunay flips (flip count, faces, lengths) on four meshes. The flips
+  must match exactly; lengths within 16 roundoffs; distances within
+  256, since two factorizations solve the systems (observed 57 on
+  spot). Exact-answer tests cover the rest: convergence to Euclidean
+  distance on flat grids, sources given as equivalent surface points
+  giving identical distances.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

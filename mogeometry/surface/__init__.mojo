@@ -67,6 +67,10 @@ from mogeometry.surface.halfedge_element_types import (
     Vertex,
     VertexData,
 )
+from mogeometry.surface.heat_method_distance import (
+    HeatMethodDistanceSolver,
+    heat_method_distance,
+)
 from mogeometry.surface.intrinsic_geometry_interface import (
     IntrinsicGeometry,
     compute_corner_angles,
@@ -95,6 +99,10 @@ from mogeometry.surface.intrinsic_geometry_interface import (
     compute_vertex_gaussian_curvatures,
     compute_vertex_lumped_mass_matrix,
 )
+from mogeometry.surface.intrinsic_mollification import (
+    mollify_intrinsic,
+    mollify_intrinsic_absolute,
+)
 from mogeometry.surface.manifold_surface_mesh import (
     DEFAULT_RENUMBERING_HISTORY,
     ManifoldSurfaceMesh,
@@ -117,10 +125,19 @@ from mogeometry.surface.simple_polygon_mesh import (
     SimplePolygonMesh,
     union_meshes,
 )
+from mogeometry.surface.simple_idt import FlipType, flip_to_delaunay
 from mogeometry.surface.surface_mesh_factories import (
     ParameterizedMesh,
     make_manifold_surface_mesh_and_geometry,
     make_parameterized_manifold_surface_mesh_and_geometry,
+)
+from mogeometry.surface.surface_point import (
+    SurfacePoint,
+    SurfacePointType,
+    check_adjacent,
+    on_same_element,
+    shared_edge,
+    shared_face,
 )
 from mogeometry.surface.vertex_position_geometry import (
     VertexPositionGeometry,

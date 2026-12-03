@@ -21,7 +21,9 @@ collapses, `compress()`), mesh files (OBJ, PLY, STL, OFF) through
 geometry: `VertexPositionGeometry` and `EdgeLengthGeometry` with their
 lengths, areas, angles, curvatures, normals, tangent spaces, and
 operators (`require[Quantity.X]()`; `mogeometry.surface`), and
-`MutationManager`. `docs/plan.md` gives the order of the rest.
+`MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
+mollification and Delaunay flips, and the heat method distance.
+`docs/plan.md` gives the order of the rest.
 """
 
 from mogeometry.surface import (
@@ -41,10 +43,12 @@ from mogeometry.surface import (
     ExtrinsicGeometry,
     Face,
     FaceData,
+    FlipType,
     GeometryCache,
     GeometryLevel,
     Halfedge,
     HalfedgeData,
+    HeatMethodDistanceSolver,
     IntrinsicGeometry,
     ManifoldSurfaceMesh,
     MeshFileType,
@@ -56,9 +60,12 @@ from mogeometry.surface import (
     Quantity,
     SeparatedEdge,
     SimplePolygonMesh,
+    SurfacePoint,
+    SurfacePointType,
     Vertex,
     VertexData,
     VertexPositionGeometry,
+    check_adjacent,
     compute_corner_angles,
     compute_corner_angles_from_positions,
     compute_corner_scaled_angles,
@@ -110,11 +117,18 @@ from mogeometry.surface import (
     compute_simple_polygon_gradient_matrix,
     compute_simple_polygon_divergence_matrix,
     compute_simple_polygon_vertex_connection_laplacian,
+    flip_to_delaunay,
+    heat_method_distance,
     make_manifold_surface_mesh_and_geometry,
     make_parameterized_manifold_surface_mesh_and_geometry,
+    mollify_intrinsic,
+    mollify_intrinsic_absolute,
+    on_same_element,
     pack_to_param,
     read_manifold_surface_mesh,
     read_parameterized_manifold_surface_mesh,
+    shared_edge,
+    shared_face,
     union_meshes,
     write_surface_mesh,
 )

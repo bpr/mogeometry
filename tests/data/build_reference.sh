@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the reference drivers against geometry-central and write their data.
-# Run from the repository root: pixi run -e ref ref-data
+# Run from the repository root: pixi run -e ref ref-data [AREA ...]
+# (every area if none is named).
 # Each tests/data/<area>/reference.cpp is compiled (with whatever
 # geometry-central sources it needs, listed in SOURCES below) and run with
 # its output going to tests/data/<area>/reference.txt. Each driver gets
@@ -39,10 +40,13 @@ declare -A SOURCES=(
     [mutation]="$MESH"
     [meshio]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [geometry]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
+    [distance]="$MESH $GEOMETRY $S/heat_method_distance.cpp $S/intrinsic_mollification.cpp $S/simple_idt.cpp $S/tufted_laplacian.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/qr_solvers.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [manager]="$MESH $GEOMETRY $S/mutation_manager.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
 )
 mkdir -p tests/data/meshio/files
-for area in "${!SOURCES[@]}"; do
+AREAS=("$@")
+[ ${#AREAS[@]} -eq 0 ] && AREAS=("${!SOURCES[@]}")
+for area in "${AREAS[@]}"; do
     $CXX $FLAGS "tests/data/$area/reference.cpp" ${SOURCES[$area]} -o "build/ref/$area"
     "build/ref/$area" "$GC" > "tests/data/$area/reference.txt"
     echo "wrote tests/data/$area/reference.txt"

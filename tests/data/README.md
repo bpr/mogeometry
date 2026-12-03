@@ -11,9 +11,11 @@ each with the C++ driver that wrote it:
 | `mutation/`  | `mutation/reference.cpp`   | `tests/test_mutation.mojo`   |
 | `manager/`   | `manager/reference.cpp`    | `tests/test_mutation.mojo`   |
 | `geometry/`  | `geometry/reference.cpp`   | `tests/test_geometry.mojo`   |
+| `distance/`  | `distance/reference.cpp`   | `tests/test_distance.mojo`   |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
-Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`). It
+Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
+areas after it to rebuild only those, `ref-data distance`). It
 compiles each driver, with any geometry-central sources it needs,
 against the checkout at `$GEOMETRY_CENTRAL_PATH` (default
 `../../c++/geometry-central`). That checkout should be at the commit in
@@ -103,6 +105,17 @@ connection Laplacian on polygons, their gradient on a mesh with deleted
 elements, NaN mass entries from degenerate faces), the driver leaves the
 record out and the Mojo tests cover the port. The driver's header
 gives the layout.
+
+`distance/reference.txt` holds, for each mesh (two generated, written
+as faces and positions; bob_small and spot, read by the test from
+`tests/meshes/`), the edge lengths after `mollifyIntrinsic` with two
+factors, the result of `flipToDelaunay` in both flip types on a copy
+(the flip count, the faces after, the lengths after, or `threw`: it
+throws on any mesh with boundary), and heat method distances (`case`:
+the time coefficient, the robust flag, and the sources, as vertices,
+edge points, or face points by index; then the distance at each
+vertex, or `threw`). On spot only every fifth element is written. The
+driver's header gives the layout.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
