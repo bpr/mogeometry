@@ -80,10 +80,13 @@ library is about 40,000 lines of C++.
    tracing.
    *Done:* `SurfacePoint` (its conversions, interpolation, and adjacency
    queries), intrinsic mollification and `flip_to_delaunay` (layers 5
-   and 6, but small, and the robust Laplacian needs them), and the heat
+   and 6, but small, and the robust Laplacian needs them), the heat
    method distance (`HeatMethodDistanceSolver`, robust Laplacian
-   included; AGENTS.md, Architecture, for how solvers hold state).
-   *Next:* the vector heat method, then direction fields.
+   included; AGENTS.md, Architecture, for how solvers hold state), and
+   the vector heat method (`VectorHeatMethodSolver`: scalar extension,
+   vector transport, the log map by all three strategies; the affine
+   ones on molina's `SparseLU`).
+   *Next:* direction fields.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

@@ -22,7 +22,8 @@ geometry: `VertexPositionGeometry` and `EdgeLengthGeometry` with their
 lengths, areas, angles, curvatures, normals, tangent spaces, and
 operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
-mollification and Delaunay flips, and the heat method distance.
+mollification and Delaunay flips, the heat method distance, and the
+vector heat method.
 `docs/plan.md` gives the order of the rest.
 """
 
@@ -50,6 +51,7 @@ from mogeometry.surface import (
     HalfedgeData,
     HeatMethodDistanceSolver,
     IntrinsicGeometry,
+    LogMapStrategy,
     ManifoldSurfaceMesh,
     MeshFileType,
     MutationManager,
@@ -62,6 +64,7 @@ from mogeometry.surface import (
     SimplePolygonMesh,
     SurfacePoint,
     SurfacePointType,
+    VectorHeatMethodSolver,
     Vertex,
     VertexData,
     VertexPositionGeometry,

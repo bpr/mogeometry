@@ -139,6 +139,10 @@ from mogeometry.surface.surface_point import (
     shared_edge,
     shared_face,
 )
+from mogeometry.surface.vector_heat_method import (
+    LogMapStrategy,
+    VectorHeatMethodSolver,
+)
 from mogeometry.surface.vertex_position_geometry import (
     VertexPositionGeometry,
 )

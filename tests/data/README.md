@@ -12,6 +12,7 @@ each with the C++ driver that wrote it:
 | `manager/`   | `manager/reference.cpp`    | `tests/test_mutation.mojo`   |
 | `geometry/`  | `geometry/reference.cpp`   | `tests/test_geometry.mojo`   |
 | `distance/`  | `distance/reference.cpp`   | `tests/test_distance.mojo`   |
+| `vector_heat/` | `vector_heat/reference.cpp` | `tests/test_vector_heat.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -116,6 +117,18 @@ the time coefficient, the robust flag, and the sources, as vertices,
 edge points, or face points by index; then the distance at each
 vertex, or `threw`). On spot only every fifth element is written. The
 driver's header gives the layout.
+
+`vector_heat/reference.txt` holds, for each mesh (three generated: the
+wavy grid, the jittered torus, and a 13 x 7 torus of revolution, which
+is Delaunay, so the vector heat operator is factored as definite; and
+bob_small and spot), whether it is Delaunay, then `VectorHeatMethodSolver`
+queries at two time steps: `extendScalar` and `transportTangentVectors`
+from vertices, edge points, and face points, and `computeLogMap` by each
+strategy, each followed by the scalars or vectors at every vertex (every
+tenth on spot). The regular torus has odd sizes because on an even one
+a vertex sits exactly opposite the source, where the log map's radial
+field cancels to roundoff and its direction (and so the whole log map)
+is noise, in geometry-central and the port alike.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

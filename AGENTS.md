@@ -36,7 +36,7 @@ cotan Laplacian, the mass matrices, the DEC operators, the connection
 Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
 and `MutationManager`; and the start of layer 4 (algorithms on fixed
 meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
-and the heat method distance.
+the heat method distance, and the vector heat method.
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -369,16 +369,21 @@ Record each decision here, with its reason, when it is made.
   debug builds another mesh's handles stop the program).
 - **Solvers copy what they need; their queries take the geometry.**
   An algorithm with state (geometry-central's `HeatMethodDistanceSolver`
-  and, later, the vector heat and signed heat solvers) keeps its
-  factorizations and copies of the per-element values each solve reads
-  (the heat method: each face's three tail indices, halfedge vectors,
-  and cotan weights), not a reference to the geometry; methods that
-  need more (placing a `SurfacePoint` source takes the mesh and edge
-  lengths) take the geometry as an argument, which must be the one the
-  solver was built from. Reasons as for `MutationManager`: no origin
-  parameters, and a solver need not borrow the geometry for its
-  lifetime. The copies cost about as much as the cached quantities
-  they come from; the factorizations dominate anyway.
+  and `VectorHeatMethodSolver`, and later the signed heat solver) keeps
+  its factorizations and copies of the per-element values each solve
+  reads (the heat method: each face's three tail indices, halfedge
+  vectors, and cotan weights), not a reference to the geometry; methods
+  that need more (placing a `SurfacePoint` source takes the mesh and
+  edge lengths) take the geometry as an argument, which must be the one
+  the solver was built from (checked by vertex count only). Reasons as
+  for `MutationManager`: no origin parameters, and a solver need not
+  borrow the geometry for its lifetime. The copies cost about as much
+  as the cached quantities they come from; the factorizations dominate
+  anyway. Where every query takes the geometry anyway, the solver
+  copies nothing but the mass and reads the rest at query time, and
+  builds each system the first time a query needs it, as
+  geometry-central does (the vector heat solver: four systems, of which
+  a query uses one or two).
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -485,6 +490,18 @@ Record each decision here, with its reason, when it is made.
   spot). Exact-answer tests cover the rest: convergence to Euclidean
   distance on flat grids, sources given as equivalent surface points
   giving identical distances.
+- Vector heat reference data (`tests/data/vector_heat/`) is scalar
+  extension, vector transport, and the log map by each strategy on five
+  meshes (one Delaunay, so both factorizations of the vector heat
+  operator are compared). Tolerances by family, in roundoffs of the
+  query's largest value (`tests/test_vector_heat.mojo` gives the
+  observed worst cases): 64 for scalars, 256 for vectors, 1024 for
+  `VECTOR_HEAT` log maps (a Poisson solve more); the affine log maps
+  divide by a homogeneous coordinate, the heat that reached the vertex,
+  so their bound (256) is multiplied by how far that heat falls below
+  its peak (up to 442,000). Exact-answer tests use a flat torus built
+  from edge lengths (no boundary, no holonomy): transport is parallel
+  to roundoff, and the affine log maps match the grid offset.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
