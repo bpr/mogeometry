@@ -22,8 +22,8 @@ geometry: `VertexPositionGeometry` and `EdgeLengthGeometry` with their
 lengths, areas, angles, curvatures, normals, tangent spaces, and
 operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
-mollification and Delaunay flips, the heat method distance, and the
-vector heat method.
+mollification and Delaunay flips, the heat method distance, the vector
+heat method, and direction fields.
 `docs/plan.md` gives the order of the rest.
 """
 
@@ -76,6 +76,8 @@ from mogeometry.surface import (
     compute_crouzeix_raviart_connection_laplacian,
     compute_crouzeix_raviart_laplacian,
     compute_crouzeix_raviart_mass_matrix,
+    compute_curvature_aligned_face_direction_field,
+    compute_curvature_aligned_vertex_direction_field,
     compute_dec_operators,
     compute_edge_cotan_weights,
     compute_edge_cotan_weights_from_positions,
@@ -87,12 +89,17 @@ from mogeometry.surface import (
     compute_face_centroids,
     compute_face_galerkin_mass_matrix,
     compute_face_gaussian_curvatures,
+    compute_face_index,
     compute_face_normals,
     compute_face_principal_curvature_directions,
     compute_face_tangent_basis,
     compute_halfedge_cotan_weights,
     compute_halfedge_cotan_weights_from_positions,
     compute_halfedge_vectors_in_face,
+    compute_smoothest_boundary_aligned_face_direction_field,
+    compute_smoothest_boundary_aligned_vertex_direction_field,
+    compute_smoothest_face_direction_field,
+    compute_smoothest_vertex_direction_field,
     compute_halfedge_vectors_in_vertex,
     compute_mesh_length_scale,
     compute_shape_length_scale,
@@ -104,6 +111,7 @@ from mogeometry.surface import (
     compute_vertex_dual_mean_curvature_normals,
     compute_vertex_galerkin_mass_matrix,
     compute_vertex_gaussian_curvatures,
+    compute_vertex_index,
     compute_vertex_lumped_mass_matrix,
     compute_vertex_max_principal_curvatures,
     compute_vertex_mean_curvatures,
@@ -140,6 +148,7 @@ from mogeometry.utilities import (
     MESH_CHECKS,
     MESH_INDEX,
     PI,
+    CholeskyOrLU,
     ComplexTriplets,
     DisjointSets,
     ElementHandle,
@@ -154,6 +163,7 @@ from mogeometry.utilities import (
     Vector3,
     clamp,
     complex_to_real,
+    complexify,
     fmax,
     fmin,
     in_circle_test,

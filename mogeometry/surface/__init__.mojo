@@ -39,6 +39,16 @@ from mogeometry.surface.embedded_geometry_interface import (
     compute_simple_polygon_divergence_matrix,
     compute_simple_polygon_vertex_connection_laplacian,
 )
+from mogeometry.surface.direction_fields import (
+    compute_curvature_aligned_face_direction_field,
+    compute_curvature_aligned_vertex_direction_field,
+    compute_face_index,
+    compute_smoothest_boundary_aligned_face_direction_field,
+    compute_smoothest_boundary_aligned_vertex_direction_field,
+    compute_smoothest_face_direction_field,
+    compute_smoothest_vertex_direction_field,
+    compute_vertex_index,
+)
 from mogeometry.surface.extrinsic_geometry_interface import (
     ExtrinsicGeometry,
     compute_face_principal_curvature_directions,

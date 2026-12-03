@@ -36,7 +36,7 @@ cotan Laplacian, the mass matrices, the DEC operators, the connection
 Laplacians, the Crouzeix-Raviart operators, and the polygon operators;
 and `MutationManager`; and the start of layer 4 (algorithms on fixed
 meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
-the heat method distance, and the vector heat method.
+the heat method distance, the vector heat method, and direction fields.
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -336,15 +336,18 @@ Record each decision here, with its reason, when it is made.
   `def face_areas[o: ImmOrigin](ref[o] self) -> ref[o] ...`, since a
   trait method taking plain `self` cannot return `self`'s origin.
 - **Complex operators are real matrices of twice the size.** The
-  connection Laplacians (and later the direction fields' and vector
-  heat method's systems), complex in geometry-central, are real
+  connection Laplacians and the direction fields' and vector heat
+  method's systems, complex in geometry-central, are real
   `CSRMatrix`es in the layout of its `complexToReal`: `a + ib` at
   `(i, j)` is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1`,
   columns `2j, 2j + 1`; a complex vector is `(re0, im0, re1, ...)`
-  (`ComplexTriplets`, `complex_to_real`, `real_to_complex` in
-  `mogeometry/utilities/linear_algebra_utilities.mojo`). Hermitian
-  becomes symmetric, so molina's `SparseCholesky`, `cg`, and `eigsh`
-  apply unchanged (each eigenvalue appears twice); complex scalars in
+  (`ComplexTriplets`, `complex_to_real`, `real_to_complex`,
+  `complexify` in `mogeometry/utilities/linear_algebra_utilities.mojo`).
+  Hermitian becomes symmetric, so molina's `SparseCholesky`, `cg`, and
+  `eigsh` apply unchanged (each eigenvalue appears twice; an eigenvector
+  is determined up to a complex phase); `CholeskyOrLU` factors a system
+  by Cholesky where it is definite, else by `SparseLU` (what
+  geometry-central's `SquareSolver` always uses). Complex scalars in
   molina would be a large port for three algorithms. The cost is four
   stored entries per complex one. `docs/plan.md` has the reasoning.
 - **`MutationManager` takes its policy as a type parameter and the mesh
@@ -502,6 +505,20 @@ Record each decision here, with its reason, when it is made.
   its peak (up to 442,000). Exact-answer tests use a flat torus built
   from edge lengths (no boundary, no holonomy): transport is parallel
   to roundoff, and the affine log maps match the grid offset.
+- Direction field reference data (`tests/data/direction_fields/`) is
+  every field (smoothest, boundary aligned, curvature aligned; at
+  vertices and in faces; 1, 2, and 4 directions) on the vector heat
+  meshes, with each field's nonzero indices (compared exactly). The
+  smoothest fields are eigenvectors, compared up to a global rotation,
+  and the driver iterates them to convergence (geometry-central's 50
+  steps are not; `tests/data/README.md`). Each vector is a solution
+  entry normalized to unit length, so where the field is small (near
+  its singularities) its error is magnified: tolerances are 8192
+  roundoffs for boundary-aligned fields, 65536 for the others (observed
+  2214, 14414, 20978). Exact-answer tests: on a flat torus the smoothest
+  fields are parallel (in faces to roundoff; at vertices to 1e-10, since
+  the Galerkin mass mixes neighboring tangent bases); indices sum to
+  `n_sym` times the Euler characteristic on closed meshes.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

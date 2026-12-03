@@ -13,6 +13,7 @@ each with the C++ driver that wrote it:
 | `geometry/`  | `geometry/reference.cpp`   | `tests/test_geometry.mojo`   |
 | `distance/`  | `distance/reference.cpp`   | `tests/test_distance.mojo`   |
 | `vector_heat/` | `vector_heat/reference.cpp` | `tests/test_vector_heat.mojo` |
+| `direction_fields/` | `direction_fields/reference.cpp` | `tests/test_direction_fields.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -129,6 +130,19 @@ tenth on spot). The regular torus has odd sizes because on an even one
 a vertex sits exactly opposite the source, where the log map's radial
 field cancels to roundoff and its direction (and so the whole log map)
 is noise, in geometry-central and the port alike.
+
+`direction_fields/reference.txt` holds, for the same five meshes, every
+direction field for 1, 2, and 4 directions (curvature aligned: 2, 4, and
+3, which throws): smoothest, boundary aligned (which throws on the
+closed meshes), and curvature aligned, at vertices and in faces, each
+at every element (every tenth on spot) followed by its nonzero indices.
+The smoothest fields are not geometry-central's functions' output:
+their 50 steps of inverse iteration from a random start are far from
+converged on most of these meshes, so the driver runs the same
+iteration (geometry-central's energies, copied, and its
+`smallestEigenvectorSquare`) for 4000 steps. On the regular torus the
+smallest eigenvalue of the face energy for 4 directions is double, so
+that field is not determined and the test skips it.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

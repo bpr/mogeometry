@@ -19,7 +19,12 @@ becomes a symmetric one, so molina's solvers apply (`docs/plan.md`,
 Complex operators).
 
 `ComplexTriplets` collects a complex matrix's triplets and builds its
-real form; `complex_to_real` and `real_to_complex` convert vectors.
+real form; `complex_to_real` and `real_to_complex` convert vectors;
+`complexify` gives a real matrix's real form as a complex one (Eigen's
+`cast<std::complex<double>>` followed by `complexToReal`).
+`CholeskyOrLU` factors a square system by Cholesky where it is definite
+and by LU otherwise (geometry-central's `SquareSolver`, always LU, is
+the fallback).
 Complex numbers are `Vector2`s (`x` real, `y` imaginary), as in
 geometry-central.
 
@@ -30,7 +35,7 @@ triplet becomes four real ones, summed in insertion order as Eigen sums
 complex ones).
 """
 
-from molina import CSRMatrix, RealArray, real_vector
+from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
 from mogeometry.utilities.vector2 import Vector2
 
@@ -159,3 +164,87 @@ def real_to_complex(v: RealArray) -> List[Vector2]:
     for i in range(n):
         out.append(Vector2(v.unsafe_get(2 * i), v.unsafe_get(2 * i + 1)))
     return out^
+
+
+def complexify(A: CSRMatrix) raises -> CSRMatrix:
+    """A real matrix as a complex one, in real form: each entry `a` at
+    `(i, j)` becomes `a` at `(2i, 2j)` and `(2i + 1, 2j + 1)` (no explicit
+    zeros for the imaginary parts).
+
+    Args:
+        A: The real matrix.
+
+    Returns:
+        The `2 nrows x 2 ncols` real form.
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does.
+    """
+    var m = 2 * len(A.data)
+    var rows = List[Int](capacity=m)
+    var cols = List[Int](capacity=m)
+    var vals = List[Float64](capacity=m)
+    for i in range(A.nrows):
+        for t in range(A.indptr[i], A.indptr[i + 1]):
+            var j = A.indices[t]
+            for p in range(2):
+                rows.append(2 * i + p)
+                cols.append(2 * j + p)
+                vals.append(A.data[t])
+    return CSRMatrix.from_coo(2 * A.nrows, 2 * A.ncols, rows, cols, vals)
+
+
+struct CholeskyOrLU(Movable):
+    """A square sparse matrix's factorization: molina's `SparseCholesky`
+    if the matrix is symmetric positive definite and Cholesky was asked
+    for, else its `SparseLU`."""
+
+    var _cholesky: Optional[SparseCholesky]
+    var _lu: Optional[SparseLU]
+
+    def __init__(out self, A: CSRMatrix, *, try_cholesky: Bool) raises:
+        """Factors `A`: by Cholesky if `try_cholesky` and that succeeds
+        (it fails on a matrix that is not numerically definite), else by
+        LU.
+
+        Args:
+            A: The square matrix (symmetric if `try_cholesky`; Cholesky
+                reads one triangle).
+            try_cholesky: Whether to try Cholesky first.
+
+        Raises:
+            If LU fails: `A` is not square, or is singular.
+        """
+        if try_cholesky:
+            try:
+                self._cholesky = SparseCholesky(A)
+                self._lu = None
+                return
+            except:
+                pass
+        self._cholesky = None
+        self._lu = SparseLU(A)
+
+    def is_cholesky(self) -> Bool:
+        """Whether the matrix was factored by Cholesky.
+
+        Returns:
+            True for Cholesky, False for LU.
+        """
+        return Bool(self._cholesky)
+
+    def solve(self, b: RealArray) raises -> RealArray:
+        """The solution of `A x = b`.
+
+        Args:
+            b: The right-hand side.
+
+        Returns:
+            `x`.
+
+        Raises:
+            If `b` has the wrong length.
+        """
+        if self._cholesky:
+            return self._cholesky.value().solve(b)
+        return self._lu.value().solve(b)

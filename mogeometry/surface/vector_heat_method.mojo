@@ -71,6 +71,7 @@ from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_point import SurfacePoint, SurfacePointType
 from mogeometry.utilities.disjoint_sets import DisjointSets
+from mogeometry.utilities.linear_algebra_utilities import CholeskyOrLU
 from mogeometry.utilities.vector2 import Vector2
 
 
@@ -120,27 +121,6 @@ struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
             writer.write("affine_local")
         else:
             writer.write("affine_adaptive")
-
-
-struct _VectorFactor(Movable):
-    """The vector heat operator's factorization: Cholesky if it is
-    definite, else LU."""
-
-    var cholesky: Optional[SparseCholesky]
-    var lu: Optional[SparseLU]
-
-    def __init__(out self, var cholesky: SparseCholesky):
-        self.cholesky = cholesky^
-        self.lu = None
-
-    def __init__(out self, var lu: SparseLU):
-        self.cholesky = None
-        self.lu = lu^
-
-    def solve(self, b: RealArray) raises -> RealArray:
-        if self.cholesky:
-            return self.cholesky.value().solve(b)
-        return self.lu.value().solve(b)
 
 
 struct _Poisson(Movable):
@@ -292,7 +272,7 @@ struct VectorHeatMethodSolver(Movable):
     var _mass: List[Float64]
     """The lumped mass (dual area) of each vertex, by dense index."""
     var _scalar_heat: Optional[SparseCholesky]
-    var _vector_heat: Optional[_VectorFactor]
+    var _vector_heat: Optional[CholeskyOrLU]
     var _affine_heat: Optional[SparseLU]
     var _poisson: Optional[_Poisson]
 
@@ -383,13 +363,7 @@ struct VectorHeatMethodSolver(Movable):
                 is_delaunay = False
                 break
         geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
-        if is_delaunay:
-            try:
-                self._vector_heat = _VectorFactor(SparseCholesky(op))
-                return
-            except:
-                pass
-        self._vector_heat = _VectorFactor(SparseLU(op))
+        self._vector_heat = CholeskyOrLU(op, try_cholesky=is_delaunay)
 
     def _ensure_affine_heat[G: IntrinsicGeometry](mut self, mut geom: G) raises:
         if self._affine_heat:

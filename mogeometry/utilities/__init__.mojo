@@ -34,8 +34,10 @@ from mogeometry.utilities.elementary_geometry import (
     triangle_is_valid,
 )
 from mogeometry.utilities.linear_algebra_utilities import (
+    CholeskyOrLU,
     ComplexTriplets,
     complex_to_real,
+    complexify,
     real_to_complex,
 )
 from mogeometry.utilities.mesh_data import MeshData

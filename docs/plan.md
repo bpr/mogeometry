@@ -85,8 +85,11 @@ library is about 40,000 lines of C++.
    included; AGENTS.md, Architecture, for how solvers hold state), and
    the vector heat method (`VectorHeatMethodSolver`: scalar extension,
    vector transport, the log map by all three strategies; the affine
-   ones on molina's `SparseLU`).
-   *Next:* direction fields.
+   ones on molina's `SparseLU`), and direction fields (smoothest,
+   boundary aligned, curvature aligned, at vertices and in faces, and
+   their singularity indices; the smoothest by inverse iteration run to
+   convergence).
+   *Next:* the signed heat method.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer
