@@ -31,9 +31,9 @@ element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
 out) through `SimplePolygonMesh` and `meshio`; and the start of layer 3:
 the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
-with every quantity, the cotan Laplacian, the mass matrices, and the
-DEC operators (molina `CSRMatrix`es); the connection Laplacians are
-next. The reference-data pipeline
+with every quantity, the cotan Laplacian, the mass matrices, the DEC
+operators, the connection Laplacians, and the Crouzeix-Raviart
+operators (molina `CSRMatrix`es); the polygon operators are next. The reference-data pipeline
 tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -331,6 +331,18 @@ Record each decision here, with its reason, when it is made.
   the field is part of `self`); and read-only accessors are
   `def face_areas[o: ImmOrigin](ref[o] self) -> ref[o] ...`, since a
   trait method taking plain `self` cannot return `self`'s origin.
+- **Complex operators are real matrices of twice the size.** The
+  connection Laplacians (and later the direction fields' and vector
+  heat method's systems), complex in geometry-central, are real
+  `CSRMatrix`es in the layout of its `complexToReal`: `a + ib` at
+  `(i, j)` is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1`,
+  columns `2j, 2j + 1`; a complex vector is `(re0, im0, re1, ...)`
+  (`ComplexTriplets`, `complex_to_real`, `real_to_complex` in
+  `mogeometry/utilities/linear_algebra_utilities.mojo`). Hermitian
+  becomes symmetric, so molina's `SparseCholesky`, `cg`, and `eigsh`
+  apply unchanged (each eigenvalue appears twice); complex scalars in
+  molina would be a large port for three algorithms. The cost is four
+  stored entries per complex one. `docs/plan.md` has the reasoning.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -401,7 +413,8 @@ Record each decision here, with its reason, when it is made.
   (a `sqrt(l^2 - h^2)` that cancels) and the principal curvatures
   (`sqrt(H^2 - K)`) further, because Mojo fuses multiply-adds there
   (`_tolerance` in `tests/test_geometry.mojo` gives the bounds and the
-  observed worst cases).
+  observed worst cases). Complex operators are stored as complex
+  entries (`c` records) and expanded to the real form by the test.
 - MojoDEC reference data (`tests/data/mojodec/`) is MojoDEC's
   circumcentric DEC operators on the geometry meshes, written by
   `tests/data/mojodec/export.mojo`, a driver that imports mojodec (the

@@ -20,6 +20,8 @@ from std.testing import (
 
 from molina import CSRMatrix, SparseCholesky, real_vector
 
+from mogeometry import ComplexTriplets, complex_to_real, real_to_complex
+
 from mogeometry import (
     PI,
     BoundaryLoop,
@@ -75,11 +77,15 @@ struct Record(Copyable, Movable):
 
 @fieldwise_init
 struct MatrixRecord(Copyable, Movable):
-    """An operator: its shape and its stored entries in rows divisible by
-    `stride`, row by row."""
+    """An operator: its shape and its stored entries in the sampled rows,
+    row by row. A real operator's sampled rows are those divisible by
+    `stride`; a complex one's (`block == 2`, read from a `c` record and
+    expanded to real form) are `2i` and `2i + 1` for `i` divisible by
+    `stride`."""
 
     var name: String
     var stride: Int
+    var block: Int
     var nrows: Int
     var ncols: Int
     var rows: List[Int]
@@ -106,6 +112,44 @@ struct Case(Copyable, Movable):
 
 def _bits(word: StringSlice) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
+
+
+def _complex_record(x: List[StringSlice[_]]) raises -> MatrixRecord:
+    """A `c` record (a complex operator's entries, `r c re im`, row by row)
+    as its real form's: complex row `i` becomes rows `2i` (`re` at `2j`,
+    `-im` at `2j + 1`) and `2i + 1` (`im`, `re`)."""
+    var n = atol(x[5])
+    var rows = List[Int]()
+    var cols = List[Int]()
+    var values = List[Float64]()
+    var k = 0
+    while k < n:
+        var r = atol(x[6 + 4 * k])
+        var end = k
+        while end < n and atol(x[6 + 4 * end]) == r:
+            end += 1
+        for half in range(2):
+            for q in range(k, end):
+                var col = atol(x[7 + 4 * q])
+                var re = _bits(x[8 + 4 * q])
+                var im = _bits(x[9 + 4 * q])
+                rows.append(2 * r + half)
+                cols.append(2 * col)
+                values.append(re if half == 0 else im)
+                rows.append(2 * r + half)
+                cols.append(2 * col + 1)
+                values.append(-im if half == 0 else re)
+        k = end
+    return MatrixRecord(
+        String(x[1]),
+        atol(x[2]),
+        2,
+        2 * atol(x[3]),
+        2 * atol(x[4]),
+        rows^,
+        cols^,
+        values^,
+    )
 
 
 def _cases() raises -> List[Case]:
@@ -170,6 +214,7 @@ def _cases() raises -> List[Case]:
                     MatrixRecord(
                         String(x[1]),
                         atol(x[2]),
+                        1,
                         atol(x[3]),
                         atol(x[4]),
                         rows^,
@@ -177,6 +222,8 @@ def _cases() raises -> List[Case]:
                         values^,
                     )
                 )
+            elif x[0] == "c":
+                c.matrices.append(_complex_record(x))
             else:
                 raise Error(String("unexpected line: ", x[0]))
         out.append(c^)
@@ -461,6 +508,21 @@ def _operator[G: IntrinsicGeometry](mut g: G, name: String) raises -> CSRMatrix:
     if name == "face_galerkin_mass_matrix":
         g.require[Q.FACE_GALERKIN_MASS_MATRIX]()
         return g.face_galerkin_mass_matrix().copy()
+    if name == "vertex_connection_laplacian":
+        g.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
+        return g.vertex_connection_laplacian().copy()
+    if name == "face_connection_laplacian":
+        g.require[Q.FACE_CONNECTION_LAPLACIAN]()
+        return g.face_connection_laplacian().copy()
+    if name == "crouzeix_raviart_laplacian":
+        g.require[Q.CROUZEIX_RAVIART_LAPLACIAN]()
+        return g.crouzeix_raviart_laplacian().copy()
+    if name == "crouzeix_raviart_mass_matrix":
+        g.require[Q.CROUZEIX_RAVIART_MASS_MATRIX]()
+        return g.crouzeix_raviart_mass_matrix().copy()
+    if name == "crouzeix_raviart_connection_laplacian":
+        g.require[Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
+        return g.crouzeix_raviart_connection_laplacian().copy()
     if name.startswith("hodge") or name == "d0" or name == "d1":
         g.require[Q.DEC_OPERATORS]()
         ref d = g.dec_operators()
@@ -493,7 +555,9 @@ def _compare_matrix(
     assert_equal(a.ncols, rec.ncols, what)
     var got = List[Float64]()
     var k = 0
-    for r in range(0, a.nrows, rec.stride):
+    for r in range(a.nrows):
+        if (r // rec.block) % rec.stride != 0:
+            continue
         for p in range(a.indptr[r], a.indptr[r + 1]):
             assert_true(k < len(rec.rows), what)
             assert_equal(rec.rows[k], r, what)
@@ -511,6 +575,25 @@ def _compare_matrix(
             got[i] = 1.0 / got[i]
             want[i] = 1.0 / want[i]
     _compare(worst, case_name, Record(rec.name, rec.stride, want^), got)
+
+
+def test_complex_record() raises:
+    """A `c` record expands to the real form's 2x2 blocks."""
+    var line = String("c vpg.x 1 2 2 2 0 1 ")
+    line += String(Int(bitcast[DType.int64](Float64(3))), " ")
+    line += String(Int(bitcast[DType.int64](Float64(4))), " 1 0 ")
+    line += String(Int(bitcast[DType.int64](Float64(5))), " ")
+    line += String(Int(bitcast[DType.int64](Float64(-6))))
+    var rec = _complex_record(line.split(" "))
+    assert_equal(rec.nrows, 4)
+    assert_equal(rec.block, 2)
+    var want_rows: List[Int] = [0, 0, 1, 1, 2, 2, 3, 3]
+    var want_cols: List[Int] = [2, 3, 2, 3, 0, 1, 0, 1]
+    var want_vals: List[Float64] = [3, -4, 4, 3, 5, 6, -6, 5]
+    for i in range(8):
+        assert_equal(rec.rows[i], want_rows[i])
+        assert_equal(rec.cols[i], want_cols[i])
+        assert_equal(rec.values[i], want_vals[i])
 
 
 # ===----------------------------------------------------------------------=== #
@@ -535,15 +618,17 @@ def _tolerance(name: String) -> Float64:
 
     - The halfedge vectors in a face place the third corner at
       `sqrt(l_ca^2 - h^2)`, which cancels when the corner's angle is near
-      90 degrees; the transport across halfedges divides two of them, and
-      the face principal curvature directions square them. Observed:
-      152, 1,731, and 308.
+      90 degrees; the transport across halfedges divides two of them, the
+      face connection Laplacian is the transport (negated), and the face
+      principal curvature directions square them. Observed: 152, 1,731,
+      1,250, and 308.
     - The principal curvatures take `sqrt(H^2 - K)` of pointwise
       curvatures, after dividing by dual areas. Observed: 239.
     """
     if (
         name == "halfedge_vectors_in_face"
         or name == "transport_vectors_across_halfedge"
+        or name == "face_connection_laplacian"
         or name == "face_principal_curvature_directions"
     ):
         return 16384.0
@@ -1198,12 +1283,18 @@ def test_surface_area_equivalence() raises:
         geom.require[Q.DEC_OPERATORS]()
         assert_true(_near(a_v, _entry_sum(geom.hodge0()), 1e-6))
         assert_true(_near(a_f, _entry_sum(geom.hodge2_inverse()), 1e-6))
+        geom.require[Q.CROUZEIX_RAVIART_MASS_MATRIX]()
+        assert_true(
+            _near(a_f, _entry_sum(geom.crouzeix_raviart_mass_matrix()), 1e-6)
+        )
 
 
 def test_operator_shapes() raises:
-    """CotanLaplacian, VertexLumpedMassMatrix, VertexGalerkinMassMatrix
-    (on bob_small and spot, both geometries): the shapes, the number of
-    stored entries, and a Laplacian whose entries sum to zero."""
+    """CotanLaplacian, VertexLumpedMassMatrix, VertexGalerkinMassMatrix,
+    VertexConnectionLaplacian (on bob_small and spot, both geometries; the
+    connection Laplacians in real form, four entries per complex one):
+    the shapes, the number of stored entries, and Laplacians whose
+    entries sum to zero."""
     for path in [BOB, SPOT]:
         var geom = read_manifold_surface_mesh(path)
         geom.require[Quantity.EDGE_LENGTHS]()
@@ -1234,6 +1325,31 @@ def _check_operator_shapes[G: IntrinsicGeometry](mut g: G) raises:
     assert_equal(g.vertex_galerkin_mass_matrix().nnz(), n_v + 2 * n_e)
     assert_equal(g.face_galerkin_mass_matrix().nrows, n_f)
     assert_equal(g.face_galerkin_mass_matrix().nnz(), n_f)
+    g.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
+    g.require[Q.FACE_CONNECTION_LAPLACIAN]()
+    g.require[Q.CROUZEIX_RAVIART_LAPLACIAN]()
+    g.require[Q.CROUZEIX_RAVIART_MASS_MATRIX]()
+    g.require[Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
+    var n_interior_e = 0
+    for e in g.mesh().edges():
+        if not g.mesh().is_boundary(e):
+            n_interior_e += 1
+    ref lv = g.vertex_connection_laplacian()
+    assert_equal(lv.nrows, 2 * n_v)
+    assert_equal(lv.ncols, 2 * n_v)
+    assert_equal(lv.nnz(), 4 * (n_v + 2 * n_e))
+    ref lf = g.face_connection_laplacian()
+    assert_equal(lf.nrows, 2 * n_f)
+    assert_equal(lf.nnz(), 4 * (n_f + 2 * n_interior_e))
+    # each pair of edges of a face is a stored entry, twice
+    ref lcr = g.crouzeix_raviart_laplacian()
+    assert_equal(lcr.nrows, n_e)
+    assert_equal(lcr.nnz(), n_e + 6 * n_f)
+    assert_true(_near(_entry_sum(lcr), 0.0, 1e-6))
+    assert_equal(g.crouzeix_raviart_mass_matrix().nnz(), n_e)
+    ref lcrc = g.crouzeix_raviart_connection_laplacian()
+    assert_equal(lcrc.nrows, 2 * n_e)
+    assert_equal(lcrc.nnz(), 4 * (n_e + 6 * n_f))
 
 
 def test_heat_step_with_molina() raises:
@@ -1360,6 +1476,158 @@ def test_operator_identities() raises:
         assert_true(_near(row_l, 0.0, 1e-9))
         var hn = geom.vertex_dual_mean_curvature_normals()[v]
         assert_true((0.5 * lp - hn).norm() < 1e-9)
+
+
+def _coeff(a: CSRMatrix, r: Int, c: Int) -> Float64:
+    for p in range(a.indptr[r], a.indptr[r + 1]):
+        if a.indices[p] == c:
+            return a.data[p]
+    return 0.0
+
+
+def _check_complex_form(a: CSRMatrix, what: String) raises:
+    """`a` is the real form of a Hermitian matrix: every entry belongs to a
+    stored 2x2 block `[[x, -y], [y, x]]`, and `a` is symmetric."""
+    var scale = a.max_abs()
+    assert_equal(a.nrows % 2, 0, what)
+    for r in range(0, a.nrows, 2):
+        for p in range(a.indptr[r], a.indptr[r + 1]):
+            var c = a.indices[p]
+            if c % 2 == 1:
+                continue
+            var x = a.data[p]
+            var y = _coeff(a, r + 1, c)
+            assert_equal(_coeff(a, r + 1, c + 1), x, what)
+            assert_equal(_coeff(a, r, c + 1), -y, what)
+    assert_equal(a.nnz() % 4, 0, what)
+    var asym = (a - a.transpose()).max_abs()
+    assert_true(asym <= 1e-14 * scale, String(what, " asymmetry ", asym))
+
+
+def test_connection_laplacians_hermitian() raises:
+    """The complex operators' real forms (on bob_small and spot): 2x2
+    blocks, Hermitian (so symmetric); and a solve with one, a backward
+    Euler step of vector heat flow `(M + t L) z = M z0` in real form, with
+    molina's sparse Cholesky factor (the vector heat method's first
+    step): the residual is at roundoff level, and the vectors convert to
+    real form and back unchanged."""
+    for path in [BOB, SPOT]:
+        var geom = read_manifold_surface_mesh(path)
+        comptime Q = Quantity
+        geom.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
+        geom.require[Q.FACE_CONNECTION_LAPLACIAN]()
+        geom.require[Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
+        _check_complex_form(geom.vertex_connection_laplacian(), "vertex")
+        _check_complex_form(geom.face_connection_laplacian(), "face")
+        _check_complex_form(
+            geom.crouzeix_raviart_connection_laplacian(), "crouzeix_raviart"
+        )
+
+    var geom = read_manifold_surface_mesh(SPOT)
+    comptime Q = Quantity
+    geom.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
+    geom.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
+    geom.require[Q.MESH_LENGTH_SCALE]()
+    ref m = geom.vertex_galerkin_mass_matrix()
+    var mt = ComplexTriplets()
+    for r in range(m.nrows):
+        for p in range(m.indptr[r], m.indptr[r + 1]):
+            mt.add(r, m.indices[p], m.data[p])
+    var m2 = mt.to_real(m.nrows, m.ncols)
+    _check_complex_form(m2, "mass")
+    var h = geom.mesh_length_scale()
+    var a = m2 + geom.vertex_connection_laplacian() * (h * h)
+    var z0 = List[Vector2](length=m.nrows, fill=Vector2(0.0, 0.0))
+    z0[0] = Vector2(0.6, -0.8)
+    var x0 = complex_to_real(z0)
+    var back = real_to_complex(x0)
+    for i in range(len(z0)):
+        assert_true(back[i] == z0[i])
+    var b = m2 @ x0
+    var x = SparseCholesky(a).solve(b)
+    var r = a @ x
+    var worst = 0.0
+    for i in range(len(r)):
+        worst = max(worst, abs(r.unsafe_get(i) - b.unsafe_get(i)))
+    assert_true(worst < 1e-15, String(worst))
+    var z = real_to_complex(x)
+    assert_true(z[0].norm() > 0.0 and z[0].norm() < 1.0)
+
+
+def _unscaled[
+    o: ImmOrigin
+](ref[o] geom: VertexPositionGeometry, v: Vertex) -> Bool:
+    """Whether `v`'s corner angles are not rescaled (its angle sum is 2 pi,
+    or pi on the boundary), so its tangent space is the plane's."""
+    var s = geom.vertex_angle_sums()[v]
+    var want = PI if geom.mesh().is_boundary(v) else 2.0 * PI
+    return abs(s - want) < 1e-12
+
+
+def test_connection_laplacians_flat() raises:
+    """On a plane, a constant vector field is parallel, so each connection
+    Laplacian maps it (written in each element's tangent basis) to zero:
+    the vertex one at vertices whose one-ring has unscaled angles (a
+    boundary vertex's angle sum other than pi rescales its angles), the
+    face and Crouzeix-Raviart ones everywhere (the latter with each edge's
+    vector in the basis of its halfedge's direction)."""
+    var geom = _flat_grid(6)
+    comptime Q = Quantity
+    geom.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
+    geom.require[Q.FACE_CONNECTION_LAPLACIAN]()
+    geom.require[Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
+    geom.require[Q.VERTEX_TANGENT_BASIS]()
+    geom.require[Q.FACE_TANGENT_BASIS]()
+    geom.require[Q.VERTEX_ANGLE_SUMS]()
+    geom.require[Q.VERTEX_INDICES]()
+    geom.require[Q.EDGE_INDICES]()
+    geom.require[Q.FACE_INDICES]()
+    ref mesh = geom.mesh()
+    var d = Vector3(0.6, 0.8, 0.0)
+
+    var zv = List[Vector2](length=mesh.n_vertices(), fill=Vector2(0.0, 0.0))
+    for v in mesh.vertices():
+        ref b = geom.vertex_tangent_basis()[v]
+        zv[geom.vertex_indices()[v]] = Vector2(
+            d.dot(b.basis_x), d.dot(b.basis_y)
+        )
+    var lv = real_to_complex(
+        geom.vertex_connection_laplacian() @ complex_to_real(zv)
+    )
+    var checked = 0
+    for v in mesh.vertices():
+        var ok = _unscaled(geom, v)
+        for w in mesh.adjacent_vertices(v):
+            ok = ok and _unscaled(geom, w)
+        if ok:
+            assert_true(lv[geom.vertex_indices()[v]].norm() < 1e-12)
+            checked += 1
+    assert_true(checked >= 9, String(checked))
+
+    var zf = List[Vector2](length=mesh.n_faces(), fill=Vector2(0.0, 0.0))
+    for f in mesh.faces():
+        ref b = geom.face_tangent_basis()[f]
+        zf[geom.face_indices()[f]] = Vector2(d.dot(b.basis_x), d.dot(b.basis_y))
+    var lf = real_to_complex(
+        geom.face_connection_laplacian() @ complex_to_real(zf)
+    )
+    for i in range(len(lf)):
+        assert_true(lf[i].norm() < 1e-12, String("face ", i))
+
+    var n = Vector3(0.0, 0.0, 1.0)
+    var ze = List[Vector2](length=mesh.n_edges(), fill=Vector2(0.0, 0.0))
+    for e in mesh.edges():
+        var he = mesh.halfedge(e)
+        var u = (
+            geom.vertex_positions()[mesh.tip_vertex(he)]
+            - geom.vertex_positions()[mesh.tail_vertex(he)]
+        ).unit()
+        ze[geom.edge_indices()[e]] = Vector2(d.dot(u), d.dot(n.cross(u)))
+    var le = real_to_complex(
+        geom.crouzeix_raviart_connection_laplacian() @ complex_to_real(ze)
+    )
+    for i in range(len(le)):
+        assert_true(le[i].norm() < 1e-12, String("edge ", i, " ", le[i].norm()))
 
 
 def _orthonormal(n: Vector3, b: TangentBasis) raises:

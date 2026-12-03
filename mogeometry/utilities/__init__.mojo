@@ -3,7 +3,8 @@ Utilities (`mogeometry.utilities`)
 ==================================
 Small vectors (`Vector2`, `Vector3`), quaternions, elementary geometry,
 disjoint sets, nearest neighbors, and the element handles and data
-containers that meshes share: geometry-central's `utilities/`.
+containers that meshes share: geometry-central's `utilities/`; and
+complex systems in real form (`ComplexTriplets`), from its `numerical/`.
 """
 
 from mogeometry.utilities.disjoint_sets import DisjointSets, MarkedDisjointSets
@@ -31,6 +32,11 @@ from mogeometry.utilities.elementary_geometry import (
     tet_fourth_point,
     triangle_area,
     triangle_is_valid,
+)
+from mogeometry.utilities.linear_algebra_utilities import (
+    ComplexTriplets,
+    complex_to_real,
+    real_to_complex,
 )
 from mogeometry.utilities.mesh_data import MeshData
 from mogeometry.utilities.ply import PlyMesh, read_ply

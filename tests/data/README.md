@@ -77,9 +77,12 @@ quantity geometry-central's `VertexPositionGeometry` computes on it
 the values on the live elements in mesh order, as bit patterns, NAME
 being the Mojo accessor's name. Operators (`m GEOM.NAME STRIDE ROWS COLS N
 ...`) are their stored entries, row by row, each as row, column, and
-value. On bob_small only every fifth element
-(STRIDE), or every fifth row of an operator, is written, to keep the file near 1.3 MB; the quantities are
-still computed in full. The meshes are generated (a tetrahedron, a wavy
+value; complex operators (the connection Laplacians, `c vpg.NAME ...`,
+written for the `VertexPositionGeometry` only) the same with a real and
+an imaginary part per entry, which the test expands to the real form
+mogeometry stores. On bob_small only every fifth element (STRIDE), or
+every fifth row of an operator, is written, to keep the file under
+2 MB; the quantities are still computed in full. The meshes are generated (a tetrahedron, a wavy
 grid, a torus, an open tube, a quad grid) or `tests/meshes/bob_small.ply`,
 plain and after splits, flips, and collapses. The driver's header gives
 the layout.

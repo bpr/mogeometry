@@ -12,10 +12,13 @@ Intrinsic geometry (`mogeometry.surface.intrinsic_geometry_interface`)
 The quantities a surface's metric determines: edge lengths, face areas,
 vertex dual areas, corner angles, angle sums and scaled angles, Gaussian
 curvatures, cotan weights, length scales, the tangent-space vectors and
-transport, the cotan Laplacian and mass matrices, and the DEC operators
-(`d0`, `d1`, the Hodge stars; molina
-`CSRMatrix`es, rows and columns by the dense `vertex_indices()` or
-`face_indices()`). `IntrinsicGeometry` is the trait (geometry-central's
+transport, the cotan Laplacian and mass matrices, the DEC operators
+(`d0`, `d1`, the Hodge stars), the connection Laplacians, and the
+Crouzeix-Raviart operators (molina `CSRMatrix`es, rows and columns by the
+dense `vertex_indices()`, `edge_indices()`, or `face_indices()`; the
+connection Laplacians, complex in geometry-central, in real form, two
+rows and columns per element: see
+`mogeometry.utilities.linear_algebra_utilities`). `IntrinsicGeometry` is the trait (geometry-central's
 `IntrinsicGeometryInterface`); `EdgeLengthGeometry` and
 `VertexPositionGeometry` realize it.
 
@@ -24,9 +27,7 @@ Each quantity is also a function of the quantities it is computed from
 formulas and order of operations. Faces must be triangles; the functions
 raise otherwise (geometry-central's `GC_SAFETY_ASSERT`).
 
-Differences from geometry-central: see `base_geometry_interface`. The
-connection Laplacians and the Crouzeix-Raviart operators are not ported
-yet.
+Differences from geometry-central: see `base_geometry_interface`.
 """
 
 from std.math import acos, sqrt
@@ -51,6 +52,7 @@ from mogeometry.surface.halfedge_element_types import (
     VertexData,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
+from mogeometry.utilities.linear_algebra_utilities import ComplexTriplets
 from mogeometry.utilities.utilities import PI, clamp
 from mogeometry.utilities.vector2 import Vector2
 
@@ -733,6 +735,238 @@ def compute_dec_operators(
     )
 
 
+def compute_vertex_connection_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    vertex_indices: VertexData[Int],
+    edge_cotan_weights: EdgeData[Float64],
+    transport_vectors_along_halfedge: HalfedgeData[Vector2],
+) raises -> CSRMatrix:
+    """The connection Laplacian on vertex tangent vectors, in real form:
+    the complex `n_vertices x n_vertices` matrix with the cotan weight `w`
+    of each edge `ij` added to `(i, i)` and `(j, j)`, and `-w r` at
+    `(i, j)`, where `r` is the transport from `j`'s tangent space to `i`'s
+    (along the halfedge `ji`). It is Hermitian positive semidefinite
+    (where the weights are positive); its real form, `2 n_vertices`
+    square, is symmetric.
+
+    Args:
+        mesh: The mesh.
+        vertex_indices: A dense index for each vertex.
+        edge_cotan_weights: The cotan weight of each edge.
+        transport_vectors_along_halfedge: The rotation from each
+            halfedge's tail's tangent space to its tip's.
+
+    Returns:
+        The Laplacian in real form (`ComplexTriplets.to_real`).
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does (an index out of range).
+    """
+    var t = ComplexTriplets(capacity=2 * mesh.n_halfedges())
+    for he in mesh.halfedges():
+        var i_tail = vertex_indices[mesh.vertex(he)]
+        var i_tip = vertex_indices[mesh.vertex(mesh.next(he))]
+        var w = edge_cotan_weights[mesh.edge(he)]
+        var rot = transport_vectors_along_halfedge[mesh.twin(he)]
+        t.add(i_tail, i_tail, w)
+        t.add(i_tail, i_tip, rot * -w)
+    var n = mesh.n_vertices()
+    return t.to_real(n, n)
+
+
+def compute_face_connection_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    face_indices: FaceData[Int],
+    transport_vectors_across_halfedge: HalfedgeData[Vector2],
+) raises -> CSRMatrix:
+    """The connection Laplacian on face tangent vectors, in real form: the
+    complex `n_faces x n_faces` matrix with, for each face `i`, its number
+    of interior neighbors at `(i, i)` and `-r` at `(i, j)` for each
+    neighbor `j`, where `r` is the transport from `j`'s tangent space to
+    `i`'s. Every weight is 1, as in geometry-central (whose code marks
+    them as still to be worked out).
+
+    Args:
+        mesh: The mesh.
+        face_indices: A dense index for each face.
+        transport_vectors_across_halfedge: The rotation from each
+            halfedge's face's tangent space to its twin's face's.
+
+    Returns:
+        The Laplacian in real form (`ComplexTriplets.to_real`).
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does (an index out of range).
+    """
+    var t = ComplexTriplets(capacity=4 * mesh.n_faces())
+    for f in mesh.faces():
+        var i = face_indices[f]
+        var weight_sum = 0.0
+        for he in mesh.adjacent_halfedges(f):
+            var twin = mesh.twin(he)
+            if not mesh.is_interior(twin):
+                continue
+            var j = face_indices[mesh.face(twin)]
+            var rot = transport_vectors_across_halfedge[twin]
+            var weight = 1.0
+            t.add(i, j, rot * -weight)
+            weight_sum += weight
+        t.add(i, i, weight_sum)
+    var n = mesh.n_faces()
+    return t.to_real(n, n)
+
+
+def compute_crouzeix_raviart_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    edge_indices: EdgeData[Int],
+    halfedge_cotan_weights: HalfedgeData[Float64],
+) raises -> CSRMatrix:
+    """The Laplacian of Crouzeix-Raviart (nonconforming, edge-midpoint)
+    elements, `n_edges x n_edges`: in each triangle, for the two edges
+    beside the corner opposite halfedge `h` (`next(h)` and
+    `next(next(h))`), `-4 w` at the pair and `4 w` added to each diagonal,
+    with `w` the halfedge cotan weight of `h` (half the cotangent of the
+    angle between them). Positive semidefinite, as the cotan Laplacian.
+
+    Args:
+        mesh: The mesh (triangles).
+        edge_indices: A dense index for each edge.
+        halfedge_cotan_weights: The cotan weight of each halfedge.
+
+    Returns:
+        The Laplacian.
+
+    Raises:
+        If a face is not a triangle, or molina's `CSRMatrix.from_coo`
+        raises.
+    """
+    var m = 4 * mesh.n_interior_halfedges()
+    var rows = List[Int](capacity=m)
+    var cols = List[Int](capacity=m)
+    var vals = List[Float64](capacity=m)
+    for f in mesh.faces():
+        for he in mesh.adjacent_halfedges(f):
+            var he_a = mesh.next(he)
+            var he_b = mesh.next(he_a)
+            if mesh.next(he_b) != he:
+                raise _triangles_only("compute_crouzeix_raviart_laplacian")
+            var i = edge_indices[mesh.edge(he_a)]
+            var j = edge_indices[mesh.edge(he_b)]
+            var w = 4.0 * halfedge_cotan_weights[he]
+            rows.append(i)
+            cols.append(j)
+            vals.append(-w)
+            rows.append(j)
+            cols.append(i)
+            vals.append(-w)
+            rows.append(i)
+            cols.append(i)
+            vals.append(w)
+            rows.append(j)
+            cols.append(j)
+            vals.append(w)
+    var n = mesh.n_edges()
+    return CSRMatrix.from_coo(n, n, rows, cols, vals)
+
+
+def compute_crouzeix_raviart_mass_matrix(
+    mesh: ManifoldSurfaceMesh,
+    edge_indices: EdgeData[Int],
+    face_areas: FaceData[Float64],
+) raises -> CSRMatrix:
+    """The lumped mass matrix of Crouzeix-Raviart elements: the diagonal
+    `n_edges x n_edges` matrix of a third of the area of each edge's
+    faces (one or two).
+
+    Args:
+        mesh: The mesh.
+        edge_indices: A dense index for each edge.
+        face_areas: The area of each face.
+
+    Returns:
+        The mass matrix.
+
+    Raises:
+        If molina's `CSRMatrix.from_coo` does (an index out of range).
+    """
+    var m = 2 * mesh.n_edges()
+    var rows = List[Int](capacity=m)
+    var vals = List[Float64](capacity=m)
+    for e in mesh.edges():
+        var i = edge_indices[e]
+        for f in mesh.adjacent_faces(e):
+            rows.append(i)
+            vals.append(face_areas[f] / 3.0)
+    var n = mesh.n_edges()
+    return CSRMatrix.from_coo(n, n, rows, rows, vals)
+
+
+def compute_crouzeix_raviart_connection_laplacian(
+    mesh: ManifoldSurfaceMesh,
+    edge_indices: EdgeData[Int],
+    halfedge_cotan_weights: HalfedgeData[Float64],
+    face_areas: FaceData[Float64],
+    edge_lengths: EdgeData[Float64],
+) raises -> CSRMatrix:
+    """The connection Laplacian of Crouzeix-Raviart elements, on tangent
+    vectors at edge midpoints, in real form: as
+    `compute_crouzeix_raviart_laplacian`, with the off-diagonal entry of
+    each pair of edges `i`, `j` in a triangle multiplied by the rotation
+    between their tangent spaces, `s (-cos t + i sin t)` (`t` the angle
+    between the edges, `s` -1 where their halfedges point opposite ways
+    around the face), and its conjugate at `(j, i)`. Hermitian; its real
+    form, `2 n_edges` square, is symmetric.
+
+    This is geometry-central's `crouzeixRaviartConnectionLaplacian`, the
+    complex version; its signed heat method builds a real one in another
+    layout.
+
+    Args:
+        mesh: The mesh (triangles).
+        edge_indices: A dense index for each edge.
+        halfedge_cotan_weights: The cotan weight of each halfedge.
+        face_areas: The area of each face.
+        edge_lengths: The length of each edge.
+
+    Returns:
+        The Laplacian in real form (`ComplexTriplets.to_real`).
+
+    Raises:
+        If a face is not a triangle, or molina's `CSRMatrix.from_coo`
+        raises.
+    """
+    var t = ComplexTriplets(capacity=4 * mesh.n_interior_halfedges())
+    for f in mesh.faces():
+        for he in mesh.adjacent_halfedges(f):
+            var he_a = mesh.next(he)
+            var he_b = mesh.next(he_a)
+            if mesh.next(he_b) != he:
+                raise _triangles_only(
+                    "compute_crouzeix_raviart_connection_laplacian"
+                )
+            var i = edge_indices[mesh.edge(he_a)]
+            var j = edge_indices[mesh.edge(he_b)]
+            var w = 4.0 * halfedge_cotan_weights[he]
+            var s = (
+                1.0 if mesh.orientation(he_a)
+                == mesh.orientation(he_b) else -1.0
+            )
+            var l_opp = edge_lengths[mesh.edge(he)]
+            var l_a = edge_lengths[mesh.edge(he_b)]
+            var l_b = edge_lengths[mesh.edge(he_a)]
+            var cos_theta = (l_a * l_a + l_b * l_b - l_opp * l_opp) / (
+                2.0 * l_a * l_b
+            )
+            var sin_theta = 2.0 * face_areas[f] / (l_a * l_b)
+            var rot = Vector2(-cos_theta, sin_theta)
+            t.add(i, i, w)
+            t.add(j, j, w)
+            t.add(i, j, rot * -w * s)
+            t.add(j, i, rot.conj() * -w * s)
+    var n = mesh.n_edges()
+    return t.to_real(n, n)
+
+
 def intrinsic_dependencies(q: Int) -> UInt64:
     """What each intrinsic quantity is computed from, as geometry-central
     computes it from edge lengths (realizations may override).
@@ -788,6 +1022,25 @@ def intrinsic_dependencies(q: Int) -> UInt64:
             Q.VERTEX_DUAL_AREAS,
             Q.EDGE_COTAN_WEIGHTS,
             Q.FACE_AREAS,
+        )
+    if q == Q.VERTEX_CONNECTION_LAPLACIAN:
+        return depends(
+            Q.VERTEX_INDICES,
+            Q.EDGE_COTAN_WEIGHTS,
+            Q.TRANSPORT_VECTORS_ALONG_HALFEDGE,
+        )
+    if q == Q.FACE_CONNECTION_LAPLACIAN:
+        return depends(Q.FACE_INDICES, Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE)
+    if q == Q.CROUZEIX_RAVIART_LAPLACIAN:
+        return depends(Q.EDGE_INDICES, Q.HALFEDGE_COTAN_WEIGHTS)
+    if q == Q.CROUZEIX_RAVIART_MASS_MATRIX:
+        return depends(Q.EDGE_INDICES, Q.FACE_AREAS)
+    if q == Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+        return depends(
+            Q.EDGE_INDICES,
+            Q.HALFEDGE_COTAN_WEIGHTS,
+            Q.FACE_AREAS,
+            Q.EDGE_LENGTHS,
         )
     return base_dependencies(q)
 
@@ -941,6 +1194,44 @@ trait IntrinsicGeometry(BaseGeometry):
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().dec_operators = r^
+        elif q == Q.VERTEX_CONNECTION_LAPLACIAN:
+            var r = compute_vertex_connection_laplacian(
+                self.mesh(),
+                self._cache().vertex_indices.unsafe_value(),
+                self._cache().edge_cotan_weights.unsafe_value(),
+                self._cache().transport_vectors_along_halfedge.unsafe_value(),
+            )
+            self._cache().vertex_connection_laplacian = r^
+        elif q == Q.FACE_CONNECTION_LAPLACIAN:
+            var r = compute_face_connection_laplacian(
+                self.mesh(),
+                self._cache().face_indices.unsafe_value(),
+                self._cache().transport_vectors_across_halfedge.unsafe_value(),
+            )
+            self._cache().face_connection_laplacian = r^
+        elif q == Q.CROUZEIX_RAVIART_LAPLACIAN:
+            var r = compute_crouzeix_raviart_laplacian(
+                self.mesh(),
+                self._cache().edge_indices.unsafe_value(),
+                self._cache().halfedge_cotan_weights.unsafe_value(),
+            )
+            self._cache().crouzeix_raviart_laplacian = r^
+        elif q == Q.CROUZEIX_RAVIART_MASS_MATRIX:
+            var r = compute_crouzeix_raviart_mass_matrix(
+                self.mesh(),
+                self._cache().edge_indices.unsafe_value(),
+                self._cache().face_areas.unsafe_value(),
+            )
+            self._cache().crouzeix_raviart_mass_matrix = r^
+        elif q == Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+            var r = compute_crouzeix_raviart_connection_laplacian(
+                self.mesh(),
+                self._cache().edge_indices.unsafe_value(),
+                self._cache().halfedge_cotan_weights.unsafe_value(),
+                self._cache().face_areas.unsafe_value(),
+                self._cache().edge_lengths.unsafe_value(),
+            )
+            self._cache().crouzeix_raviart_connection_laplacian = r^
         else:
             self._compute_base[q]()
 
@@ -1350,3 +1641,88 @@ trait IntrinsicGeometry(BaseGeometry):
         """
         self._check[Quantity.DEC_OPERATORS]()
         return widen[o](self._cache().dec_operators.unsafe_value().d1)
+
+    def vertex_connection_laplacian[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The connection Laplacian on vertex tangent vectors, in real
+        form: rows and columns `2i` (real part) and `2i + 1` (imaginary
+        part) for the vertex of index `i`
+        (`Quantity.VERTEX_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.VERTEX_CONNECTION_LAPLACIAN]()
+        return widen[o](
+            self._cache().vertex_connection_laplacian.unsafe_value()
+        )
+
+    def face_connection_laplacian[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The connection Laplacian on face tangent vectors, in real form:
+        rows and columns `2i` and `2i + 1` for the face of index `i`
+        (`Quantity.FACE_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.FACE_CONNECTION_LAPLACIAN]()
+        return widen[o](self._cache().face_connection_laplacian.unsafe_value())
+
+    def crouzeix_raviart_laplacian[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The Crouzeix-Raviart Laplacian, rows and columns by
+        `edge_indices()` (`Quantity.CROUZEIX_RAVIART_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.CROUZEIX_RAVIART_LAPLACIAN]()
+        return widen[o](self._cache().crouzeix_raviart_laplacian.unsafe_value())
+
+    def crouzeix_raviart_mass_matrix[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The Crouzeix-Raviart (lumped) mass matrix, rows and columns by
+        `edge_indices()` (`Quantity.CROUZEIX_RAVIART_MASS_MATRIX`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.CROUZEIX_RAVIART_MASS_MATRIX]()
+        return widen[o](
+            self._cache().crouzeix_raviart_mass_matrix.unsafe_value()
+        )
+
+    def crouzeix_raviart_connection_laplacian[
+        o: ImmOrigin
+    ](ref[o] self) -> ref[o] CSRMatrix:
+        """The Crouzeix-Raviart connection Laplacian, in real form: rows
+        and columns `2i` and `2i + 1` for the edge of index `i`
+        (`Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            o: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
+        return widen[o](
+            self._cache().crouzeix_raviart_connection_laplacian.unsafe_value()
+        )

@@ -63,9 +63,11 @@ library is about 40,000 lines of C++.
    entry for entry geometry-central's (molina's `from_coo` sums
    duplicates in insertion order, as Eigen's `setFromTriplets` does);
    the DEC operators (`d0`, `d1`, the Hodge stars and their inverses),
-   also checked against MojoDEC's.
-   *Next:* the connection Laplacians (the complex-matrix question
-   below), Crouzeix-Raviart, and the polygon operators; then
+   also checked against MojoDEC's; the vertex and face connection
+   Laplacians in real form (Complex operators, below), and the
+   Crouzeix-Raviart Laplacian, mass matrix, and connection Laplacian.
+   *Next:* the polygon operators (`simplePolygon*` in
+   `embedded_geometry_interface`, with dense per-face matrices); then
    `MutationManager`.
 4. **Algorithms on fixed meshes**: heat method distance, vector heat
    method, signed heat method, direction fields, fast marching, exact
@@ -83,11 +85,39 @@ library is about 40,000 lines of C++.
 
 `numerical/` (Eigen and SuiteSparse wrappers) is not ported: its users
 call molina's `CSRMatrix`, `SparseLDLT`/`SparseCholesky`, `cg`,
-`minres`, and `eigsh`. Complex-valued systems (the connection
-Laplacians, direction fields, the vector heat method) need complex
-sparse matrices or their real 2n x 2n form; geometry-central uses
-`std::complex<double>`. Decide when layer 3 needs it: the real form
-works with molina as it is.
+`minres`, and `eigsh`.
+
+**Complex operators** (*decided*: the real form). geometry-central
+builds the connection Laplacians, and solves the direction fields and
+the vector heat method, with `std::complex<double>` matrices. Here they
+are real `CSRMatrix`es of twice the size, in the layout of
+geometry-central's own `complexToReal`: an entry `a + ib` at `(i, j)`
+is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1` and columns
+`2j, 2j + 1`, and a complex vector is `(re0, im0, re1, im1, ...)`.
+
+- A Hermitian matrix becomes a symmetric one, and a Hermitian positive
+  definite one a symmetric positive definite one, so `SparseCholesky`,
+  `cg`, `minres`, and `eigsh` work as they are. Each eigenvalue appears
+  twice (`z` and `iz` are both eigenvectors), and `eigsh` returns some
+  vector of that plane: harmless, since a complex eigenvector's phase is
+  arbitrary anyway.
+- The alternative, complex scalars in molina (a complex `CSRMatrix`,
+  complex LDLT and Cholesky, a complex Lanczos), is a large port for
+  three algorithms. The real form costs memory: four stored entries
+  (and indices) per complex one instead of one. The arithmetic is the
+  same (a complex multiply is four real ones), and a 2x2 block structure
+  suits molina's supernodal factorization.
+- `ComplexTriplets` (`mogeometry/utilities/linear_algebra_utilities`)
+  collects complex triplets as geometry-central does and builds the
+  real matrix; each complex triplet becomes four real ones, summed in
+  insertion order, so every entry matches `complexToReal` of
+  geometry-central's matrix. `complex_to_real` and `real_to_complex`
+  convert vectors (`List[Vector2]`, as geometry-central uses `Vector2`
+  for complex numbers).
+- The reference data stores `complexToReal` of each complex matrix, so
+  the tests compare real matrices as for the other operators.
+- The signed heat method builds its own real matrices in another layout
+  (all real parts, then all imaginary ones); it keeps that layout.
 
 ## Performance experiments
 

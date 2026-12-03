@@ -56,8 +56,10 @@ Differences from geometry-central:
 - The DEC operators come as one quantity, `Quantity.DEC_OPERATORS`
   (geometry-central's `requireDECOperators()`), read through
   `dec_operators()` or one by one (`d0()`, `hodge1_inverse()`, ...).
-- Not ported yet: the connection Laplacians, the Crouzeix-Raviart
-  operators, and the polygon operators.
+- The complex operators (the connection Laplacians) are real
+  `CSRMatrix`es of twice the size, in the layout of geometry-central's
+  `complexToReal` (`mogeometry.utilities.linear_algebra_utilities`).
+- Not ported yet: the polygon operators.
 """
 
 from std.collections import Optional
@@ -184,8 +186,18 @@ struct Quantity:
     """`face_galerkin_mass_matrix()`."""
     comptime DEC_OPERATORS = 40
     """`dec_operators()` (`d0()`, `hodge1()`, ...)."""
+    comptime VERTEX_CONNECTION_LAPLACIAN = 41
+    """`vertex_connection_laplacian()`."""
+    comptime FACE_CONNECTION_LAPLACIAN = 42
+    """`face_connection_laplacian()`."""
+    comptime CROUZEIX_RAVIART_LAPLACIAN = 43
+    """`crouzeix_raviart_laplacian()`."""
+    comptime CROUZEIX_RAVIART_MASS_MATRIX = 44
+    """`crouzeix_raviart_mass_matrix()`."""
+    comptime CROUZEIX_RAVIART_CONNECTION_LAPLACIAN = 45
+    """`crouzeix_raviart_connection_laplacian()`."""
 
-    comptime COUNT = 41
+    comptime COUNT = 46
     """The number of quantities (they fit in a `UInt64` bit mask)."""
 
     @staticmethod
@@ -260,6 +272,11 @@ struct Quantity:
             "vertex_galerkin_mass_matrix",
             "face_galerkin_mass_matrix",
             "dec_operators",
+            "vertex_connection_laplacian",
+            "face_connection_laplacian",
+            "crouzeix_raviart_laplacian",
+            "crouzeix_raviart_mass_matrix",
+            "crouzeix_raviart_connection_laplacian",
         ]
         comptime for i in range(len(names)):
             if q == i:
@@ -468,6 +485,16 @@ struct GeometryCache(Copyable, Movable):
     """`Quantity.FACE_GALERKIN_MASS_MATRIX`."""
     var dec_operators: Optional[DECOperators]
     """`Quantity.DEC_OPERATORS`."""
+    var vertex_connection_laplacian: Optional[CSRMatrix]
+    """`Quantity.VERTEX_CONNECTION_LAPLACIAN`."""
+    var face_connection_laplacian: Optional[CSRMatrix]
+    """`Quantity.FACE_CONNECTION_LAPLACIAN`."""
+    var crouzeix_raviart_laplacian: Optional[CSRMatrix]
+    """`Quantity.CROUZEIX_RAVIART_LAPLACIAN`."""
+    var crouzeix_raviart_mass_matrix: Optional[CSRMatrix]
+    """`Quantity.CROUZEIX_RAVIART_MASS_MATRIX`."""
+    var crouzeix_raviart_connection_laplacian: Optional[CSRMatrix]
+    """`Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN`."""
 
     def __init__(out self, tick: Int):
         """An empty cache.
@@ -520,6 +547,11 @@ struct GeometryCache(Copyable, Movable):
         self.vertex_galerkin_mass_matrix = None
         self.face_galerkin_mass_matrix = None
         self.dec_operators = None
+        self.vertex_connection_laplacian = None
+        self.face_connection_laplacian = None
+        self.crouzeix_raviart_laplacian = None
+        self.crouzeix_raviart_mass_matrix = None
+        self.crouzeix_raviart_connection_laplacian = None
 
     def has(self, q: Int) -> Bool:
         """Whether a quantity is stored.
@@ -621,6 +653,16 @@ struct GeometryCache(Copyable, Movable):
             self.face_galerkin_mass_matrix = None
         elif q == Quantity.DEC_OPERATORS:
             self.dec_operators = None
+        elif q == Quantity.VERTEX_CONNECTION_LAPLACIAN:
+            self.vertex_connection_laplacian = None
+        elif q == Quantity.FACE_CONNECTION_LAPLACIAN:
+            self.face_connection_laplacian = None
+        elif q == Quantity.CROUZEIX_RAVIART_LAPLACIAN:
+            self.crouzeix_raviart_laplacian = None
+        elif q == Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
+            self.crouzeix_raviart_mass_matrix = None
+        elif q == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+            self.crouzeix_raviart_connection_laplacian = None
 
 
 @always_inline

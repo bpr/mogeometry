@@ -14,6 +14,7 @@
 //   collapse E                        edge E; collapse edge E)
 //   q GEOM.NAME STRIDE N X0 X1 ...   (a quantity, see below)
 //   m GEOM.NAME STRIDE ROWS COLS N R0 C0 X0 R1 C1 X1 ...  (an operator)
+//   c GEOM.NAME STRIDE ROWS COLS N R0 C0 RE0 IM0 ...      (a complex one)
 //   end
 //
 // GEOM is `vpg` (the VertexPositionGeometry) or `elg` (an
@@ -29,7 +30,10 @@
 // INVALID_IND as -1. An operator (a sparse matrix) is written as its
 // stored entries, row by row and by column within a row, each as its row,
 // its column (decimal), and its value; only rows divisible by STRIDE are
-// written. Every double is written as its bit pattern (a decimal int64),
+// written. A complex operator (the connection Laplacians) is written the
+// same way with two values per entry, its real and imaginary parts (the
+// Mojo test checks its real form against them, which would take twice as
+// much room). Every double is written as its bit pattern (a decimal int64),
 // so the values are exactly geometry-central's.
 
 #include "geometrycentral/surface/edge_length_geometry.h"
@@ -38,6 +42,7 @@
 #include "geometrycentral/surface/vertex_position_geometry.h"
 
 #include <array>
+#include <complex>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +103,23 @@ static void emitMatrix(const std::string& name, const Eigen::SparseMatrix<double
   std::printf("\n");
 }
 
+static void emitComplexMatrix(const std::string& name, const Eigen::SparseMatrix<std::complex<double>>& A) {
+  Eigen::SparseMatrix<std::complex<double>, Eigen::RowMajor> R = A;
+  std::vector<long long> rows, cols;
+  std::vector<std::complex<double>> xs;
+  for (long r = 0; r < R.outerSize(); r += STRIDE)
+    for (Eigen::SparseMatrix<std::complex<double>, Eigen::RowMajor>::InnerIterator it(R, r); it; ++it) {
+      rows.push_back(r), cols.push_back(it.col()), xs.push_back(it.value());
+    }
+  std::printf("c %s %zu %ld %ld %zu", name.c_str(), STRIDE, (long)R.rows(), (long)R.cols(), xs.size());
+  for (size_t k = 0; k < xs.size(); k++) {
+    std::printf(" %lld %lld", rows[k], cols[k]);
+    putBits(xs[k].real());
+    putBits(xs[k].imag());
+  }
+  std::printf("\n");
+}
+
 // Require a quantity and write it: Q(geometry, prefix, "mojo_name", GcName, gcField, range)
 #define Q(G, P, NAME, REQ, FIELD, RANGE)                                                                               \
   do {                                                                                                                 \
@@ -114,6 +136,12 @@ static void emitMatrix(const std::string& name, const Eigen::SparseMatrix<double
   do {                                                                                                                 \
     (G).require##REQ();                                                                                                \
     emitMatrix(std::string(P) + "." + NAME, (G).FIELD);                                                                \
+  } while (0)
+
+#define MC(G, P, NAME, REQ, FIELD)                                                                                     \
+  do {                                                                                                                 \
+    (G).require##REQ();                                                                                                \
+    emitComplexMatrix(std::string(P) + "." + NAME, (G).FIELD);                                                         \
   } while (0)
 
 // The quantities defined on any polygon mesh (on either geometry).
@@ -161,6 +189,18 @@ static void emitTriangleIntrinsic(G& g, const char* p, ManifoldSurfaceMesh& mesh
   M(g, p, "hodge2_inverse", DECOperators, hodge2Inverse);
   M(g, p, "d0", DECOperators, d0);
   M(g, p, "d1", DECOperators, d1);
+  M(g, p, "crouzeix_raviart_laplacian", CrouzeixRaviartLaplacian, crouzeixRaviartLaplacian);
+  M(g, p, "crouzeix_raviart_mass_matrix", CrouzeixRaviartMassMatrix, crouzeixRaviartMassMatrix);
+}
+
+// The complex operators, on the vpg only: the elg computes them with the same
+// code from its own inputs, which are compared above, and they would take a
+// third of the file.
+static void emitComplexOperators(VertexPositionGeometry& g, const char* p) {
+  MC(g, p, "vertex_connection_laplacian", VertexConnectionLaplacian, vertexConnectionLaplacian);
+  MC(g, p, "face_connection_laplacian", FaceConnectionLaplacian, faceConnectionLaplacian);
+  MC(g, p, "crouzeix_raviart_connection_laplacian", CrouzeixRaviartConnectionLaplacian,
+     crouzeixRaviartConnectionLaplacian);
 }
 
 static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh& mesh, bool triangles) {
@@ -172,6 +212,7 @@ static void emitPositionGeometry(VertexPositionGeometry& g, ManifoldSurfaceMesh&
   Q(g, p, "edge_dihedral_angles", EdgeDihedralAngles, edgeDihedralAngles, mesh.edges());
   if (triangles) {
     emitTriangleIntrinsic(g, p, mesh);
+    emitComplexOperators(g, p);
   } else {
     // On polygons: areas, angles, and what they give (geometry-central does
     // not check for triangles here)
