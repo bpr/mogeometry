@@ -39,7 +39,8 @@ meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
 the heat method distance, the vector heat method, direction fields,
 and the signed heat method (with `BarycentricVector`), geodesic
 tracing (`trace_geodesic`), the fast marching method
-(`fmm_distance`), and exact geodesics (`GeodesicAlgorithmExact`, MMP).
+(`fmm_distance`), and exact geodesics (`GeodesicAlgorithmExact`, MMP;
+`vertex_geodesic_distance_within_radius`, by unfolding).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -610,6 +611,17 @@ Record each decision here, with its reason, when it is made.
   maps, and gradients on a flat grid; paths around a reflex boundary
   corner; through a flat saddle; a cube's corners; a flat torus from
   edge lengths; several sources; stopping at a distance or a point.
+- Within-radius reference data (`tests/data/exact_polyhedral_geodesics/`)
+  is `vertex_geodesic_distance_within_radius` from two or three centers
+  at four radii (0.7 to 5 mean edge lengths) on the exact geodesics
+  meshes, and on the wavy grid scaled by 1e-3 and 1e6. The same vertices
+  must come back (but for any within 64 roundoffs of the radius), their
+  distances within 64 roundoffs of the radius (observed 4.4) of
+  geometry-central's and of MMP's (observed 5.2). The port's line-side
+  tolerance is scale invariant (geometry-central's is not: the module's
+  doc string); a test checks that scaling bob by 1e-6 or 1e6 scales the
+  distances. Exact answers: a flat grid at three scales, a cube's
+  corners, a flat torus from edge lengths, around an L's reflex corner.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

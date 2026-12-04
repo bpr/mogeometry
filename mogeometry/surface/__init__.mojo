@@ -104,6 +104,9 @@ from mogeometry.surface.exact_geodesics import (
     TraceBackResult,
     exact_geodesic_distance,
 )
+from mogeometry.surface.exact_polyhedral_geodesics import (
+    vertex_geodesic_distance_within_radius,
+)
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,
     fmm_distance,

@@ -18,6 +18,7 @@ each with the C++ driver that wrote it:
 | `trace_geodesic/` | `trace_geodesic/reference.cpp` | `tests/test_trace_geodesic.mojo` |
 | `fast_marching/` | `fast_marching/reference.cpp` | `tests/test_fast_marching.mojo` |
 | `exact_geodesics/` | `exact_geodesics/reference.cpp` | `tests/test_exact_geodesics.mojo` |
+| `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -205,6 +206,14 @@ map is flagged `dup` where geometry-central's path ends with the source
 twice, a rounding error apart, so that its direction is that of an empty
 segment. A last query stops at two points, and only their distances are
 written.
+
+`exact_polyhedral_geodesics/reference.txt` holds, for the same five
+meshes and the wavy grid scaled by 1e-3 and by 1e6,
+`vertexGeodesicDistanceWithinRadius` from the same two deep vertices
+(and a boundary vertex where there is a boundary) at radii of 0.7, 1.5,
+3, and 5 mean edge lengths: the vertices within the radius and their
+distances. Its line-side tolerance is not scale invariant: on the grid
+scaled by 1e-6 it ran out of memory, so the driver scales by 1e-3.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

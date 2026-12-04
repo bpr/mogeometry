@@ -97,9 +97,10 @@ library is about 40,000 lines of C++.
    of most curves), and exact geodesics (`GeodesicAlgorithmExact`, MMP:
    distance, closest sources, traced paths, log maps, and gradients at
    any point; geometry-central's maximum distance, which never stopped
-   it, and its log map at edge sources fixed).
-   *Next:* the polyhedral geodesics within a radius
-   (`exact_polyhedral_geodesics`, small), then parameterization (BFF).
+   it, and its log map at edge sources fixed), and the geodesic distance
+   within a radius by unfolding (`vertex_geodesic_distance_within_radius`;
+   its line-side tolerance made scale invariant).
+   *Next:* parameterization (BFF).
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

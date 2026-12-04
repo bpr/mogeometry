@@ -24,7 +24,8 @@ operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
 mollification and Delaunay flips, the heat method distance, the vector
 heat method, direction fields, the signed heat method, geodesic
-tracing, the fast marching method, and exact geodesics (MMP).
+tracing, the fast marching method, and exact geodesics (MMP, and within
+a radius by unfolding).
 `docs/plan.md` gives the order of the rest.
 """
 
@@ -61,6 +62,7 @@ from mogeometry.surface import (
     GeodesicAlgorithmExact,
     TraceBackResult,
     exact_geodesic_distance,
+    vertex_geodesic_distance_within_radius,
     IntrinsicGeometry,
     LevelSetConstraint,
     LogMapStrategy,
