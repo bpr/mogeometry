@@ -571,21 +571,25 @@ Record each decision here, with its reason, when it is made.
   answers: straight traces in a plane (to 1e-14), a flat torus period,
   the boundary, barriers, the iteration limit, the angle scaling at a
   corner.
-- Fast marching reference data (`tests/data/fast_marching/`) is 18 to
-  20 queries per mesh: unsigned distance from vertices, edge points,
+- Fast marching reference data (`tests/data/fast_marching/`) is 19 to
+  21 queries per mesh: unsigned distance from vertices, edge points,
   and face points, with initial distances; signed distance to closed
-  curves along edges and through faces, both ways round, and to the
-  boundary loop; both overloads. The front is libstdc++'s heap, so it
-  pops in geometry-central's order and results agree within 128
-  roundoffs of the query's largest value (observed 26). geometry-central's
-  signed results are often wrong, and the port keeps its algorithm (the
-  module doc string says when); the one query where they differ (a loop
-  of edge points, through geometry-central's `BarycentricVector` sign
-  error) is checked by its signs. Exact answers: on flat grids the
-  distance along grid lines, the convergence to Euclidean distance from
-  above, initial distances as a shift, edge and face sources, a
-  counterclockwise square (signed, exact inside); a flat torus from edge
-  lengths.
+  curves along edges and through faces, both ways round, two rings, and
+  the boundary loop; both overloads. Unsigned results follow
+  geometry-central's algorithm (the front is libstdc++'s heap, so it
+  pops in the same order) and agree within 128 roundoffs of the query's
+  largest value (observed 26). Signed distance does not: geometry-central's
+  is wrong in 20 of the 36 signed queries (vertices on the wrong side),
+  so the port replaces its sign rule, front order, negative-side update,
+  and cross-sign updates (`fast_marching_method`'s doc string). The test
+  checks every vertex's side in every signed query, and compares values
+  with geometry-central's on the positive side where its signs are all
+  right. Exact answers: on flat grids the distance along grid lines, the
+  convergence to Euclidean distance from above, initial distances as a
+  shift, edge and face sources, a square both ways round (exact inside);
+  loops through faces around regions on a grid, bob, and spot (every
+  vertex on its side; reversed, exactly negated); a loop around a torus's
+  tube; a flat torus from edge lengths.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

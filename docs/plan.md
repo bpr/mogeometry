@@ -92,8 +92,9 @@ library is about 40,000 lines of C++.
    `BarycentricVector`; its singular Poisson and level-set systems
    grounded), and geodesic tracing (`trace_geodesic`,
    `trim_trace_result`, the barycentric coordinate helpers), and the
-   fast marching method (`fmm_distance`; geometry-central's signed
-   variant, with its limits).
+   fast marching method (`fmm_distance`; signed distance with a new
+   sign rule, since geometry-central's puts vertices on the wrong side
+   of most curves).
    *Next:* exact geodesics (MMP).
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.

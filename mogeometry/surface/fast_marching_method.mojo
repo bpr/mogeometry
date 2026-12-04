@@ -31,20 +31,23 @@ initial distances (often 0). Unsigned, they are a set of points; signed
 face, and the distance is positive on the curve's right and negative on
 its left (the opposite of the signed heat method's convention).
 
-Signed distance is geometry-central's, with its limits. The curve's
-vertices count as positive; each segment gives the vertices of its face
-(or of the faces beside its edge) the side of the segment's line they
-are on; around each of the curve's vertices, one pass puts an unsigned
-vertex after a negative one on the negative side; every other vertex
-takes the sign of the neighbor that reaches it first. So the result is
-right where every vertex next to the curve gets its true side, as
-around a counterclockwise square of edges (negative inside, exact),
-and wrong where one does not, the positive sign then flooding the
-negative side: a curve vertex with a wide sector on its negative side
-(the same square clockwise), or a curve that bends inside a face (a
-segment's line need not separate the face's vertices as the curve
-does). geometry-central's documentation recommends the signed heat
-method (`SignedHeatSolver`) for robust signed distance.
+Signed distance starts from the side of every vertex next to the
+curves (in a face a curve passes through, or a neighbor of a curve's
+vertex), worked out from the curve's whole path: around each of the
+curve's vertices, the neighbors in the counterclockwise sweep from the
+way out to the way back in are on its left; in each face, a piece of
+the curve from one boundary point to another leaves on its left the
+vertices met going counterclockwise around the face from the exit to
+the entry (a piece that closes leaves them outside it). The curves'
+own vertices count as positive. The front carries the sides on from
+there and never across a curve: a vertex it reaches unsigned has no
+face a curve crosses. So every closed curve that does not touch itself
+or another curve gets the right sign everywhere, and reversing a curve
+through faces negates the result exactly. A curve that does not
+separate the surface (around a torus's tube) has no inside; its two
+sides' fronts meet where they meet. Where curves touch, the vertices
+between them take the side of the curve listed last; an open curve's
+ends are sided by the line of their segments.
 
 Obtuse triangles get geometry-central's approximation: the smallest of
 the two edge paths and the distance to the opposite edge plus the
@@ -54,23 +57,34 @@ Differences from geometry-central: `FMMDistance` is `fmm_distance`; a
 source is an `InitialDistance` (a point and its distance) instead of a
 `std::pair`; `sign` is the keyword `signed`; empty curves are skipped
 (geometry-central's loop over a signed curve's segments underflows).
-A segment that starts on an edge sides that edge's ends by a vector
-along the edge, which geometry-central's `BarycentricVector` negates
-(`barycentric_vector`'s doc string) and the port does not; where no
-later segment overwrites them (a curve through points on the edges
-around a vertex), the port's signs are right and geometry-central's
-swapped. On a boundary vertex of a signed curve, geometry-central's walk around the
-vertex's faces (`next().next().twin()`) runs off the vertex at the
-boundary and around the boundary loop, setting signs near other
-boundary vertices, until it comes back; here it stops at the boundary,
-having visited all of the vertex's faces. The priority queue is
-libstdc++'s binary heap, the same algorithm, so that entries of equal
-priority pop in geometry-central's order.
+Unsigned results are geometry-central's (to rounding: the front is
+libstdc++'s binary heap, so entries of equal priority pop in the same
+order). Signed distance is not, because geometry-central's is wrong
+for most curves (reversing one does not negate the result):
+
+- Its sides come from the line through each segment (wrong where a
+  curve bends inside a face, and swapped at the ends of an edge a
+  segment starts on, by its `BarycentricVector` sign error), and around
+  a curve's vertex from one pass that sides a vertex after a negative
+  one; the rest take the sign of the first neighbor to reach them,
+  which next to a curve vertex is positive, so a wide sector on the
+  negative side floods positive. Here: the sides above.
+- Its front pops every positive entry before any negative one; here
+  entries pop by distance from the curve (positive first on ties).
+- Its update in a triangle tests causality and picks the nearest
+  fallback for the positive side only; here the negative side is its
+  mirror image.
+- It lets a vertex update a neighbor of the other sign anywhere (the
+  distance continued across a curve), which where two fronts meet away
+  from a curve gives values near zero and wrong signs; here only where
+  the update can cross a curve (from a source).
 """
 
 from std.math import cos, inf, isfinite, sin, sqrt
 
-from mogeometry.surface.barycentric_vector import BarycentricVector
+from mogeometry.surface.barycentric_coordinate_helpers import (
+    halfedge_index_in_triangle,
+)
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     CornerData,
@@ -90,6 +104,7 @@ from mogeometry.surface.surface_point import (
     shared_face,
 )
 from mogeometry.utilities.utilities import PI
+from mogeometry.utilities.vector3 import Vector3
 
 
 struct InitialDistance(ImplicitlyCopyable, Movable):
@@ -204,6 +219,14 @@ def _min(x: Float64, y: Float64) -> Float64:
     return y if y < x else x
 
 
+def _nearest(x: Float64, y: Float64, sign: Int) -> Float64:
+    """The one nearer the curve: `std::min` on the positive side (as
+    geometry-central), the larger on the negative side."""
+    if sign < 0:
+        return -_min(-x, -y)
+    return _min(x, y)
+
+
 def _eikonal_distance(
     a: Float64,
     b: Float64,
@@ -215,7 +238,12 @@ def _eikonal_distance(
     """The distance at a triangle's third vertex `C` from settled
     vertices `A` (at `d_a`) and `B` (at `d_b`): `a = |BC|`, `b = |AC|`,
     `theta` the angle at `C` (geometry-central's
-    `eikonalDistanceSubroutine`, with its names)."""
+    `eikonalDistanceSubroutine`, with its names). On the negative side
+    (`sign` -1) values fall away from the curve, so the wave arrives
+    from inside the triangle if `-u < -t`, and the nearest of the
+    fallbacks is the largest; geometry-central tests `u < -t` and takes
+    the smallest there, so its negative side was not the mirror of its
+    positive side. Here `f(-dA, -dB, -1) = -f(dA, dB, 1)`."""
     var s = Float64(sign)
     if theta <= PI / 2.0:
         var u = d_b - d_a
@@ -232,9 +260,10 @@ def _eikonal_distance(
         else:
             t = (-quad_b - sqrt_val) / (2 * quad_a)
         var y = b * (t - u) / t
-        if u < s * t and a * c_theta < y and y < a / c_theta:
+        var su = -u if sign < 0 else u
+        if su < s * t and a * c_theta < y and y < a / c_theta:
             return d_a + t
-        return _min(b * s + d_a, a * s + d_b)
+        return _nearest(b * s + d_a, a * s + d_b, sign)
     # obtuse at C: every point of AB is within max(dA, dB), so C is within
     # that plus its altitude over AB
     var max_dist = max(s * d_a, s * d_b)
@@ -242,7 +271,9 @@ def _eikonal_distance(
     var area = 0.5 * sin(theta) * a * b
     var altitude = 2 * area / c
     var base_dist = max_dist + altitude
-    return _min(_min(b * s + d_a, a * s + d_b), s * base_dist)
+    return _nearest(
+        _nearest(b * s + d_a, a * s + d_b, sign), s * base_dist, sign
+    )
 
 
 # ===----------------------------------------------------------------------=== #
@@ -258,14 +289,22 @@ struct _Entry(ImplicitlyCopyable, Movable):
 
 
 def _below(left: _Entry, right: _Entry, signs: VertexData[Int]) -> Bool:
-    """geometry-central's comparator: whether `left` pops after `right`
-    (it reads the current signs, which change while entries wait)."""
+    """Whether `left` pops after `right`: by distance from the sources
+    (the signed distance times its sign), on ties positive first.
+    geometry-central pops every positive entry before any negative one
+    (it expects signs to differ only across an edge of the curve), which
+    settles one side wholesale before the other, out of order (wrong
+    where the two fronts meet, around a curve that does not separate
+    the surface, and not symmetric when the curve is reversed)."""
     var sl = signs[left.v]
     var sr = signs[right.v]
+    var kl = abs(left.dist) if sl == 0 else Float64(sl) * left.dist
+    var kr = abs(right.dist) if sr == 0 else Float64(sr) * right.dist
+    if kl != kr:
+        return kl > kr
     if sl != sr:
-        # an edge across the source; the positive vertex lies on it
         return sl != 1
-    return Float64(sl) * left.dist > Float64(sr) * right.dist
+    return False
 
 
 struct _Front(Movable, Sized):
@@ -354,6 +393,18 @@ struct _State(Movable):
     def into_distances(deinit self) -> VertexData[Float64]:
         return self.distances^
 
+    def same_side(self, u: Vertex, v: Vertex) -> Bool:
+        """Whether an update may pass from `u` to `v`: they are on the
+        same side, or `u` is a source (on the curves or next to them).
+        Away from the curves vertices of opposite signs are where the two
+        fronts meet (around a curve that does not separate the surface),
+        and geometry-central's update across a curve (`d_u - l`, the
+        signed distance continued linearly) would be meaningless there;
+        an edge or face the curves cross has sources at its ends (a curve
+        crosses an edge only at a point of its own, whose element's
+        vertices are sources)."""
+        return self.signs[u] == self.signs[v] or self.is_source[u]
+
     def improves(self, v: Vertex, candidate: Float64) -> Bool:
         if not isfinite(candidate):
             return False
@@ -378,46 +429,277 @@ struct _State(Movable):
             self.source_base_labels[e] = label
 
 
+# ===----------------------------------------------------------------------=== #
+# Signs: which side of the curves each vertex next to them is on
+# ===----------------------------------------------------------------------=== #
+
+
+@fieldwise_init
+struct _SegmentFaces(ImplicitlyCopyable, Movable):
+    """The faces a segment of a curve lies in: one for a segment through
+    a face, those beside its edge (one on the boundary) for a segment
+    along an edge."""
+
+    var f0: Face
+    var f1: Face
+
+    def has(self, f: Face) -> Bool:
+        return f == self.f0 or f == self.f1
+
+
+def _segment_faces(
+    mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
+) raises -> _SegmentFaces:
+    var e = shared_edge(mesh, a, b)
+    if e != Edge():
+        var f0 = Face()
+        var f1 = Face()
+        var he = mesh.halfedge(e)
+        if mesh.is_interior(he):
+            f0 = mesh.face(he)
+        if mesh.is_interior(mesh.twin(he)):
+            f1 = mesh.face(mesh.twin(he))
+        return _SegmentFaces(f0, f1)
+    var f = shared_face(mesh, a, b)
+    if f == Face():
+        raise Error(
+            "fmm_distance: for signed distance, consecutive points of a"
+            " curve must share a face"
+        )
+    return _SegmentFaces(f, Face())
+
+
+def _in_sweep(a: Float64, b: Float64, x: Float64) -> Bool:
+    """Whether `x` is strictly inside the counterclockwise sweep from `a`
+    to `b` (positions around a circle, or along a fan that does not
+    close: then a sweep with `a > b` is the two ends)."""
+    if a < b:
+        return a < x and x < b
+    return x > a or x < b
+
+
+def _perimeter(c: Vector3) -> Float64:
+    """Where a point of a triangle is on its boundary, going around from
+    its first vertex (at 0) through the second (1) and the third (2); -1
+    inside."""
+    if c.z == 0:
+        return c.y
+    if c.x == 0:
+        return 1.0 + c.z
+    if c.y == 0:
+        return 2.0 + c.x
+    return -1.0
+
+
+def _cross(a: Vector3, b: Vector3, p: Vector3) -> Float64:
+    """Positive if `p` is left of the line from `a` to `b` (barycentric
+    coordinates in one triangle: an affine map that keeps orientation
+    takes them to the plane, so the sign is the layout's)."""
+    return (b.y - a.y) * (p.z - a.z) - (b.z - a.z) * (p.y - a.y)
+
+
+def _set_side(mut st: _State, v: Vertex, left: Bool):
+    st.signs[v] = -1 if left else 1
+
+
+def _corner_vertices(mesh: ManifoldSurfaceMesh, f: Face) -> List[Vertex]:
+    var out = List[Vertex]()
+    for he in mesh.adjacent_halfedges(f):
+        out.append(mesh.vertex(he))
+    return out^
+
+
+def _face_sides(
+    mesh: ManifoldSurfaceMesh,
+    nodes: List[SurfacePoint],
+    segs: List[_SegmentFaces],
+    closed: Bool,
+    mut st: _State,
+) raises:
+    """In each face the curve passes through, the side of each of its
+    vertices off the curve, from each piece of the curve in the face (a
+    run of consecutive segments in it). A piece from boundary point `E`
+    to boundary point `X` cuts the face in two: the vertices met going
+    counterclockwise around the face from `X` to `E` are on its left. A
+    piece that closes (inside the face, or back to where it entered)
+    leaves the vertices outside it: on its right if it turns
+    counterclockwise. A piece that starts or ends inside the face (an
+    open curve's end) sides them by the line of each of its segments."""
+    var n_seg = len(segs)
+    var n_nodes = len(nodes)
+    for k in range(n_seg):
+        for which in range(2):
+            var f = segs[k].f0 if which == 0 else segs[k].f1
+            if f == Face():
+                continue
+            var whole = closed
+            for j in range(n_seg):
+                whole = whole and segs[j].has(f)
+            if whole:
+                if k != 0:
+                    continue
+            elif k > 0 and segs[k - 1].has(f):
+                continue
+            elif k == 0 and closed and segs[n_seg - 1].has(f):
+                continue
+            var length = 1
+            while (
+                length < n_seg
+                and (closed or k + length < n_seg)
+                and segs[(k + length) % n_seg].has(f)
+            ):
+                length += 1
+            var cs = List[Vector3]()
+            var n_piece = length if whole else length + 1
+            for j in range(n_piece):
+                cs.append(nodes[(k + j) % n_nodes].in_face(mesh, f).face_coords)
+            var corners = _corner_vertices(mesh, f)
+            var unit: List[Vector3] = [
+                Vector3(1, 0, 0),
+                Vector3(0, 1, 0),
+                Vector3(0, 0, 1),
+            ]
+            var s_e = _perimeter(cs[0])
+            var s_x = _perimeter(cs[len(cs) - 1])
+            if whole or (s_e >= 0 and s_e == s_x):
+                # a closed loop: the vertices are outside it
+                var area = 0.0
+                for j in range(len(cs)):
+                    var p = cs[j]
+                    var q = cs[(j + 1) % len(cs)]
+                    area += p.y * q.z - q.y * p.z
+                if area == 0:
+                    continue
+                for i in range(3):
+                    if _perimeter(unit[i]) != s_e or whole:
+                        _set_side(st, corners[i], area < 0)
+            elif s_e >= 0 and s_x >= 0:
+                for i in range(3):
+                    var s = Float64(i)
+                    if s == s_e or s == s_x:
+                        continue
+                    _set_side(st, corners[i], _in_sweep(s_x, s_e, s))
+            else:
+                for j in range(len(cs) - 1):
+                    for i in range(3):
+                        var side = _cross(cs[j], cs[j + 1], unit[i])
+                        if side != 0:
+                            _set_side(st, corners[i], side > 0)
+
+
+def _fan(mesh: ManifoldSurfaceMesh, v: Vertex) -> List[Halfedge]:
+    """The halfedges out of `v` counterclockwise; at a boundary vertex
+    from the boundary edge with the face on its left to the other one
+    (its last halfedge is outside the mesh)."""
+    var start = mesh.halfedge(v)
+    if mesh.is_boundary(v):
+        for he in mesh.outgoing_halfedges(v):
+            if mesh.is_interior(he) and not mesh.is_interior(mesh.twin(he)):
+                start = he
+    var out = List[Halfedge]()
+    var he = start
+    while True:
+        out.append(he)
+        if not mesh.is_interior(he):
+            break
+        he = mesh.twin(mesh.next(mesh.next(he)))
+        if he == start:
+            break
+    return out^
+
+
+def _direction(
+    mesh: ManifoldSurfaceMesh,
+    fan: List[Halfedge],
+    cyclic: Bool,
+    p: SurfacePoint,
+    seg: _SegmentFaces,
+) raises -> Float64:
+    """The direction from the fan's vertex to `p` (along a segment in
+    `seg`'s faces) as a position in the fan: `k` along its `k`-th
+    halfedge, `k + t` between the `k`-th and the next (the order of rays
+    in a corner is affine, so barycentric coordinates give it); -1 if
+    `p` is the vertex."""
+    var f = seg.f0 if seg.f0 != Face() else seg.f1
+    for k in range(len(fan)):
+        var he = fan[k]
+        if not mesh.is_interior(he) or mesh.face(he) != f:
+            continue
+        var c = p.in_face(mesh, f).face_coords
+        var i = halfedge_index_in_triangle(mesh, he)
+        var w_a = c[(i + 1) % 3]
+        var w_b = c[(i + 2) % 3]
+        if w_a + w_b <= 0:
+            return -1.0
+        var pos = Float64(k) + w_b / (w_a + w_b)
+        if cyclic and pos >= Float64(len(fan)):
+            pos -= Float64(len(fan))
+        return pos
+    raise Error("fmm_distance: internal error: segment not at its vertex")
+
+
+def _fan_sides(
+    mesh: ManifoldSurfaceMesh,
+    nodes: List[SurfacePoint],
+    segs: List[_SegmentFaces],
+    closed: Bool,
+    mut st: _State,
+) raises:
+    """Around each vertex of the curve (not an open curve's ends), the
+    side of each neighbor: left if it is in the counterclockwise sweep
+    from the curve's way out to its way back in."""
+    var n = len(nodes)
+    for i in range(n):
+        if nodes[i].type != SurfacePointType.VERTEX:
+            continue
+        if not closed and (i == 0 or i == n - 1):
+            continue
+        var v = nodes[i].vertex
+        var fan = _fan(mesh, v)
+        var cyclic = not mesh.is_boundary(v)
+        var back = _direction(
+            mesh, fan, cyclic, nodes[(i - 1 + n) % n], segs[(i - 1 + n) % n]
+        )
+        var out = _direction(mesh, fan, cyclic, nodes[(i + 1) % n], segs[i])
+        if back < 0 or out < 0 or back == out:
+            continue
+        for j in range(len(fan)):
+            var pos = Float64(j)
+            if pos == back or pos == out:
+                continue
+            _set_side(st, mesh.tip_vertex(fan[j]), _in_sweep(out, back, pos))
+
+
 def _init_signs(
     mesh: ManifoldSurfaceMesh,
-    lengths: EdgeData[Float64],
     curves: List[List[InitialDistance]],
     mut st: _State,
     mut next_label: Int,
 ) raises:
-    """The signs of the vertices near the curves: of each segment's
-    face's (faces') vertices by side, then the curve's vertices positive,
-    then the third vertices of faces around those whose sides differ."""
+    """The side of every vertex next to the curves (in a face a curve
+    passes through, or a neighbor of a curve's vertex): -1 on the left,
+    +1 on the right; the curves' own vertices +1. The front carries the
+    sides on from there, never across a curve, since a vertex it reaches
+    unsigned has no face the curve crosses."""
     for v in mesh.vertices():
         st.signs[v] = 0
     for curve in curves:
-        for i in range(len(curve) - 1):
-            ref p_a = curve[i].point
-            ref p_b = curve[i + 1].point
-            var common_edge = shared_edge(mesh, p_a, p_b)
-            if common_edge != Edge():
-                # the third vertices of the faces on either side
-                var he = mesh.halfedge(common_edge)
-                var third = mesh.tip_vertex(mesh.next(he))
-                st.signs[third] = -1 if mesh.vertex(he) == p_a.vertex else 1
-                if not mesh.is_boundary(common_edge):
-                    st.signs[mesh.tip_vertex(mesh.next(mesh.twin(he)))] = -(
-                        st.signs[third]
-                    )
-            else:
-                var common_face = shared_face(mesh, p_a, p_b)
-                if common_face == Face():
-                    raise Error(
-                        "fmm_distance: for signed distance, consecutive"
-                        " points of a curve must share a face"
-                    )
-                var tangent = BarycentricVector.between(mesh, p_a, p_b)
-                var normal = -tangent.rotate90(mesh, lengths)
-                for v in mesh.adjacent_vertices(common_face):
-                    var u = BarycentricVector.between(
-                        mesh, p_a, SurfacePoint(v)
-                    )
-                    st.signs[v] = 1 if normal.dot(mesh, lengths, u) > 0 else -1
+        # the distinct points; closed if the last is the first
+        var nodes = List[SurfacePoint]()
+        for x in curve:
+            if len(nodes) == 0 or not (nodes[len(nodes) - 1] == x.point):
+                nodes.append(x.point)
+        var closed = len(nodes) >= 3 and nodes[0] == nodes[len(nodes) - 1]
+        if closed:
+            _ = nodes.pop()
+        var n_seg = len(nodes) if closed else len(nodes) - 1
+        var segs = List[_SegmentFaces]()
+        for k in range(n_seg):
+            segs.append(
+                _segment_faces(mesh, nodes[k], nodes[(k + 1) % len(nodes)])
+            )
+        _fan_sides(mesh, nodes, segs, closed, st)
+        _face_sides(mesh, nodes, segs, closed, st)
     for curve in curves:
         for i in range(len(curve) - 1):
             var common_edge = shared_edge(
@@ -431,29 +713,6 @@ def _init_signs(
         for x in curve:
             if x.point.type == SurfacePointType.VERTEX:
                 st.signs[x.point.vertex] = 1
-    # around a curve's vertex, a face whose other two vertices are on
-    # opposite sides puts its unsigned third vertex on the negative one
-    for curve in curves:
-        for x in curve:
-            if x.point.type != SurfacePointType.VERTEX:
-                continue
-            var p = x.point.vertex
-            var start = mesh.halfedge(p)
-            var he = start
-            while True:
-                if not mesh.is_interior(he):
-                    break
-                var tip = mesh.tip_vertex(he)
-                var third = mesh.tip_vertex(mesh.next(he))
-                if (
-                    st.signs[tip] != 0
-                    and st.signs[tip] != st.signs[p]
-                    and st.signs[third] == 0
-                ):
-                    st.signs[third] = -1
-                he = mesh.twin(mesh.next(mesh.next(he)))
-                if he == start:
-                    break
 
 
 def _init_distances(
@@ -573,6 +832,10 @@ def _update_across(
         # geometry-central falls back to the sign of `he.next().vertex()`,
         # which is curr_v itself
         st.signs[new_vert] = st.signs[curr_v]
+    if not (
+        st.same_side(curr_v, new_vert) and st.same_side(neigh, new_vert)
+    ) and not (st.is_source[curr_v] and st.is_source[neigh]):
+        return
     var new_dist = _eikonal_distance(
         len_a,
         len_b,
@@ -596,7 +859,7 @@ def _fmm(
     var st = _State(mesh)
     var next_label = 0
     if signed:
-        _init_signs(mesh, lengths, curves, st, next_label)
+        _init_signs(mesh, curves, st, next_label)
     _init_distances(mesh, lengths, curves, st, next_label)
 
     var n_found = 0
@@ -623,6 +886,8 @@ def _fmm(
             if not st.finalized[neigh] and not st.is_source[neigh]:
                 if st.signs[neigh] == 0:
                     st.signs[neigh] = st.signs[curr_v]
+                if not st.same_side(curr_v, neigh):
+                    continue
                 var new_dist = (
                     curr_dist
                     + Float64(st.signs[neigh]) * lengths[mesh.edge(he)]

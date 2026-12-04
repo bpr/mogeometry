@@ -3,7 +3,7 @@
 # (tests/data/fast_marching/) and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import inf, isfinite, sqrt
+from std.math import cos, inf, isfinite, sin, sqrt
 from std.memory import bitcast
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -12,6 +12,7 @@ from mogeometry import (
     EdgeLengthGeometry,
     Halfedge,
     InitialDistance,
+    Vertex,
     ManifoldSurfaceMesh,
     SurfacePoint,
     Vector3,
@@ -177,29 +178,24 @@ def _point(mesh: ManifoldSurfaceMesh, s: Source) -> SurfacePoint:
     return SurfacePoint(mesh.face(s.index), s.coords)
 
 
-def _check_spokes(
-    geom: VertexPositionGeometry,
-    q: Query,
-    got: VertexData[Float64],
-    label: String,
-) raises:
-    """The loop through points on the spokes of a vertex `c`: every
-    segment joins two edge points, and geometry-central's
-    `BarycentricVector` along an edge has the wrong sign (see
-    `barycentric_vector`'s doc string), so it puts `c` and the spoke's
-    tip on the wrong sides; the port must have `c` (on the loop's right)
-    positive and every other vertex negative."""
-    ref mesh = geom.mesh()
-    var e0 = mesh.edge(q.curves[0][0].index)
-    var e1 = mesh.edge(q.curves[0][1].index)
-    var c = mesh.first_vertex(e0)
-    if c != mesh.first_vertex(e1) and c != mesh.second_vertex(e1):
-        c = mesh.second_vertex(e0)
-    for v in mesh.vertices():
-        if v == c:
-            assert_true(got[v] > 0, label)
-        else:
-            assert_true(got[v] < 0, String(label, v.index()))
+def _expected_side(
+    q: Query, v: Vertex, c: Vertex, far: Vertex, on_curve: Bool
+) -> Int:
+    """The side every vertex must be on, for a closed signed query (0 for
+    those on the curve, and for the open `signed_gap`). The rings and
+    loops around `c` follow its outgoing halfedges, clockwise, so `c` is
+    on their right (+); the boundary loop has the mesh on its right."""
+    if on_curve or q.name == "signed_gap":
+        return 0
+    if q.name == "signed_boundary":
+        return 1
+    var inside = v == c or (q.name == "signed_two_rings" and v == far)
+    var s = 1 if inside else -1
+    return -s if q.name.endswith("_reversed") else s
+
+
+def _sign(x: Float64) -> Int:
+    return 1 if x > 0 else (-1 if x < 0 else 0)
 
 
 def test_fmm_matches_geometry_central() raises:
@@ -207,13 +203,23 @@ def test_fmm_matches_geometry_central() raises:
     points, and face points, with zero and nonzero initial distances, as
     one list or several; signed distance to closed curves along edges
     and through faces, both ways round, and to the boundary loop; both
-    overloads; and a curve with no shared face, which must raise. The
-    loop through the spokes is checked by its signs instead
-    (`_check_spokes`)."""
+    overloads; and a curve with no shared face, which must raise.
+    Unsigned results must agree with geometry-central's to roundoff.
+    Signed results must have every vertex on its side of the curve, and
+    agree with geometry-central's on the positive side where its signs
+    are all right (its sign rule and its negative side are not the
+    port's; see `fast_marching_method`'s doc string)."""
     var worst = Dict[String, Float64]()
     var n_threw = 0
+    var n_gc_wrong = 0
     for c in _cases():
         var geom = _geometry(c)
+        var c_v = Vertex()
+        var far_v = Vertex()
+        for q in c.queries:
+            if q.name == "two_vertices":
+                c_v = Vertex(q.curves[0][0].index)
+                far_v = Vertex(q.curves[0][1].index)
         for q in c.queries:
             ref mesh = geom.mesh()
             var label = String(c.name, " ", q.name, ": ")
@@ -234,9 +240,35 @@ def test_fmm_matches_geometry_central() raises:
                 got = fmm_distance(geom, curves[0], signed=q.signed)
             else:
                 got = fmm_distance(geom, curves, signed=q.signed)
-            if q.name == "signed_spokes":
-                _check_spokes(geom, q, got, label)
-                continue
+            if q.signed:
+                # every vertex on its side
+                var on_curve = VertexData[Bool](mesh, False)
+                for cs in q.curves:
+                    for src in cs:
+                        if src.kind == "v":
+                            on_curve[mesh.vertex(src.index)] = True
+                for v in mesh.vertices():
+                    assert_true(isfinite(got[v]), label)
+                    var want = _expected_side(q, v, c_v, far_v, on_curve[v])
+                    if want != 0:
+                        assert_equal(
+                            _sign(got[v]), want, String(label, v.index())
+                        )
+                # compared with geometry-central's values where its signs
+                # are right too
+                var right = True
+                var j = 0
+                var k = 0
+                for v in mesh.vertices():
+                    if k % q.stride == 0:
+                        var want = _expected_side(q, v, c_v, far_v, on_curve[v])
+                        if want != 0 and _sign(q.vals[j]) != want:
+                            right = False
+                        j += 1
+                    k += 1
+                if not right:
+                    n_gc_wrong += 1
+                    continue
             var scale = 1.0
             for x in q.vals:
                 scale = max(scale, abs(x))
@@ -247,7 +279,12 @@ def test_fmm_matches_geometry_central() raises:
                 if k % q.stride == 0:
                     var want = q.vals[j]
                     var have = got[v]
-                    if isfinite(want) or isfinite(have):
+                    # signed: the positive side only (geometry-central's
+                    # negative side is not its mirror image; see
+                    # `_eikonal_distance`)
+                    if (isfinite(want) or isfinite(have)) and not (
+                        q.signed and have < 0
+                    ):
                         err = max(err, abs(have - want) / (EPS * scale))
                     j += 1
                 k += 1
@@ -256,9 +293,15 @@ def test_fmm_matches_geometry_central() raises:
             assert_true(err <= TOLERANCE, String(label, err, " roundoffs"))
     for e in worst.items():
         print("   ", e.key, "worst:", e.value, "roundoffs")
-    # signed_gap on every mesh but bob_small, where its two points happen
-    # to share a face
-    assert_equal(n_threw, 4)
+    # signed_gap, on every mesh
+    assert_equal(n_threw, 5)
+    # the signed queries (of 36 that run) where geometry-central puts some
+    # vertex on the wrong side: the rings (one, two, and the vertex-pair
+    # overload) on the wavy grid and bob, clockwise, so with the wide
+    # sectors on their negative sides; the loops through faces, both
+    # ways round, but for the wavy grid's reversed one; and the loops
+    # through the spokes (its `BarycentricVector` sign)
+    assert_equal(n_gc_wrong, 20)
 
 
 # ===----------------------------------------------------------------------=== #
@@ -369,30 +412,219 @@ def _square_loop(
 
 
 def test_signed_distance_to_a_square() raises:
-    """A counterclockwise square of grid edges: inside (on its left) the
+    """A square of grid edges: counterclockwise, inside (its left) the
     distance is minus the distance to the nearest side, exactly (along
-    grid lines); outside it is positive; its magnitude is the unsigned
-    distance from the same vertices (observed differences 1e-16)."""
+    grid lines), and outside positive; clockwise, the same with the signs
+    swapped (outside, the wide corners, where geometry-central's rule
+    let the positive side flood in). Either way its magnitude is the
+    unsigned distance from the same vertices (to roundoff)."""
     var n = 21
     var h = 1.0 / Float64(n - 1)
     var lo = 5
     var hi = 15
     var geom = _grid(n, h)
     ref mesh = geom.mesh()
-    var loop = _square_loop(mesh, n, lo, hi)
-    var phi = fmm_distance(geom, loop, signed=True)
-    var unsigned = fmm_distance(geom, loop)
+    var ccw = _square_loop(mesh, n, lo, hi)
+    var cw = _reversed(ccw)
+    var unsigned = fmm_distance(geom, ccw)
+    for clockwise in [False, True]:
+        var phi = fmm_distance(geom, cw if clockwise else ccw, signed=True)
+        var s = -1.0 if clockwise else 1.0
+        for i in range(n):
+            for j in range(n):
+                var v = mesh.vertex(i * n + j)
+                var label = String(clockwise, " ", i, " ", j)
+                assert_true(abs(abs(phi[v]) - unsigned[v]) <= 2 * EPS, label)
+                if lo < i < hi and lo < j < hi:
+                    var d = Float64(min(i - lo, hi - i, j - lo, hi - j)) * h
+                    assert_true(abs(s * phi[v] + d) <= 2 * EPS, label)
+                elif i < lo or i > hi or j < lo or j > hi:
+                    assert_true(s * phi[v] > 0, label)
+                else:
+                    assert_equal(phi[v], 0.0)
+
+
+def _reversed(curve: List[InitialDistance]) -> List[InitialDistance]:
+    var out = List[InitialDistance]()
+    for k in range(len(curve) - 1, -1, -1):
+        out.append(curve[k])
+    return out^
+
+
+def _region(mesh: ManifoldSurfaceMesh, c: Vertex, r: Int) -> VertexData[Bool]:
+    """The vertices within `r` edges of `c`, with the holes in that set
+    filled (every vertex not connected to the far side outside it), so
+    that its border is one loop."""
+    var hops = VertexData[Int](mesh, -1)
+    var queue: List[Vertex] = [c]
+    hops[c] = 0
+    var i = 0
+    while i < len(queue):
+        var u = queue[i]
+        i += 1
+        for w in mesh.adjacent_vertices(u):
+            if hops[w] < 0:
+                hops[w] = hops[u] + 1
+                queue.append(w)
+    var out = VertexData[Bool](mesh, False)
+    var seed = c
+    for v in mesh.vertices():
+        out[v] = 0 <= hops[v] and hops[v] <= r
+        if hops[v] > hops[seed]:
+            seed = v
+    # the outside: what the farthest vertex reaches without entering
+    var outside = VertexData[Bool](mesh, False)
+    outside[seed] = True
+    queue = [seed]
+    i = 0
+    while i < len(queue):
+        var u = queue[i]
+        i += 1
+        for w in mesh.adjacent_vertices(u):
+            if not outside[w] and not out[w]:
+                outside[w] = True
+                queue.append(w)
+    for v in mesh.vertices():
+        out[v] = not outside[v]
+    return out^
+
+
+def _loop_around(
+    mesh: ManifoldSurfaceMesh, inside: VertexData[Bool], seed: Int
+) raises -> List[InitialDistance]:
+    """A closed curve around the `inside` vertices through the faces
+    between them and the rest: a point on each edge it crosses and one
+    in each face between (both pseudo-random), in the order of marching
+    triangles, so that the inside is on the curve's left. Checks that
+    it crosses every such face (one loop)."""
+    var start = Halfedge()
+    var n_mixed = 0
+    for f in mesh.faces():
+        var k = 0
+        for v in mesh.adjacent_vertices(f):
+            k += 1 if inside[v] else 0
+        if k == 1 or k == 2:
+            n_mixed += 1
+    for e in mesh.edges():
+        var he = mesh.halfedge(e)
+        for _ in range(2):
+            if (
+                start == Halfedge()
+                and inside[mesh.vertex(he)]
+                and not inside[mesh.tip_vertex(he)]
+            ):
+                start = he
+            he = mesh.twin(he)
+    var nodes = List[InitialDistance]()
+    var he = start
+    var k = seed
+    while True:
+        k += 1
+        var r1 = Float64((k * 7919) % 1000) / 1000.0
+        var r2 = Float64((k * 104729) % 997) / 997.0
+        nodes.append(
+            InitialDistance(
+                SurfacePoint.along_halfedge(mesh, he, 0.15 + 0.7 * r1)
+            )
+        )
+        var a = 0.1 + 0.4 * r2
+        var b = 0.1 + 0.4 * r1
+        nodes.append(
+            InitialDistance(
+                SurfacePoint(mesh.face(he), Vector3(a, b, 1 - a - b))
+            )
+        )
+        var z = mesh.tip_vertex(mesh.next(he))
+        var exit = mesh.next(he) if inside[z] else mesh.next(mesh.next(he))
+        he = mesh.twin(exit)
+        if he == start:
+            break
+    assert_equal(len(nodes), 2 * n_mixed)
+    nodes.append(nodes[0])
+    return nodes^
+
+
+def test_curves_through_faces() raises:
+    """Closed curves that bend inside faces (where geometry-central's
+    rule sides a face's vertices by one segment's line), around regions
+    of 1 to 3 rings on a flat grid, bob, and spot: every vertex inside
+    is on the left (negative), every other one on the right; reversed,
+    exactly the negation (the curves have no vertices, which count as
+    positive either way)."""
+    var meshes = List[VertexPositionGeometry]()
+    meshes.append(_grid(15, 1.0 / 14.0))
+    meshes.append(read_manifold_surface_mesh("tests/meshes/bob_small.ply"))
+    meshes.append(read_manifold_surface_mesh("tests/meshes/spot.ply"))
+    var seed = 0
+    for ref geom in meshes:
+        var centers: List[Int] = [7 * 15 + 7, 6 * 15 + 8] if (
+            geom.mesh().n_vertices() == 225
+        ) else [geom.mesh().n_vertices() // 3, geom.mesh().n_vertices() // 2]
+        for ci in centers:
+            for r in [1, 2, 3]:
+                seed += 17
+                ref mesh = geom.mesh()
+                var inside = _region(mesh, mesh.vertex(ci), r)
+                var loop = _loop_around(mesh, inside, seed)
+                var phi = fmm_distance(geom, loop, signed=True)
+                var back = fmm_distance(geom, _reversed(loop), signed=True)
+                for v in mesh.vertices():
+                    var label = String(ci, " ", r, " ", v.index())
+                    var s = -1.0 if inside[v] else 1.0
+                    assert_true(s * phi[v] > 0, label)
+                    assert_true(s * back[v] < 0, label)
+                    # exactly: the method is symmetric under reversal
+                    assert_equal(phi[v], -back[v], label)
+
+
+def test_loop_around_a_torus_tube() raises:
+    """A loop of edges around the tube of a torus does not separate it,
+    so there is no inside: the two sides' fronts go round the torus in
+    opposite directions and meet halfway, the distance on each side
+    growing until they do.
+    geometry-central settles the positive side first and lets the fronts
+    update each other where they meet, as if across the curve, giving
+    values near zero and wrong signs from a quarter of the way round."""
+    var n = 16
+    var m = 8
+    var faces = List[List[Int]]()
+    var ps = List[Vector3]()
     for i in range(n):
-        for j in range(n):
-            var v = mesh.vertex(i * n + j)
-            assert_true(abs(abs(phi[v]) - unsigned[v]) <= 2 * EPS)
-            if lo < i < hi and lo < j < hi:
-                var d = Float64(min(i - lo, hi - i, j - lo, hi - j)) * h
-                assert_true(abs(phi[v] + d) <= 2 * EPS, String(i, " ", j))
-            elif i < lo or i > hi or j < lo or j > hi:
-                assert_true(phi[v] > 0, String(i, " ", j))
-            else:
-                assert_equal(phi[v], 0.0)
+        for j in range(m):
+            var u = 2 * 3.141592653589793 * Float64(i) / Float64(n)
+            var w = 2 * 3.141592653589793 * Float64(j) / Float64(m)
+            var rr = 1.0 + 0.35 * cos(w)
+            ps.append(Vector3(rr * cos(u), rr * sin(u), 0.35 * sin(w)))
+            var a = i * m + j
+            var b = ((i + 1) % n) * m + j
+            var c = ((i + 1) % n) * m + (j + 1) % m
+            var d = i * m + (j + 1) % m
+            faces.append([a, b, c])
+            faces.append([a, c, d])
+    var geom = make_manifold_surface_mesh_and_geometry(faces, ps)
+    ref mesh = geom.mesh()
+    var loop = List[InitialDistance]()
+    for j in range(m + 1):
+        loop.append(InitialDistance(mesh.vertex(j % m)))
+    var phi = fmm_distance(geom, loop, signed=True)
+    var s = 1.0 if phi[mesh.vertex(m)] > 0 else -1.0
+    for j in range(m):
+        assert_equal(phi[mesh.vertex(j)], 0.0)
+        for k in range(1, n // 2):
+            var a = phi[mesh.vertex(k * m + j)]
+            var b = phi[mesh.vertex((n - k) * m + j)]
+            assert_true(s * a > 0 and s * b < 0, String(k, " ", j))
+            # growing away from the loop on both sides
+            if k + 1 < n // 2:
+                var a1 = phi[mesh.vertex((k + 1) * m + j)]
+                var b1 = phi[mesh.vertex((n - k - 1) * m + j)]
+                assert_true(abs(a1) > abs(a), String(k, " ", j))
+                assert_true(abs(b1) > abs(b), String(k, " ", j))
+        # the middle ring goes to the side that reaches it first
+        var mid = abs(phi[mesh.vertex((n // 2) * m + j)])
+        var before = abs(phi[mesh.vertex((n // 2 - 1) * m + j)])
+        var after = abs(phi[mesh.vertex((n // 2 + 1) * m + j)])
+        assert_true(mid > min(before, after), String(j))
 
 
 def _periodic(k: Int, n: Int) -> Int:

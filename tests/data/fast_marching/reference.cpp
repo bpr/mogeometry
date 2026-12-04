@@ -22,7 +22,8 @@
 // taking (vertex, distance) pairs (one curve of vertices). After each
 // query comes its result, or `threw` if geometry-central threw:
 // `vals STRIDE N V0 V1 ...`, every STRIDE-th vertex in mesh order,
-// starting with the first (10 on spot, 1 elsewhere). A SOURCE is `v I`
+// starting with the first (10 on spot for unsigned queries, 1 elsewhere:
+// a signed result is checked for its signs at every vertex). A SOURCE is `v I`
 // (vertex I), `e I T` (edge I at T), or `f I X Y Z` (face I at those
 // barycentric coordinates). Every double (T, X, Y, Z, DIST, the results,
 // the positions) is written as its bit pattern (a decimal int64), so the
@@ -79,12 +80,13 @@ static void putPoint(const SurfacePoint& p) {
   }
 }
 
-static void putVals(ManifoldSurfaceMesh& mesh, const VertexData<double>& d) {
+static void putVals(ManifoldSurfaceMesh& mesh, const VertexData<double>& d, bool sign) {
+  size_t stride = sign ? 1 : STRIDE;
   std::vector<double> xs;
   size_t k = 0;
   for (Vertex v : mesh.vertices())
-    if (k++ % STRIDE == 0) xs.push_back(d[v]);
-  std::printf("vals %zu %zu", STRIDE, xs.size());
+    if (k++ % stride == 0) xs.push_back(d[v]);
+  std::printf("vals %zu %zu", stride, xs.size());
   for (double x : xs) putBits(x);
   std::printf("\n");
 }
@@ -102,7 +104,7 @@ static void emitQuery(ManifoldSurfaceMesh& mesh, VertexPositionGeometry& geom, c
                       const std::vector<Sources>& curves, bool sign) {
   putHeader(name, sign, false, curves);
   try {
-    putVals(mesh, FMMDistance(geom, curves, sign));
+    putVals(mesh, FMMDistance(geom, curves, sign), sign);
   } catch (const std::exception&) {
     std::printf("threw\n");
   }
@@ -114,7 +116,7 @@ static void emitVertexQuery(ManifoldSurfaceMesh& mesh, VertexPositionGeometry& g
   for (const auto& s : sources) c.emplace_back(SurfacePoint(s.first), s.second);
   putHeader(name, sign, true, {c});
   try {
-    putVals(mesh, FMMDistance(geom, sources, sign));
+    putVals(mesh, FMMDistance(geom, sources, sign), sign);
   } catch (const std::exception&) {
     std::printf("threw\n");
   }
@@ -131,6 +133,23 @@ static Vertex deepVertex(ManifoldSurfaceMesh& mesh, size_t from) {
   throw std::runtime_error("no deep vertex");
 }
 
+// A deep vertex at least 4 edges from c, so that the rings of the two
+// are apart (curves that touch have no well-defined sides).
+static Vertex farVertex(ManifoldSurfaceMesh& mesh, Vertex c, size_t from) {
+  VertexData<int> hops(mesh, -1);
+  std::vector<Vertex> queue = {c};
+  hops[c] = 0;
+  for (size_t i = 0; i < queue.size(); i++)
+    for (Vertex w : queue[i].adjacentVertices())
+      if (hops[w] < 0) hops[w] = hops[queue[i]] + 1, queue.push_back(w);
+  for (size_t i = from; i < mesh.nVertices(); i++) {
+    Vertex v = deepVertex(mesh, i);
+    if (hops[v] >= 4) return v;
+    i = v.getIndex();
+  }
+  throw std::runtime_error("no far vertex");
+}
+
 static Sources reversed(const Sources& c) { return Sources(c.rbegin(), c.rend()); }
 
 static void emitAll(ManifoldSurfaceMesh& mesh, VertexPositionGeometry& geom, size_t stride) {
@@ -141,7 +160,7 @@ static void emitAll(ManifoldSurfaceMesh& mesh, VertexPositionGeometry& geom, siz
   meanLength /= mesh.nEdges();
 
   Vertex c = deepVertex(mesh, mesh.nVertices() / 3);
-  Vertex far = deepVertex(mesh, 2 * mesh.nVertices() / 3);
+  Vertex far = farVertex(mesh, c, 2 * mesh.nVertices() / 3);
   std::vector<Halfedge> spokes;
   for (Halfedge he : c.outgoingHalfedges()) spokes.push_back(he);
   size_t deg = spokes.size();
