@@ -94,6 +94,12 @@ from mogeometry.surface.halfedge_element_types import (
     Vertex,
     VertexData,
 )
+from mogeometry.surface.boundary_first_flattening import (
+    BFF,
+    parameterize_bff,
+    parameterize_bff_from_exterior_angles,
+    parameterize_bff_from_scale_factors,
+)
 from mogeometry.surface.exact_geodesics import (
     GEODESIC_INF,
     SMALLEST_INTERVAL_RATIO,

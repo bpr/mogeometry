@@ -39,8 +39,9 @@ meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
 the heat method distance, the vector heat method, direction fields,
 and the signed heat method (with `BarycentricVector`), geodesic
 tracing (`trace_geodesic`), the fast marching method
-(`fmm_distance`), and exact geodesics (`GeodesicAlgorithmExact`, MMP;
-`vertex_geodesic_distance_within_radius`, by unfolding).
+(`fmm_distance`), exact geodesics (`GeodesicAlgorithmExact`, MMP;
+`vertex_geodesic_distance_within_radius`, by unfolding), and boundary
+first flattening (`BFF`, `parameterize_bff`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -622,6 +623,22 @@ Record each decision here, with its reason, when it is made.
   doc string); a test checks that scaling bob by 1e-6 or 1e6 scales the
   distances. Exact answers: a flat grid at three scales, a cube's
   corners, a flat torus from edge lengths, around an L's reflex corner.
+- BFF reference data (`tests/data/bff/`) is, on three disks (the wavy
+  grid, a jittered spherical cap, a saddle), every flattening (zero
+  scale factors, given ones, a circle's and a rectangle's exterior
+  angles) and both maps. geometry-central's BFF is wrong twice (the
+  module's doc string): its Dirichlet-to-Neumann map takes `u` with the
+  wrong sign, and its blocks are shifted by 1e-12. So the driver runs
+  most queries on a subclass that rebuilds the blocks unshifted and
+  passes `-u`, and the port agrees with that within 256 roundoffs of the
+  query's largest value (observed 29); geometry-central as is, within
+  262144 for `u = 0` (observed 50,000, the shift), and more than 0.01
+  away for other scale factors. Exact answers: a flat disk flattens to
+  itself (to 1e-13; from edge lengths alone too), a rectangle's straight
+  sides and right angles, a regular polygon from equal exterior angles,
+  the two maps inverse to each other and Gauss-Bonnet, a constant scale
+  factor scaling the flattening, orientation kept, a single triangle;
+  input that is not a connected triangulated disk raises.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

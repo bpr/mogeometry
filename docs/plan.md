@@ -99,8 +99,12 @@ library is about 40,000 lines of C++.
    any point; geometry-central's maximum distance, which never stopped
    it, and its log map at edge sources fixed), and the geodesic distance
    within a radius by unfolding (`vertex_geodesic_distance_within_radius`;
-   its line-side tolerance made scale invariant).
-   *Next:* parameterization (BFF).
+   its line-side tolerance made scale invariant), and boundary first
+   flattening (`BFF`, `parameterize_bff*`; its Dirichlet-to-Neumann
+   sign and the 1e-12 shift of its blocks fixed).
+   *Next:* uniformization (`uniformizeDisk`, on the hyperbolic Delaunay
+   flips of `simple_idt`) and `parameterizeDisk`, then the rest of
+   layer 4.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

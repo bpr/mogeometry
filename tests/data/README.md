@@ -18,6 +18,7 @@ each with the C++ driver that wrote it:
 | `trace_geodesic/` | `trace_geodesic/reference.cpp` | `tests/test_trace_geodesic.mojo` |
 | `fast_marching/` | `fast_marching/reference.cpp` | `tests/test_fast_marching.mojo` |
 | `exact_geodesics/` | `exact_geodesics/reference.cpp` | `tests/test_exact_geodesics.mojo` |
+| `bff/` | `bff/reference.cpp` | `tests/test_boundary_first_flattening.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -214,6 +215,18 @@ meshes and the wavy grid scaled by 1e-3 and by 1e6,
 3, and 5 mean edge lengths: the vertices within the radius and their
 distances. Its line-side tolerance is not scale invariant: on the grid
 scaled by 1e-6 it ran out of memory, so the driver scales by 1e-3.
+
+`bff/reference.txt` holds, for three generated disks (the wavy grid, a
+jittered spherical cap, a saddle over a polar disk), BFF's flattening
+with zero scale factors, with smooth scale factors along the boundary,
+and from exterior angles (equal ones, a circle; a quarter turn at four
+vertices, a rectangle), and its Dirichlet-to-Neumann and
+Neumann-to-Dirichlet maps on those inputs. Since geometry-central's BFF
+shifts its blocks by 1e-12 and its Dirichlet-to-Neumann map takes `u`
+with the wrong sign, these come from `Unshifted`, a subclass in the
+driver that rebuilds the blocks without the shift, with `-u` passed to
+`dirichletToNeumann`; the `_as_is` queries are geometry-central
+unchanged.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
