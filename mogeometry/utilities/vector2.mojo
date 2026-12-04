@@ -4,20 +4,19 @@
 # and vector2.ipp (commit 019669d, MIT License, Copyright (c) 2017-2019
 # Nicholas Sharp and the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Vectors in 2D (`mogeometry.utilities.vector2`)
-==============================================
-`Vector2`, a vector in the plane that is also a complex number `x + iy`:
-`*` and `/` between two vectors are complex multiplication and division,
-which is how geometry-central represents tangent vectors and rotations
-(multiplying by a unit vector rotates by its angle).
+"""Represents vectors in the plane that are also complex numbers.
 
-Differences from geometry-central:
+`Vector2` is a vector in the plane that is also a complex number
+`x + iy`: `*` and `/` between two vectors are complex multiplication and
+division, which is how geometry-central represents tangent vectors and
+rotations (multiplying by a unit vector rotates by its angle).
+
+*Differences from geometry-central:*
 
 - Free functions are methods, as for `Vector3` (see
   `mogeometry.utilities.vector3`): `dot(u, v)` is `u.dot(v)`,
   `cross(u, v)` is `u.cross(v)`, `cross3(u, v)` is `u.cross3(v)`,
-  `orientedAngle(u, v)` is `u.oriented_angle(v)`, and so on.
+  `oriented_angle(u, v)` is `u.oriented_angle(v)`, and so on.
 - `rotate(theta)`, deprecated in geometry-central because it rotates
   clockwise, is not ported; use `rotate_cw` or `rotate_ccw`.
 - The conversions to and from `std::complex<double>` are
@@ -29,6 +28,14 @@ Differences from geometry-central:
   glibc's `clog` in the last bit when `|z|` is near 1.
 - No stream input, `std::hash`, or `to_string`; `Vector2` is `Writable`
   and prints as `<x, y>`.
+
+Examples:
+
+```mojo
+var i = Vector2(0.0, 1.0)
+print(i * i)  # <-1.0, 0.0>
+print(Vector2(3.0, 4.0).norm())  # 5.0
+```
 """
 
 from std.complex import ComplexFloat64
@@ -58,11 +65,16 @@ from mogeometry.utilities.vector3 import Vector3
 
 @fieldwise_init
 struct Vector2(Equatable, TrivialRegisterPassable, Writable):
-    """A vector in 2D, `(x, y)`, which is also the complex number `x + iy`.
+    """Represents a vector in 2D, `(x, y)`, which is also the complex number
+    `x + iy`.
 
     `+` and `-` are componentwise; `*` and `/` by a scalar scale, and by
     another `Vector2` multiply or divide as complex numbers.
     """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var x: Float64
     """The first component (the real part)."""
@@ -70,12 +82,12 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
     """The second component (the imaginary part)."""
 
     # ===------------------------------------------------------------------=== #
-    # Constructors
+    # Factory methods
     # ===------------------------------------------------------------------=== #
 
     @staticmethod
     def zero() -> Self:
-        """The zero vector.
+        """Returns the zero vector.
 
         Returns:
             `(0, 0)`.
@@ -84,7 +96,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
 
     @staticmethod
     def constant(c: Float64) -> Self:
-        """A vector with both components equal to `c`.
+        """Returns a vector with both components equal to `c`.
 
         Args:
             c: The value of each component.
@@ -96,8 +108,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
 
     @staticmethod
     def from_angle(theta: Float64) -> Self:
-        """The unit vector at angle `theta` counterclockwise from the x
-        axis.
+        """Returns the unit vector at angle `theta` counterclockwise from the
+        x axis.
 
         Args:
             theta: The angle in radians.
@@ -109,7 +121,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
 
     @staticmethod
     def from_complex(c: ComplexFloat64) -> Self:
-        """The vector of a complex number's real and imaginary parts.
+        """Returns the vector of a complex number's real and imaginary parts.
 
         Args:
             c: The complex number.
@@ -121,7 +133,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
 
     @staticmethod
     def infinity() -> Self:
-        """The vector of positive infinities.
+        """Returns the vector of positive infinities.
 
         Returns:
             `(inf, inf)`.
@@ -131,7 +143,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
 
     @staticmethod
     def undefined() -> Self:
-        """The vector of NaNs, marking a value that was not computed.
+        """Returns the vector of NaNs, which marks a value that was not
+        computed.
 
         Returns:
             `(nan, nan)`.
@@ -139,28 +152,25 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         var n = nan[DType.float64]()
         return Self(n, n)
 
-    def to_complex(self) -> ComplexFloat64:
-        """The vector as a complex number.
-
-        Returns:
-            `x + iy`.
-        """
-        return ComplexFloat64(self.x, self.y)
-
     # ===------------------------------------------------------------------=== #
-    # Indexing and operators
+    # Operator dunders
     # ===------------------------------------------------------------------=== #
 
     def __getitem__(self, index: Int) -> Float64:
-        """The component at `index`: 0 is `x`, 1 is `y`.
+        """Returns the component at `index`: 0 is `x`, 1 is `y`.
 
         Args:
             index: 0 or 1.
 
         Returns:
             The component.
+
+        Preconditions:
+            `index` must be 0 or 1.
         """
-        debug_assert(0 <= index < 2, "Vector2 index out of range")
+        debug_assert(
+            0 <= index < 2, "expected a Vector2 index of 0 or 1, found ", index
+        )
         if index == 0:
             return self.x
         return self.y
@@ -171,15 +181,20 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         Args:
             index: 0 or 1.
             value: The new component.
+
+        Preconditions:
+            `index` must be 0 or 1.
         """
-        debug_assert(0 <= index < 2, "Vector2 index out of range")
+        debug_assert(
+            0 <= index < 2, "expected a Vector2 index of 0 or 1, found ", index
+        )
         if index == 0:
             self.x = value
         else:
             self.y = value
 
     def __add__(self, v: Self) -> Self:
-        """The componentwise sum.
+        """Returns the componentwise sum of two vectors.
 
         Args:
             v: The vector to add.
@@ -190,7 +205,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(self.x + v.x, self.y + v.y)
 
     def __sub__(self, v: Self) -> Self:
-        """The componentwise difference.
+        """Returns the componentwise difference of two vectors.
 
         Args:
             v: The vector to subtract.
@@ -201,7 +216,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(self.x - v.x, self.y - v.y)
 
     def __mul__(self, v: Self) -> Self:
-        """The complex product.
+        """Returns the complex product of two vectors.
 
         Args:
             v: The other factor.
@@ -212,7 +227,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(self.x * v.x - self.y * v.y, self.x * v.y + self.y * v.x)
 
     def __truediv__(self, v: Self) -> Self:
-        """The complex quotient.
+        """Returns the complex quotient of two vectors.
 
         Args:
             v: The divisor; zero gives infinities or NaNs.
@@ -227,7 +242,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         )
 
     def __mul__(self, s: Float64) -> Self:
-        """The vector scaled by `s`.
+        """Returns the vector scaled by `s`.
 
         Args:
             s: The scale factor.
@@ -238,7 +253,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(self.x * s, self.y * s)
 
     def __rmul__(self, s: Float64) -> Self:
-        """The vector scaled by `s`, written `s * v`.
+        """Returns the vector scaled by `s`, written `s * v`.
 
         Args:
             s: The scale factor.
@@ -249,7 +264,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(s * self.x, s * self.y)
 
     def __truediv__(self, s: Float64) -> Self:
-        """The vector divided by `s`, as a multiplication by `1 / s`.
+        """Returns the vector divided by `s`, as a multiplication by `1 / s`.
 
         Args:
             s: The divisor.
@@ -261,7 +276,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(self.x * r, self.y * r)
 
     def __neg__(self) -> Self:
-        """The negated vector.
+        """Returns the negated vector.
 
         Returns:
             `-self`.
@@ -322,7 +337,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         self.y /= s
 
     def __eq__(self, v: Self) -> Bool:
-        """Whether both components are equal.
+        """Returns whether both components are equal.
 
         Args:
             v: The vector to compare with.
@@ -333,7 +348,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self.x == v.x and self.y == v.y
 
     def __ne__(self, v: Self) -> Bool:
-        """Whether some component differs.
+        """Returns whether some component differs.
 
         Args:
             v: The vector to compare with.
@@ -342,6 +357,10 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
             True if `self` and `v` differ in some component.
         """
         return not (self == v)
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the vector as `<x, y>`.
@@ -352,11 +371,19 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         writer.write("<", self.x, ", ", self.y, ">")
 
     # ===------------------------------------------------------------------=== #
-    # Norms and normalization
+    # Methods
     # ===------------------------------------------------------------------=== #
 
+    def to_complex(self) -> ComplexFloat64:
+        """Returns the vector as a complex number.
+
+        Returns:
+            `x + iy`.
+        """
+        return ComplexFloat64(self.x, self.y)
+
     def norm(self) -> Float64:
-        """The Euclidean length (the complex modulus).
+        """Returns the Euclidean length (the complex modulus).
 
         Returns:
             `|self|`.
@@ -364,7 +391,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return sqrt(self.x * self.x + self.y * self.y)
 
     def norm2(self) -> Float64:
-        """The squared Euclidean length.
+        """Returns the squared Euclidean length.
 
         Returns:
             `|self|^2`.
@@ -372,7 +399,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self.x * self.x + self.y * self.y
 
     def normalize(self) -> Self:
-        """The unit vector in the same direction.
+        """Returns the unit vector in the same direction.
 
         The zero vector gives NaNs.
 
@@ -383,11 +410,12 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self * r
 
     def normalize_cutoff(self, mag: Float64 = 0.0) -> Self:
-        """The unit vector in the same direction, or `self` unchanged if its
-        length is at most `mag`.
+        """Returns the unit vector in the same direction, or `self` unchanged
+        if its length is at most `mag`.
 
         Args:
-            mag: Vectors no longer than this are returned unscaled.
+            mag: Vectors no longer than this are returned unscaled (defaults
+                to 0).
 
         Returns:
             `self / |self|`, or `self`.
@@ -399,19 +427,15 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self * r
 
     def unit(self) -> Self:
-        """The unit vector in the same direction (`normalize`).
+        """Returns the unit vector in the same direction (`normalize()`).
 
         Returns:
             `self / |self|`.
         """
         return self.normalize()
 
-    # ===------------------------------------------------------------------=== #
-    # Rotations and complex functions
-    # ===------------------------------------------------------------------=== #
-
     def rotate_cw(self, theta: Float64) -> Self:
-        """The vector rotated clockwise by `theta`.
+        """Returns the vector rotated clockwise by `theta`.
 
         Args:
             theta: The angle in radians.
@@ -427,7 +451,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         )
 
     def rotate_ccw(self, theta: Float64) -> Self:
-        """The vector rotated counterclockwise by `theta`.
+        """Returns the vector rotated counterclockwise by `theta`.
 
         Args:
             theta: The angle in radians.
@@ -438,7 +462,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self.rotate_cw(-theta)
 
     def rotate90(self) -> Self:
-        """The vector rotated a quarter turn counterclockwise (times `i`).
+        """Returns the vector rotated a quarter turn counterclockwise (times
+        `i`).
 
         Returns:
             `(-y, x)`.
@@ -446,7 +471,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(-self.y, self.x)
 
     def pow(self, p: Float64) -> Self:
-        """The complex power `self^p`, on the principal branch.
+        """Returns the complex power `self^p`, on the principal branch.
 
         Args:
             p: The real exponent.
@@ -464,7 +489,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(rho * cos(theta), rho * sin(theta))
 
     def pow(self, p: Self) -> Self:
-        """The complex power `self^p`, on the principal branch.
+        """Returns the complex power `self^p`, on the principal branch.
 
         Args:
             p: The complex exponent.
@@ -481,7 +506,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(rho * cos(e_im), rho * sin(e_im))
 
     def conj(self) -> Self:
-        """The complex conjugate.
+        """Returns the complex conjugate.
 
         Returns:
             `(x, -y)`.
@@ -489,7 +514,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(self.x, -self.y)
 
     def inv(self) -> Self:
-        """The complex reciprocal.
+        """Returns the complex reciprocal.
 
         Returns:
             `1 / self` as a complex number.
@@ -497,7 +522,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(1.0, 0.0) / self
 
     def arg(self) -> Float64:
-        """The angle counterclockwise from the x axis (the complex
+        """Returns the angle counterclockwise from the x axis (the complex
         argument).
 
         Returns:
@@ -505,12 +530,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         """
         return atan2(self.y, self.x)
 
-    # ===------------------------------------------------------------------=== #
-    # Products and angles
-    # ===------------------------------------------------------------------=== #
-
     def dot(self, v: Self) -> Float64:
-        """The dot product.
+        """Returns the dot product with `v`.
 
         Args:
             v: The other vector.
@@ -521,7 +542,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self.x * v.x + self.y * v.y
 
     def cross(self, v: Self) -> Float64:
-        """The 2D cross product, the z component of the 3D one.
+        """Returns the 2D cross product with `v`, the z component of the 3D
+        one.
 
         Args:
             v: The other vector.
@@ -532,7 +554,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self.x * v.y - self.y * v.x
 
     def cross3(self, v: Self) -> Vector3:
-        """The 3D cross product of the two vectors in the xy plane.
+        """Returns the 3D cross product with `v`, both vectors taken in the
+        xy plane.
 
         Args:
             v: The other vector.
@@ -543,7 +566,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Vector3(0.0, 0.0, self.x * v.y - self.y * v.x)
 
     def sum(self) -> Float64:
-        """The sum of the components.
+        """Returns the sum of the components.
 
         Returns:
             `x + y`.
@@ -551,7 +574,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return self.x + self.y
 
     def angle(self, v: Self) -> Float64:
-        """The unsigned angle between `self` and `v`.
+        """Returns the unsigned angle between `self` and `v`.
 
         Args:
             v: The other vector.
@@ -562,7 +585,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return acos(fmax(-1.0, fmin(1.0, self.unit().dot(v.unit()))))
 
     def oriented_angle(self, v: Self) -> Float64:
-        """The signed angle from `self` to `v`, counterclockwise positive.
+        """Returns the signed angle from `self` to `v`, counterclockwise
+        positive.
 
         Args:
             v: The vector the angle is measured to.
@@ -574,12 +598,8 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         var v_hat = v.unit()
         return atan2(u_hat.cross(v_hat), u_hat.dot(v_hat))
 
-    # ===------------------------------------------------------------------=== #
-    # Other operations
-    # ===------------------------------------------------------------------=== #
-
     def is_finite(self) -> Bool:
-        """Whether both components are finite.
+        """Returns whether both components are finite.
 
         Returns:
             True if no component is infinite or NaN.
@@ -587,7 +607,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return isfinite(self.x) and isfinite(self.y)
 
     def is_defined(self) -> Bool:
-        """Whether no component is NaN.
+        """Returns whether no component is NaN.
 
         Returns:
             True if no component is NaN.
@@ -595,7 +615,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return not isnan(self.x) and not isnan(self.y)
 
     def clamp(self, low: Self, high: Self) -> Self:
-        """The vector clamped componentwise to `[low, high]`.
+        """Returns the vector clamped componentwise to `[low, high]`.
 
         Args:
             low: The lower bounds.
@@ -607,7 +627,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(clamp(self.x, low.x, high.x), clamp(self.y, low.y, high.y))
 
     def componentwise_min(self, v: Self) -> Self:
-        """The componentwise minimum, ignoring NaNs (C's `fmin`).
+        """Returns the componentwise minimum, ignoring NaNs (C's `fmin`).
 
         Args:
             v: The other vector.
@@ -618,7 +638,7 @@ struct Vector2(Equatable, TrivialRegisterPassable, Writable):
         return Self(fmin(self.x, v.x), fmin(self.y, v.y))
 
     def componentwise_max(self, v: Self) -> Self:
-        """The componentwise maximum, ignoring NaNs (C's `fmax`).
+        """Returns the componentwise maximum, ignoring NaNs (C's `fmax`).
 
         Args:
             v: The other vector.

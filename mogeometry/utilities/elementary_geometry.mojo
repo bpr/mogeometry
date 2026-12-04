@@ -9,24 +9,27 @@
 # (src/LU/Determinant.h, MPL2, Copyright (C) 2008 Benoit Jacob), which
 # geometry-central calls.
 # ===----------------------------------------------------------------------=== #
-"""
-Elementary Geometry (`mogeometry.utilities.elementary_geometry`)
-================================================================
-Triangles, segments, and rays: triangle areas from edge lengths, laying
-out a triangle in the plane, distances to segments, line intersections,
-the incircle test, and the fourth vertex of a tetrahedron from its edge
-lengths.
+"""Computes with triangles, segments, and rays.
 
-Differences from geometry-central:
-
-- `pointLineSegmentNeaestLocation` is spelled
-  `point_line_segment_nearest_location`.
-- `triTriIntersection` (`src/utilities/tri_tri_intersect.cpp`) is not
-  ported yet; it has no users before the mesh-changing algorithms.
+The module offers triangle areas from edge lengths, laying out a triangle
+in the plane, distances to segments, line intersections, the incircle
+test, and the fourth vertex of a tetrahedron from its edge lengths.
 
 None of these functions guards against degenerate input: as in
 geometry-central, colinear lines give infinite or NaN parameters, and a
 triangle that violates the triangle inequality has area 0.
+
+*Differences from geometry-central:* `tri_tri_intersection`
+(`src/utilities/tri_tri_intersect.cpp`) is not ported yet; it has no
+users before the mesh-changing algorithms.
+
+Examples:
+
+```mojo
+print(triangle_area(3.0, 4.0, 5.0))  # 6.0
+var c = layout_triangle_vertex(Vector2(0.0, 0.0), Vector2(4.0, 0.0), 3.0, 5.0)
+print(c.x, c.y)  # 4.0 3.0
+```
 """
 
 from std.math import sqrt
@@ -37,7 +40,8 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 def _std_max(a: Float64, b: Float64) -> Float64:
-    # std::max(a, b): b only if a < b, so a NaN b gives a
+    """Returns `std::max(a, b)`: `b` only if `a < b`, so a NaN `b` gives
+    `a`."""
     return b if a < b else a
 
 
@@ -47,7 +51,7 @@ def _std_max(a: Float64, b: Float64) -> Float64:
 
 
 def triangle_area(l_ab: Float64, l_bc: Float64, l_ca: Float64) -> Float64:
-    """The area of a triangle from its edge lengths, by Heron's formula.
+    """Returns the area of a triangle from its edge lengths, by Heron's formula.
 
     Args:
         l_ab: The length of edge AB.
@@ -65,8 +69,8 @@ def triangle_area(l_ab: Float64, l_bc: Float64, l_ca: Float64) -> Float64:
 def triangle_is_valid(
     a: Float64, b: Float64, c: Float64, tolerance: Float64 = 0.0
 ) -> Bool:
-    """Whether three lengths satisfy the triangle inequalities, up to
-    `tolerance`.
+    """Returns whether three lengths satisfy the triangle inequalities, up
+    to `tolerance`.
 
     Args:
         a: The first length.
@@ -88,8 +92,8 @@ def triangle_is_valid(
 def layout_triangle_vertex(
     p_a: Vector2, p_b: Vector2, l_bc: Float64, l_ca: Float64
 ) -> Vector2:
-    """The third vertex `C` of triangle ABC, given `A`, `B`, and the
-    lengths of the other two edges.
+    """Returns the third vertex `C` of triangle ABC, given `A`, `B`, and
+    the lengths of the other two edges.
 
     Args:
         p_a: The position of A.
@@ -117,7 +121,7 @@ def layout_triangle_vertex(
 def point_line_segment_distance(
     p: Vector2, line_a: Vector2, line_b: Vector2
 ) -> Float64:
-    """The distance from a point to a segment in the plane.
+    """Returns the distance from a point to a segment in the plane.
 
     Args:
         p: The point.
@@ -137,8 +141,8 @@ def point_line_segment_distance(
 
 @fieldwise_init
 struct SegmentSegmentIntersectionResult2D(TrivialRegisterPassable):
-    """Where two segments' lines cross, as `segment_segment_intersection`
-    returns it."""
+    """Holds where two segments' lines cross, as
+    `segment_segment_intersection` returns it."""
 
     var t_a: Float64
     """The crossing's parameter along the first segment, 0 at its start
@@ -151,8 +155,8 @@ struct SegmentSegmentIntersectionResult2D(TrivialRegisterPassable):
 
 @fieldwise_init
 struct RaySegmentIntersectionResult2D(TrivialRegisterPassable):
-    """Where a ray's line crosses a segment's, as `ray_segment_intersection`
-    returns it."""
+    """Holds where a ray's line crosses a segment's, as
+    `ray_segment_intersection` returns it."""
 
     var t_ray: Float64
     """The crossing's distance along the ray, in units of its direction;
@@ -164,8 +168,8 @@ struct RaySegmentIntersectionResult2D(TrivialRegisterPassable):
 
 @fieldwise_init
 struct RayRayIntersectionResult2D(TrivialRegisterPassable):
-    """Where two rays' lines cross, as `ray_ray_intersection` returns
-    it."""
+    """Holds where two rays' lines cross, as `ray_ray_intersection`
+    returns it."""
 
     var t_ray1: Float64
     """The crossing's distance along the first ray, in units of its
@@ -177,7 +181,8 @@ struct RayRayIntersectionResult2D(TrivialRegisterPassable):
 def segment_segment_intersection(
     p_a_start: Vector2, p_a_end: Vector2, p_b_start: Vector2, p_b_end: Vector2
 ) -> SegmentSegmentIntersectionResult2D:
-    """Where the lines of two segments cross, and whether the segments do.
+    """Returns where the lines of two segments cross, and whether the
+    segments do.
 
     No special care is taken for nearly colinear segments.
 
@@ -204,7 +209,7 @@ def segment_segment_intersection(
 def ray_segment_intersection(
     ray_start: Vector2, ray_dir: Vector2, line_start: Vector2, line_end: Vector2
 ) -> RaySegmentIntersectionResult2D:
-    """Where a ray's line crosses a segment's line.
+    """Returns where a ray's line crosses a segment's line.
 
     The parameters are not limited to the ray or the segment; check
     `t_ray >= 0` and `0 <= t_line <= 1` for an actual hit. No special
@@ -234,7 +239,7 @@ def ray_ray_intersection(
     ray2_start: Vector2,
     ray2_dir: Vector2,
 ) -> RayRayIntersectionResult2D:
-    """Where the lines of two rays cross.
+    """Returns where the lines of two rays cross.
 
     The parameters may be negative; no special care is taken for nearly
     parallel rays.
@@ -260,7 +265,8 @@ def ray_ray_intersection(
 def _det4_helper(
     m: SIMD[DType.float64, 16], j: Int, k: Int, r: Int, s: Int
 ) -> Float64:
-    # Eigen's bruteforce_det4_helper, m row major
+    """Returns one term of Eigen's `bruteforce_det4_helper`, with `m` in
+    row-major order."""
     return (m[4 * j + 0] * m[4 * k + 1] - m[4 * k + 0] * m[4 * j + 1]) * (
         m[4 * r + 2] * m[4 * s + 3] - m[4 * s + 2] * m[4 * r + 3]
     )
@@ -269,8 +275,8 @@ def _det4_helper(
 def in_circle_test(
     p_a: Vector2, p_b: Vector2, p_c: Vector2, p_test: Vector2
 ) -> Bool:
-    """Whether `p_test` is inside the circumcircle of the counterclockwise
-    triangle ABC.
+    """Returns whether `p_test` is inside the circumcircle of the
+    counterclockwise triangle ABC.
 
     A plain floating-point determinant: no exact predicates or epsilons,
     so the answer near the circle is not reliable.
@@ -311,7 +317,7 @@ def in_circle_test(
 def point_line_segment_nearest_location(
     p: Vector3, line_a: Vector3, line_b: Vector3
 ) -> Float64:
-    """The parameter of the point of a segment nearest to `p`.
+    """Returns the parameter of the point of a segment nearest to `p`.
 
     Args:
         p: The point.
@@ -330,7 +336,7 @@ def point_line_segment_nearest_location(
 def point_line_segment_distance(
     p: Vector3, line_a: Vector3, line_b: Vector3
 ) -> Float64:
-    """The distance from a point to a segment in space.
+    """Returns the distance from a point to a segment in space.
 
     Args:
         p: The point.
@@ -353,8 +359,8 @@ def tet_fourth_point(
     l_bd: Float64,
     l_cd: Float64,
 ) -> Vector3:
-    """The fourth vertex `d` of a tetrahedron, given the other three and
-    the lengths of the edges to it.
+    """Returns the fourth vertex `d` of a tetrahedron, given the other
+    three and the lengths of the edges to it.
 
     Args:
         a: The first vertex.

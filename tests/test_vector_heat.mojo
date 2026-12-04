@@ -8,7 +8,7 @@ from std.math import atan2, cos, isfinite, isnan, pi, sin, sqrt
 from std.memory import bitcast
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
-from molina import real_vector
+from molina import CSRMatrix, real_vector
 
 from mogeometry import (
     EdgeData,
@@ -234,13 +234,13 @@ jittered torus, where the port and geometry-central differ by 26,000
 roundoffs; elsewhere at most 119, at ratios up to 3,000)."""
 
 
-def _amplification[
-    G: IntrinsicGeometry
-](
-    mut solver: VectorHeatMethodSolver, mut geom: G, source: SurfacePoint
+def _amplification(
+    mut solver: VectorHeatMethodSolver,
+    mut geom: Some[IntrinsicGeometry],
+    source: SurfacePoint,
 ) raises -> VertexData[Float64]:
-    """For an affine log map about `source`: at each vertex, how much
-    smaller the homogeneous coordinate is than its largest, at least 1.
+    """Returns, for an affine log map about `source`, how much smaller the
+    homogeneous coordinate is at each vertex than its largest, at least 1.
     That coordinate is scalar heat flowed from the source's vertex (the
     last row of every affine transport is `[0, 0, 1]`); a point on an
     edge or in a face blends its vertices' maps, so the worst of them."""
@@ -353,8 +353,8 @@ def test_vector_heat_matches_geometry_central() raises:
 
 
 def _flat_grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
-    """An `n x n` grid of squares of side `h` in the plane, each cut into
-    two right triangles (alternating diagonals): Delaunay."""
+    """Builds an `n x n` grid of squares of side `h` in the plane, each cut
+    into two right triangles (alternating diagonals): Delaunay."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -376,13 +376,13 @@ def _flat_grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
 
 
 def _periodic(d: Int, n: Int) -> Int:
-    """`d` modulo `n`, in `[-n/2, n/2)`."""
+    """Returns `d` modulo `n`, in `[-n/2, n/2)`."""
     return (d + n + n // 2) % n - n // 2
 
 
 def _flat_torus(n: Int, h: Float64) raises -> EdgeLengthGeometry:
-    """A flat torus: an `n x n` periodic grid of squares of side `h`, each
-    cut into two right triangles, by its edge lengths (it has no
+    """Builds a flat torus: an `n x n` periodic grid of squares of side
+    `h`, each cut into two right triangles, by its edge lengths (it has no
     embedding). Every vertex has angle sum `2 pi` and the connection has
     no holonomy, so parallel transport is the identity in the grid's
     frame. Vertex `i * n + j` is at grid point `(i, j)`."""
@@ -406,7 +406,7 @@ def _flat_torus(n: Int, h: Float64) raises -> EdgeLengthGeometry:
 def _grid_offset(
     mesh: ManifoldSurfaceMesh, he: Halfedge, n: Int, h: Float64
 ) -> Vector2:
-    """The vector along `he` in the flat torus's grid frame."""
+    """Returns the vector along `he` in the flat torus's grid frame."""
     var u = mesh.vertex(he).index()
     var w = mesh.tip_vertex(he).index()
     return Vector2(
@@ -451,8 +451,8 @@ def test_transport_on_flat_torus_is_parallel() raises:
 def _torus_log_map_error(
     strategy: LogMapStrategy, n: Int
 ) raises -> Tuple[Float64, Float64]:
-    """On an `n x n` flat torus of side 1: the worst and mean error of the
-    log map about vertex 0 against the grid offset (its exact value
+    """Returns, on an `n x n` flat torus of side 1, the worst and mean
+    error of the log map about vertex 0 against the grid offset (its exact value
     inside the injectivity radius, 1/2), relative to the distance, at
     vertices from two rings out to a quarter of the period."""
     var h = 1.0 / Float64(n)
@@ -549,8 +549,9 @@ def test_log_map_of_surface_points() raises:
     """A point at a vertex gives the vertex's log map, bit for bit; a
     point on an edge at `t = 0`, the tail's, rotated into the edge's
     basis (along its halfedge), so the edge's tip is on its first axis
-    (at its length, for the affine strategies); at `t = 1`, the tip's, rotated likewise (to an ulp or
-    two: the blend's multiply-adds may be fused)."""
+    (at its length, for the affine strategies); at `t = 1`, the tip's,
+    rotated likewise (to an ulp or two: the blend's multiply-adds may be
+    fused)."""
     var geom = _flat_grid(9, 0.125)
     var solver = VectorHeatMethodSolver(geom)
     ref mesh = geom.mesh()
@@ -608,9 +609,9 @@ def test_low_level_solves() raises:
     geom.require[Quantity.COTAN_LAPLACIAN]()
     geom.require[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
     geom.require[Quantity.VERTEX_CONNECTION_LAPLACIAN]()
-    var l = geom.cotan_laplacian().copy()
-    var m = geom.vertex_lumped_mass_matrix().copy()
-    var lc = geom.vertex_connection_laplacian().copy()
+    var l = CSRMatrix(copy=geom.cotan_laplacian())
+    var m = CSRMatrix(copy=geom.vertex_lumped_mass_matrix())
+    var lc = CSRMatrix(copy=geom.vertex_connection_laplacian())
     geom.unrequire[Quantity.COTAN_LAPLACIAN]()
     geom.unrequire[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
     geom.unrequire[Quantity.VERTEX_CONNECTION_LAPLACIAN]()

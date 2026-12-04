@@ -6,64 +6,66 @@
 # 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Cached geometry quantities (`mogeometry.surface.base_geometry_interface`)
-=========================================================================
-The machinery every surface geometry shares: `Quantity` names the
-quantities a geometry can compute (edge lengths, face areas, normals,
-...), `GeometryCache` stores them, and the `BaseGeometry` trait
-computes them on demand and keeps them until they are no longer
-needed, as geometry-central's `BaseGeometryInterface` and
-`DependentQuantity` do.
+"""Computes the quantities of a surface geometry on demand and caches them.
 
-```mojo
-geom.require[Quantity.FACE_AREAS]()      # computes them (and what they need)
-var a = geom.face_areas()[f]
-geom.unrequire[Quantity.FACE_AREAS]()    # may be freed by purge()
-```
+Every surface geometry shares this machinery: `Quantity` names the
+quantities a geometry can compute (edge lengths, face areas, normals,
+...), `GeometryCache` stores them, and the `BaseGeometry` trait computes
+them on demand and keeps them until they are no longer needed, as
+geometry-central's `BaseGeometryInterface` and `DependentQuantity` do.
 
 A geometry owns its mesh (`geom.mesh()`), and notices when it changes.
 After a mutation through `geom.mesh_mut()`, or a change of its input
-(`vertex_positions_mut()`, `edge_lengths_mut()`), the next `require` or
+(`vertex_positions_mut()`, `edge_lengths_mut()`), the next `require()` or
 `refresh()` syncs the input to the mesh, drops every computed quantity,
 and recomputes the required ones. In debug builds, reading a quantity
 that was never computed, or that is stale (`refresh()` not called since
-the mesh or the input changed), stops the program; with
-`-D ASSERT=none` the check compiles out.
+the mesh or the input changed), stops the program; with `-D ASSERT=none`
+the check compiles out.
 
 Each realization (`VertexPositionGeometry`, `EdgeLengthGeometry`)
 states, for each quantity, which quantities it is computed from
-(`_dependencies`); `require` computes those first. The computations are
-public functions too (`compute_face_areas`, ...), usable without a
+(`_dependencies()`); `require()` computes those first. The computations
+are public functions too (`compute_face_areas()`, ...), usable without a
 cache.
 
-Differences from geometry-central:
+*Differences from geometry-central:*
 
 - The geometry owns its mesh; geometry-central's holds a reference.
 - `require[Quantity.X]()` and `unrequire[Quantity.X]()` replace
-  `requireX()` and `unrequireX()`, and accessor methods (`face_areas()`)
-  replace the public fields. Reads are immutable; the input is changed
-  through `vertex_positions_mut()` or `edge_lengths_mut()`.
-- `require` refreshes by itself after the mesh or the input changes;
-  geometry-central needs `refreshQuantities()` (here `refresh()`, which
+  `require_x()` and `unrequire_x()`, and accessor methods
+  (`face_areas()`) replace the public fields. Reads are immutable; the
+  input is changed through `vertex_positions_mut()` or
+  `edge_lengths_mut()`.
+- `require()` refreshes by itself after the mesh or the input changes;
+  geometry-central needs `refresh_quantities()` (here `refresh()`, which
   does nothing when nothing changed).
 - Requiring a quantity a geometry does not provide (face normals of an
   `EdgeLengthGeometry`) is a compile error.
-- A copy (`geom.copy()`) copies the computed quantities and the require
-  counts; geometry-central's `copy()` starts with none.
-- No `reinterpretTo`.
+- A copy (the copy initializer, `VertexPositionGeometry(copy=geom)`)
+  copies the computed quantities and the require counts;
+  geometry-central's `copy()` starts with none.
+- No `reinterpret_to`.
 - The operators are molina `CSRMatrix`es, not Eigen matrices.
 - The DEC operators come as one quantity, `Quantity.DEC_OPERATORS`
-  (geometry-central's `requireDECOperators()`), read through
+  (geometry-central's `require_dec_operators()`), read through
   `dec_operators()` or one by one (`d0()`, `hodge1_inverse()`, ...).
 - The complex operators (the connection Laplacians) are real
   `CSRMatrix`es of twice the size, in the layout of geometry-central's
-  `complexToReal` (`mogeometry.utilities.linear_algebra_utilities`).
+  `complex_to_real` (`mogeometry.utilities.linear_algebra_utilities`).
 - The polygon operators' virtual vertex weights are a public quantity
   (`Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS`, one per halfedge: the
   weight of its tail vertex), as are the virtual vertices
   (`Quantity.VIRTUAL_REFINEMENT_AREA_POINTS`); geometry-central keeps
   them protected, the weights as one vector per face.
+
+Examples:
+
+```mojo
+geom.require[Quantity.FACE_AREAS]()      # computes them (and what they need)
+var area = geom.face_areas()[f]
+geom.unrequire[Quantity.FACE_AREAS]()    # may be freed by purge()
+```
 """
 
 from std.collections import Optional
@@ -85,8 +87,14 @@ from mogeometry.utilities.vector3 import TangentBasis, Vector3
 
 
 struct GeometryLevel:
-    """Which interface a quantity belongs to; a geometry provides the
-    quantities of its level and below."""
+    """Names the interface a quantity belongs to.
+
+    A geometry provides the quantities of its level and below.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
 
     comptime BASE = 0
     """Element indices (`BaseGeometry`)."""
@@ -99,8 +107,15 @@ struct GeometryLevel:
 
 
 struct Quantity:
-    """The quantities a geometry computes, as `comptime` ids for
-    `require[q]()`, `unrequire[q]()`, and the dependency tables."""
+    """Names the quantities a geometry computes.
+
+    Each quantity is a `comptime` id for `require[quantity]()`,
+    `unrequire[quantity]()`, and the dependency tables.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
 
     # Base
     comptime VERTEX_INDICES = 0
@@ -224,34 +239,38 @@ struct Quantity:
     comptime COUNT = 55
     """The number of quantities (they fit in a `UInt64` bit mask)."""
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     @staticmethod
-    def level(q: Int) -> Int:
-        """The interface a quantity belongs to.
+    def level(quantity: Int) -> Int:
+        """Returns the interface a quantity belongs to.
 
         Args:
-            q: The quantity.
+            quantity: The quantity.
 
         Returns:
             A `GeometryLevel`.
         """
-        if q >= Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+        if quantity >= Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
             return GeometryLevel.EMBEDDED
-        if q >= Quantity.COTAN_LAPLACIAN:
+        if quantity >= Quantity.COTAN_LAPLACIAN:
             return GeometryLevel.INTRINSIC
-        if q < Quantity.EDGE_LENGTHS:
+        if quantity < Quantity.EDGE_LENGTHS:
             return GeometryLevel.BASE
-        if q < Quantity.EDGE_DIHEDRAL_ANGLES:
+        if quantity < Quantity.EDGE_DIHEDRAL_ANGLES:
             return GeometryLevel.INTRINSIC
-        if q < Quantity.VERTEX_POSITIONS:
+        if quantity < Quantity.VERTEX_POSITIONS:
             return GeometryLevel.EXTRINSIC
         return GeometryLevel.EMBEDDED
 
     @staticmethod
-    def name(q: Int) -> StaticString:
-        """A quantity's name, for messages.
+    def name(quantity: Int) -> StaticString:
+        """Returns a quantity's name, for messages.
 
         Args:
-            q: The quantity.
+            quantity: The quantity.
 
         Returns:
             Its accessor's name (`"face_areas"`).
@@ -314,30 +333,30 @@ struct Quantity:
             "simple_polygon_vertex_connection_laplacian",
         ]
         comptime for i in range(len(names)):
-            if q == i:
+            if quantity == i:
                 comptime name = names[i]
                 return name
         return "unknown quantity"
 
 
 @always_inline
-def depends(*qs: Int) -> UInt64:
-    """A dependency set: the bit mask of some quantities.
+def depends(*quantities: Int) -> UInt64:
+    """Returns a dependency set: the bit mask of some quantities.
 
     Args:
-        qs: The quantities.
+        quantities: The quantities.
 
     Returns:
-        The mask, with bit `q` set for each.
+        The mask, with the bit of each quantity set.
     """
     var m = UInt64(0)
-    for q in qs:
-        m |= UInt64(1) << UInt64(q)
+    for quantity in quantities:
+        m |= UInt64(1) << UInt64(quantity)
     return m
 
 
 struct DECOperators(Copyable, Movable):
-    """The discrete exterior calculus operators of a triangle mesh.
+    """Holds the discrete exterior calculus operators of a triangle mesh.
 
     They are built as geometry-central builds them, with rows and columns
     by the dense `vertex_indices()`, `edge_indices()`, and
@@ -351,6 +370,10 @@ struct DECOperators(Copyable, Movable):
       (barycentric), `hodge1` the edge cotan weights, `hodge2` one over
       the face areas; and their inverses, each entry one over the star's.
     """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var hodge0: CSRMatrix
     """Vertices x vertices: the barycentric dual areas."""
@@ -369,6 +392,10 @@ struct DECOperators(Copyable, Movable):
     var d1: CSRMatrix
     """Faces x edges: the coboundary on edges."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(
         out self,
         var hodge0: CSRMatrix,
@@ -380,7 +407,7 @@ struct DECOperators(Copyable, Movable):
         var d0: CSRMatrix,
         var d1: CSRMatrix,
     ):
-        """The eight operators.
+        """Gathers the eight operators.
 
         Args:
             hodge0: The vertex star.
@@ -402,12 +429,12 @@ struct DECOperators(Copyable, Movable):
         self.d1 = d1^
 
 
-def base_dependencies(q: Int) -> UInt64:
-    """What each base quantity is computed from: nothing (the element
-    indices come from the mesh).
+def base_dependencies(quantity: Int) -> UInt64:
+    """Returns what each base quantity is computed from: nothing (the
+    element indices come from the mesh).
 
     Args:
-        q: The quantity.
+        quantity: The quantity.
 
     Returns:
         The bit mask of its dependencies (0).
@@ -416,7 +443,8 @@ def base_dependencies(q: Int) -> UInt64:
 
 
 struct GeometryCache(Copyable, Movable):
-    """The computed quantities of a geometry, with their require counts.
+    """Holds the computed quantities of a geometry, with their require
+    counts.
 
     A realization of `BaseGeometry` holds one and returns it from
     `_cache()`; the trait's methods do the rest. A quantity is stored
@@ -425,12 +453,17 @@ struct GeometryCache(Copyable, Movable):
     through the geometry's accessors.
     """
 
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
     var tick: Int
     """The mesh's `modification_tick()` the quantities were computed at."""
     var input_changed: Bool
     """Whether the input changed since the quantities were computed."""
     var computed: UInt64
-    """Bit `q` is set when quantity `q` is stored."""
+    """The bit mask of the stored quantities (bit `Quantity.X` set when
+    quantity `X` is stored)."""
     var counts: List[Int]
     """How many times each quantity is required."""
 
@@ -550,8 +583,12 @@ struct GeometryCache(Copyable, Movable):
     var simple_polygon_vertex_connection_laplacian: Optional[CSRMatrix]
     """`Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN`."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, tick: Int):
-        """An empty cache.
+        """Creates an empty cache.
 
         Args:
             tick: The mesh's current `modification_tick()`.
@@ -616,302 +653,274 @@ struct GeometryCache(Copyable, Movable):
         self.simple_polygon_divergence_matrix = None
         self.simple_polygon_vertex_connection_laplacian = None
 
-    def has(self, q: Int) -> Bool:
-        """Whether a quantity is stored.
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def has(self, quantity: Int) -> Bool:
+        """Returns whether a quantity is stored.
 
         Args:
-            q: The quantity.
+            quantity: The quantity.
 
         Returns:
             True if it is computed.
         """
-        return (self.computed >> UInt64(q)) & 1 == 1
+        return (self.computed >> UInt64(quantity)) & 1 == 1
 
-    def drop(mut self, q: Int):
+    def drop(mut self, quantity: Int):
         """Frees a quantity (it is computed again when next needed).
 
         Args:
-            q: The quantity.
+            quantity: The quantity.
         """
-        self.computed &= ~(UInt64(1) << UInt64(q))
-        if q == Quantity.VERTEX_INDICES:
+        self.computed &= ~(UInt64(1) << UInt64(quantity))
+        if quantity == Quantity.VERTEX_INDICES:
             self.vertex_indices = None
-        elif q == Quantity.INTERIOR_VERTEX_INDICES:
+        elif quantity == Quantity.INTERIOR_VERTEX_INDICES:
             self.interior_vertex_indices = None
-        elif q == Quantity.EDGE_INDICES:
+        elif quantity == Quantity.EDGE_INDICES:
             self.edge_indices = None
-        elif q == Quantity.HALFEDGE_INDICES:
+        elif quantity == Quantity.HALFEDGE_INDICES:
             self.halfedge_indices = None
-        elif q == Quantity.CORNER_INDICES:
+        elif quantity == Quantity.CORNER_INDICES:
             self.corner_indices = None
-        elif q == Quantity.FACE_INDICES:
+        elif quantity == Quantity.FACE_INDICES:
             self.face_indices = None
-        elif q == Quantity.BOUNDARY_LOOP_INDICES:
+        elif quantity == Quantity.BOUNDARY_LOOP_INDICES:
             self.boundary_loop_indices = None
-        elif q == Quantity.EDGE_LENGTHS:
+        elif quantity == Quantity.EDGE_LENGTHS:
             self.edge_lengths = None
-        elif q == Quantity.FACE_AREAS:
+        elif quantity == Quantity.FACE_AREAS:
             self.face_areas = None
-        elif q == Quantity.VERTEX_DUAL_AREAS:
+        elif quantity == Quantity.VERTEX_DUAL_AREAS:
             self.vertex_dual_areas = None
-        elif q == Quantity.CORNER_ANGLES:
+        elif quantity == Quantity.CORNER_ANGLES:
             self.corner_angles = None
-        elif q == Quantity.VERTEX_ANGLE_SUMS:
+        elif quantity == Quantity.VERTEX_ANGLE_SUMS:
             self.vertex_angle_sums = None
-        elif q == Quantity.CORNER_SCALED_ANGLES:
+        elif quantity == Quantity.CORNER_SCALED_ANGLES:
             self.corner_scaled_angles = None
-        elif q == Quantity.VERTEX_GAUSSIAN_CURVATURES:
+        elif quantity == Quantity.VERTEX_GAUSSIAN_CURVATURES:
             self.vertex_gaussian_curvatures = None
-        elif q == Quantity.FACE_GAUSSIAN_CURVATURES:
+        elif quantity == Quantity.FACE_GAUSSIAN_CURVATURES:
             self.face_gaussian_curvatures = None
-        elif q == Quantity.HALFEDGE_COTAN_WEIGHTS:
+        elif quantity == Quantity.HALFEDGE_COTAN_WEIGHTS:
             self.halfedge_cotan_weights = None
-        elif q == Quantity.EDGE_COTAN_WEIGHTS:
+        elif quantity == Quantity.EDGE_COTAN_WEIGHTS:
             self.edge_cotan_weights = None
-        elif q == Quantity.SHAPE_LENGTH_SCALE:
+        elif quantity == Quantity.SHAPE_LENGTH_SCALE:
             self.shape_length_scale = -1.0
-        elif q == Quantity.MESH_LENGTH_SCALE:
+        elif quantity == Quantity.MESH_LENGTH_SCALE:
             self.mesh_length_scale = -1.0
-        elif q == Quantity.HALFEDGE_VECTORS_IN_FACE:
+        elif quantity == Quantity.HALFEDGE_VECTORS_IN_FACE:
             self.halfedge_vectors_in_face = None
-        elif q == Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
+        elif quantity == Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
             self.transport_vectors_across_halfedge = None
-        elif q == Quantity.HALFEDGE_VECTORS_IN_VERTEX:
+        elif quantity == Quantity.HALFEDGE_VECTORS_IN_VERTEX:
             self.halfedge_vectors_in_vertex = None
-        elif q == Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE:
+        elif quantity == Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE:
             self.transport_vectors_along_halfedge = None
-        elif q == Quantity.EDGE_DIHEDRAL_ANGLES:
+        elif quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
             self.edge_dihedral_angles = None
-        elif q == Quantity.VERTEX_MEAN_CURVATURES:
+        elif quantity == Quantity.VERTEX_MEAN_CURVATURES:
             self.vertex_mean_curvatures = None
-        elif q == Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
+        elif quantity == Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
             self.vertex_min_principal_curvatures = None
-        elif q == Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
+        elif quantity == Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
             self.vertex_max_principal_curvatures = None
-        elif q == Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
+        elif quantity == Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
             self.vertex_principal_curvature_directions = None
-        elif q == Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
+        elif quantity == Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
             self.face_principal_curvature_directions = None
-        elif q == Quantity.VERTEX_POSITIONS:
+        elif quantity == Quantity.VERTEX_POSITIONS:
             self.vertex_positions = None
-        elif q == Quantity.FACE_CENTROIDS:
+        elif quantity == Quantity.FACE_CENTROIDS:
             self.face_centroids = None
-        elif q == Quantity.FACE_NORMALS:
+        elif quantity == Quantity.FACE_NORMALS:
             self.face_normals = None
-        elif q == Quantity.VERTEX_NORMALS:
+        elif quantity == Quantity.VERTEX_NORMALS:
             self.vertex_normals = None
-        elif q == Quantity.FACE_TANGENT_BASIS:
+        elif quantity == Quantity.FACE_TANGENT_BASIS:
             self.face_tangent_basis = None
-        elif q == Quantity.VERTEX_TANGENT_BASIS:
+        elif quantity == Quantity.VERTEX_TANGENT_BASIS:
             self.vertex_tangent_basis = None
-        elif q == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
+        elif quantity == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
             self.vertex_dual_mean_curvature_normals = None
-        elif q == Quantity.COTAN_LAPLACIAN:
+        elif quantity == Quantity.COTAN_LAPLACIAN:
             self.cotan_laplacian = None
-        elif q == Quantity.VERTEX_LUMPED_MASS_MATRIX:
+        elif quantity == Quantity.VERTEX_LUMPED_MASS_MATRIX:
             self.vertex_lumped_mass_matrix = None
-        elif q == Quantity.VERTEX_GALERKIN_MASS_MATRIX:
+        elif quantity == Quantity.VERTEX_GALERKIN_MASS_MATRIX:
             self.vertex_galerkin_mass_matrix = None
-        elif q == Quantity.FACE_GALERKIN_MASS_MATRIX:
+        elif quantity == Quantity.FACE_GALERKIN_MASS_MATRIX:
             self.face_galerkin_mass_matrix = None
-        elif q == Quantity.DEC_OPERATORS:
+        elif quantity == Quantity.DEC_OPERATORS:
             self.dec_operators = None
-        elif q == Quantity.VERTEX_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.VERTEX_CONNECTION_LAPLACIAN:
             self.vertex_connection_laplacian = None
-        elif q == Quantity.FACE_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.FACE_CONNECTION_LAPLACIAN:
             self.face_connection_laplacian = None
-        elif q == Quantity.CROUZEIX_RAVIART_LAPLACIAN:
+        elif quantity == Quantity.CROUZEIX_RAVIART_LAPLACIAN:
             self.crouzeix_raviart_laplacian = None
-        elif q == Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
+        elif quantity == Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
             self.crouzeix_raviart_mass_matrix = None
-        elif q == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
             self.crouzeix_raviart_connection_laplacian = None
-        elif q == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
             self.virtual_refinement_area_weights = None
-        elif q == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
+        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
             self.virtual_refinement_area_points = None
-        elif q == Quantity.SIMPLE_POLYGON_LAPLACIAN:
+        elif quantity == Quantity.SIMPLE_POLYGON_LAPLACIAN:
             self.simple_polygon_laplacian = None
-        elif q == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
             self.simple_polygon_vertex_galerkin_mass_matrix = None
-        elif q == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
             self.simple_polygon_vertex_lumped_mass_matrix = None
-        elif q == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
             self.simple_polygon_prolongation_matrix = None
-        elif q == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
             self.simple_polygon_gradient_matrix = None
-        elif q == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
             self.simple_polygon_divergence_matrix = None
-        elif q == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
             self.simple_polygon_vertex_connection_laplacian = None
 
 
 @always_inline
-def widen[T: AnyType, //, o: ImmOrigin](x: T) -> ref[o] T:
-    """`x` as a reference with origin `o`. Mojo does not let a method
-    returning `ref[self]` return a field (`origin_of(self.field)` is not
-    `origin_of(self)`), so the accessors widen the field's origin to
-    their `self`'s, which is sound: the field is part of `self`.
+def widen[
+    ValueType: AnyType, //, origin: ImmOrigin
+](x: ValueType) -> ref[origin] ValueType:
+    """Returns `x` as a reference with origin `origin`.
+
+    Mojo does not let a method returning `ref[self]` return a field
+    (`origin_of(self.field)` is not `origin_of(self)`), so the accessors
+    widen the field's origin to their `self`'s, which is sound: the field
+    is part of `self`.
 
     Parameters:
-        T: The value type.
-        o: The origin to give the reference (the accessor's `self`'s).
+        ValueType: The value type.
+        origin: The origin to give the reference (the accessor's `self`'s).
 
     Args:
-        x: A part of the value with origin `o`.
+        x: A part of the value with origin `origin`.
 
     Returns:
-        The same reference, with origin `o`.
+        The same reference, with origin `origin`.
     """
-    return Pointer(to=x).unsafe_origin_cast[o]()[]
+    return Pointer(to=x).unsafe_origin_cast[origin]()[]
 
 
 trait BaseGeometry(Copyable, Movable):
-    """A geometry on a `ManifoldSurfaceMesh` that it owns, computing
-    quantities on demand: geometry-central's `BaseGeometryInterface`.
+    """Represents a geometry on a `ManifoldSurfaceMesh` that it owns,
+    computing quantities on demand: geometry-central's
+    `BaseGeometryInterface`.
 
-    A realization implements `mesh`, `_cache`, `_sync_input`,
-    `_compute`, `_input`, `_level`, and `_dependencies`; the default
-    methods do the rest.
+    A realization implements `mesh()`, `_cache()`, `_sync_input()`,
+    `_compute()`, `_input()`, `_level()`, and `_dependencies()`; the
+    default methods do the rest. In debug builds, the accessors stop the
+    program when their quantity was not required, or is stale (see
+    `_check()`).
     """
 
-    # === What a realization implements
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
 
-    def mesh[o: ImmOrigin](ref[o] self) -> ref[o] ManifoldSurfaceMesh:
-        """The mesh (immutable; realizations have `mesh_mut()`).
+    # Implemented by each realization.
+
+    def mesh[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] ManifoldSurfaceMesh:
+        """Returns the mesh (immutable; realizations have `mesh_mut()`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the mesh.
         """
         ...
 
-    def _cache(ref self) -> ref[self] GeometryCache:
-        """The stored quantities.
+    # Quantity management.
 
-        Returns:
-            A reference to the cache.
-        """
-        ...
+    def require[quantity: Int](mut self) raises:
+        """Computes a quantity if needed and keeps it until a matching
+        `unrequire()`.
 
-    def _sync_input(mut self) raises:
-        """Syncs the input (positions, lengths) to the mesh.
-
-        Raises:
-            If `MeshData.sync` does.
-        """
-        ...
-
-    def _compute[q: Int](mut self) raises:
-        """Computes quantity `q` into the cache; its dependencies are
-        already computed.
+        Refreshes first if the mesh or the input changed.
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity (`Quantity.FACE_AREAS`, ...).
 
         Raises:
-            If the computation does (faces that must be triangles).
-        """
-        ...
+            Error: If the computation does (faces that must be triangles).
 
-    @staticmethod
-    def _input() -> Int:
-        """The quantity that is the geometry's input, never recomputed.
-
-        Returns:
-            A `Quantity`.
-        """
-        ...
-
-    @staticmethod
-    def _level() -> Int:
-        """The geometry's interface: it provides the quantities of this
-        level and below.
-
-        Returns:
-            A `GeometryLevel`.
-        """
-        ...
-
-    @staticmethod
-    def _dependencies(q: Int) -> UInt64:
-        """The quantities `q` is computed from.
-
-        Args:
-            q: The quantity.
-
-        Returns:
-            Their bit mask (`depends(...)`).
-        """
-        ...
-
-    # === Quantity management
-
-    def require[q: Int](mut self) raises:
-        """Computes quantity `q` if needed and keeps it until a matching
-        `unrequire`. Refreshes first if the mesh or the input changed.
-
-        Parameters:
-            q: The quantity (`Quantity.FACE_AREAS`, ...).
-
-        Raises:
-            If the computation does (faces that must be triangles).
+        Constraints:
+            The geometry must provide the quantity
+            (`Quantity.level(quantity) <= Self._level()`): requiring face
+            normals of an `EdgeLengthGeometry` is a compile error.
         """
         comptime assert (
-            Quantity.level(q) <= Self._level()
+            Quantity.level(quantity) <= Self._level()
         ), "this geometry does not provide that quantity"
         self.refresh()
-        self._cache().counts[q] += 1
-        self._ensure[q]()
+        self._cache().counts[quantity] += 1
+        self._ensure[quantity]()
 
-    def unrequire[q: Int](mut self) raises:
-        """Notes that a `require[q]()` no longer needs the quantity; it
-        stays computed until `purge()`.
+    def unrequire[quantity: Int](mut self) raises:
+        """Notes that a `require[quantity]()` no longer needs the quantity.
+
+        It stays computed until `purge()`.
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity.
 
         Raises:
-            If it is unrequired more often than required.
+            Error: If it is unrequired more often than required.
+
+        Constraints:
+            The geometry must provide the quantity
+            (`Quantity.level(quantity) <= Self._level()`).
         """
         comptime assert (
-            Quantity.level(q) <= Self._level()
+            Quantity.level(quantity) <= Self._level()
         ), "this geometry does not provide that quantity"
-        if self._cache().counts[q] <= 0:
+        if self._cache().counts[quantity] <= 0:
             raise Error(
                 String(
-                    Quantity.name(q), " was unrequired more often than required"
+                    Quantity.name(quantity),
+                    " was unrequired more often than required",
                 )
             )
-        self._cache().counts[q] -= 1
+        self._cache().counts[quantity] -= 1
 
-    def is_required[q: Int](self) -> Bool:
-        """Whether quantity `q` is required.
+    def is_required[quantity: Int](self) -> Bool:
+        """Returns whether a quantity is required.
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity.
 
         Returns:
             True if it was required more often than unrequired.
         """
-        return self._cache().counts[q] > 0
+        return self._cache().counts[quantity] > 0
 
-    def is_computed[q: Int](self) -> Bool:
-        """Whether quantity `q` is stored (it may be stale; see
-        `is_fresh`).
+    def is_computed[quantity: Int](self) -> Bool:
+        """Returns whether a quantity is stored (it may be stale; see
+        `is_fresh()`).
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity.
 
         Returns:
             True if it is computed.
         """
-        return self._cache().has(q)
+        return self._cache().has(quantity)
 
     def is_fresh(self) -> Bool:
-        """Whether the stored quantities match the mesh and the input.
+        """Returns whether the stored quantities match the mesh and the
+        input.
 
         Returns:
             False if the mesh or the input changed since they were
@@ -923,196 +932,287 @@ trait BaseGeometry(Copyable, Movable):
         )
 
     def refresh(mut self) raises:
-        """After the mesh or the input changed: syncs the input to the
-        mesh, drops every computed quantity, and recomputes the required
-        ones. Does nothing if nothing changed.
+        """Brings the quantities up to date after the mesh or the input
+        changed.
+
+        Syncs the input to the mesh, drops every computed quantity, and
+        recomputes the required ones. Does nothing if nothing changed.
 
         Raises:
-            If syncing the input or a computation does.
+            Error: If syncing the input or a computation does.
         """
         if self.is_fresh():
             return
         self._sync_input()
-        comptime for q in range(Quantity.COUNT):
-            comptime if q != Self._input():
-                self._cache().drop(q)
+        comptime for quantity in range(Quantity.COUNT):
+            comptime if quantity != Self._input():
+                self._cache().drop(quantity)
         self._cache().tick = self.mesh().modification_tick()
         self._cache().input_changed = False
-        comptime for q in range(Quantity.COUNT):
-            comptime if Quantity.level(q) <= Self._level():
-                if self._cache().counts[q] > 0:
-                    self._ensure[q]()
+        comptime for quantity in range(Quantity.COUNT):
+            comptime if Quantity.level(quantity) <= Self._level():
+                if self._cache().counts[quantity] > 0:
+                    self._ensure[quantity]()
 
     def purge(mut self):
         """Frees every computed quantity that is not required."""
-        comptime for q in range(Quantity.COUNT):
-            comptime if q != Self._input():
-                if self._cache().counts[q] <= 0:
-                    self._cache().drop(q)
+        comptime for quantity in range(Quantity.COUNT):
+            comptime if quantity != Self._input():
+                if self._cache().counts[quantity] <= 0:
+                    self._cache().drop(quantity)
 
-    def _ensure[q: Int](mut self) raises:
-        """Computes quantity `q`, after its dependencies, unless it is
-        stored.
+    # Base quantities.
 
-        Parameters:
-            q: The quantity.
-
-        Raises:
-            If a computation does.
-        """
-        if self._cache().has(q):
-            return
-        comptime deps = Self._dependencies(q)
-        comptime for d in range(Quantity.COUNT):
-            comptime if (deps >> UInt64(d)) & 1 == 1:
-                self._ensure[d]()
-        self._compute[q]()
-        self._cache().computed |= UInt64(1) << UInt64(q)
-
-    def _check[q: Int](self):
-        """In debug builds, stops the program unless quantity `q` is
-        computed and fresh (the input itself needs no refresh to be
-        read).
-
-        Parameters:
-            q: The quantity.
-        """
-        comptime if MESH_CHECKS:
-            debug_assert[assert_mode="safe"](
-                self._cache().has(q),
-                Quantity.name(q),
-                " is not computed: require it first",
-            )
-            comptime if q != Self._input():
-                debug_assert[assert_mode="safe"](
-                    self.is_fresh(),
-                    Quantity.name(q),
-                    " is stale (the mesh or the input changed): call",
-                    " refresh() or require()",
-                )
-
-    def _compute_base[q: Int](mut self) raises:
-        """Computes the base quantities (element indices).
-
-        Parameters:
-            q: The quantity.
-
-        Raises:
-            Never; for the signature of `_compute`.
-        """
-        comptime if q == Quantity.VERTEX_INDICES:
-            var r = self.mesh().get_vertex_indices()
-            self._cache().vertex_indices = r^
-        elif q == Quantity.INTERIOR_VERTEX_INDICES:
-            var r = self.mesh().get_interior_vertex_indices()
-            self._cache().interior_vertex_indices = r^
-        elif q == Quantity.EDGE_INDICES:
-            var r = self.mesh().get_edge_indices()
-            self._cache().edge_indices = r^
-        elif q == Quantity.HALFEDGE_INDICES:
-            var r = self.mesh().get_halfedge_indices()
-            self._cache().halfedge_indices = r^
-        elif q == Quantity.CORNER_INDICES:
-            var r = self.mesh().get_corner_indices()
-            self._cache().corner_indices = r^
-        elif q == Quantity.FACE_INDICES:
-            var r = self.mesh().get_face_indices()
-            self._cache().face_indices = r^
-        elif q == Quantity.BOUNDARY_LOOP_INDICES:
-            var r = self.mesh().get_boundary_loop_indices()
-            self._cache().boundary_loop_indices = r^
-        else:
-            comptime assert False, "not a quantity this geometry computes"
-
-    # === Base quantities
-
-    def vertex_indices[o: ImmOrigin](ref[o] self) -> ref[o] VertexData[Int]:
-        """A dense index for each vertex, 0 to `n_vertices() - 1`
+    def vertex_indices[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Int]:
+        """Returns a dense index for each vertex, 0 to `n_vertices() - 1`
         (`Quantity.VERTEX_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.VERTEX_INDICES]()
-        return widen[o](self._cache().vertex_indices.unsafe_value())
+        return widen[origin](self._cache().vertex_indices.unsafe_value())
 
     def interior_vertex_indices[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Int]:
-        """A dense index for each interior vertex, and -1 for boundary
-        vertices (`Quantity.INTERIOR_VERTEX_INDICES`).
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Int]:
+        """Returns a dense index for each interior vertex, and -1 for
+        boundary vertices (`Quantity.INTERIOR_VERTEX_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.INTERIOR_VERTEX_INDICES]()
-        return widen[o](self._cache().interior_vertex_indices.unsafe_value())
+        return widen[origin](
+            self._cache().interior_vertex_indices.unsafe_value()
+        )
 
-    def edge_indices[o: ImmOrigin](ref[o] self) -> ref[o] EdgeData[Int]:
-        """A dense index for each edge (`Quantity.EDGE_INDICES`).
+    def edge_indices[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] EdgeData[Int]:
+        """Returns a dense index for each edge (`Quantity.EDGE_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.EDGE_INDICES]()
-        return widen[o](self._cache().edge_indices.unsafe_value())
+        return widen[origin](self._cache().edge_indices.unsafe_value())
 
-    def halfedge_indices[o: ImmOrigin](ref[o] self) -> ref[o] HalfedgeData[Int]:
-        """A dense index for each halfedge (`Quantity.HALFEDGE_INDICES`).
+    def halfedge_indices[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Int]:
+        """Returns a dense index for each halfedge
+        (`Quantity.HALFEDGE_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.HALFEDGE_INDICES]()
-        return widen[o](self._cache().halfedge_indices.unsafe_value())
+        return widen[origin](self._cache().halfedge_indices.unsafe_value())
 
-    def corner_indices[o: ImmOrigin](ref[o] self) -> ref[o] CornerData[Int]:
-        """A dense index for each corner (`Quantity.CORNER_INDICES`).
+    def corner_indices[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CornerData[Int]:
+        """Returns a dense index for each corner (`Quantity.CORNER_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.CORNER_INDICES]()
-        return widen[o](self._cache().corner_indices.unsafe_value())
+        return widen[origin](self._cache().corner_indices.unsafe_value())
 
-    def face_indices[o: ImmOrigin](ref[o] self) -> ref[o] FaceData[Int]:
-        """A dense index for each face (`Quantity.FACE_INDICES`).
+    def face_indices[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Int]:
+        """Returns a dense index for each face (`Quantity.FACE_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.FACE_INDICES]()
-        return widen[o](self._cache().face_indices.unsafe_value())
+        return widen[origin](self._cache().face_indices.unsafe_value())
 
     def boundary_loop_indices[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] BoundaryLoopData[Int]:
-        """A dense index for each boundary loop
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] BoundaryLoopData[Int]:
+        """Returns a dense index for each boundary loop
         (`Quantity.BOUNDARY_LOOP_INDICES`).
 
         Parameters:
-            o: The geometry's origin.
+            origin: The geometry's origin.
 
         Returns:
             A reference to the indices.
         """
         self._check[Quantity.BOUNDARY_LOOP_INDICES]()
-        return widen[o](self._cache().boundary_loop_indices.unsafe_value())
+        return widen[origin](self._cache().boundary_loop_indices.unsafe_value())
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    # Implemented by each realization.
+
+    def _cache(ref self) -> ref[self] GeometryCache:
+        """Returns the stored quantities.
+
+        Returns:
+            A reference to the cache.
+        """
+        ...
+
+    def _sync_input(mut self) raises:
+        """Syncs the input (positions, lengths) to the mesh.
+
+        Raises:
+            Error: If `MeshData.sync()` does.
+        """
+        ...
+
+    def _compute[quantity: Int](mut self) raises:
+        """Computes a quantity into the cache; its dependencies are already
+        computed.
+
+        Parameters:
+            quantity: The quantity.
+
+        Raises:
+            Error: If the computation does (faces that must be triangles).
+        """
+        ...
+
+    @staticmethod
+    def _input() -> Int:
+        """Returns the quantity that is the geometry's input, never
+        recomputed.
+
+        Returns:
+            A `Quantity`.
+        """
+        ...
+
+    @staticmethod
+    def _level() -> Int:
+        """Returns the geometry's interface: it provides the quantities of
+        this level and below.
+
+        Returns:
+            A `GeometryLevel`.
+        """
+        ...
+
+    @staticmethod
+    def _dependencies(quantity: Int) -> UInt64:
+        """Returns the quantities a quantity is computed from.
+
+        Args:
+            quantity: The quantity.
+
+        Returns:
+            Their bit mask (`depends(...)`).
+        """
+        ...
+
+    # Shared by every realization.
+
+    def _ensure[quantity: Int](mut self) raises:
+        """Computes a quantity, after its dependencies, unless it is
+        stored.
+
+        Parameters:
+            quantity: The quantity.
+
+        Raises:
+            Error: If a computation does.
+        """
+        if self._cache().has(quantity):
+            return
+        comptime dependencies = Self._dependencies(quantity)
+        comptime for dependency in range(Quantity.COUNT):
+            comptime if (dependencies >> UInt64(dependency)) & 1 == 1:
+                self._ensure[dependency]()
+        self._compute[quantity]()
+        self._cache().computed |= UInt64(1) << UInt64(quantity)
+
+    def _check[quantity: Int](self):
+        """Checks, in debug builds, that a quantity is computed and fresh.
+
+        The input itself needs no refresh to be read.
+
+        Parameters:
+            quantity: The quantity.
+
+        Preconditions:
+            The quantity must be computed and, unless it is the input,
+            fresh (`refresh()` or `require()` called since the mesh or the
+            input changed).
+        """
+        comptime if MESH_CHECKS:
+            debug_assert[assert_mode="safe"](
+                self._cache().has(quantity),
+                Quantity.name(quantity),
+                " is not computed: require it first",
+            )
+            comptime if quantity != Self._input():
+                debug_assert[assert_mode="safe"](
+                    self.is_fresh(),
+                    Quantity.name(quantity),
+                    " is stale (the mesh or the input changed): call",
+                    " refresh() or require()",
+                )
+
+    def _compute_base[quantity: Int](mut self) raises:
+        """Computes the base quantities (element indices).
+
+        Parameters:
+            quantity: The quantity.
+
+        Raises:
+            Error: Never; the signature matches `_compute()`.
+
+        Constraints:
+            The quantity must be a base quantity.
+        """
+        comptime if quantity == Quantity.VERTEX_INDICES:
+            var r = self.mesh().get_vertex_indices()
+            self._cache().vertex_indices = r^
+        elif quantity == Quantity.INTERIOR_VERTEX_INDICES:
+            var r = self.mesh().get_interior_vertex_indices()
+            self._cache().interior_vertex_indices = r^
+        elif quantity == Quantity.EDGE_INDICES:
+            var r = self.mesh().get_edge_indices()
+            self._cache().edge_indices = r^
+        elif quantity == Quantity.HALFEDGE_INDICES:
+            var r = self.mesh().get_halfedge_indices()
+            self._cache().halfedge_indices = r^
+        elif quantity == Quantity.CORNER_INDICES:
+            var r = self.mesh().get_corner_indices()
+            self._cache().corner_indices = r^
+        elif quantity == Quantity.FACE_INDICES:
+            var r = self.mesh().get_face_indices()
+            self._cache().face_indices = r^
+        elif quantity == Quantity.BOUNDARY_LOOP_INDICES:
+            var r = self.mesh().get_boundary_loop_indices()
+            self._cache().boundary_loop_indices = r^
+        else:
+            comptime assert False, "not a quantity this geometry computes"

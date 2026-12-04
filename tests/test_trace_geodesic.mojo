@@ -8,19 +8,10 @@ from std.memory import bitcast
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from mogeometry import (
+    PI,
     EdgeData,
     EdgeLengthGeometry,
-    barycentric_displacement_to_cartesian,
-    cartesian_vector_to_barycentric,
-    displacement_length,
-    halfedge_index_in_triangle,
-    is_inside_triangle,
-    normalize_barycentric,
-    permute_barycentric_from_canonical,
-    permute_barycentric_to_canonical,
-    project_inside_triangle,
     ManifoldSurfaceMesh,
-    PI,
     Quantity,
     SurfacePoint,
     SurfacePointType,
@@ -29,7 +20,16 @@ from mogeometry import (
     Vector2,
     Vector3,
     VertexPositionGeometry,
+    barycentric_displacement_to_cartesian,
+    cartesian_vector_to_barycentric,
+    displacement_length,
+    halfedge_index_in_triangle,
+    is_inside_triangle,
     make_manifold_surface_mesh_and_geometry,
+    normalize_barycentric,
+    permute_barycentric_from_canonical,
+    permute_barycentric_to_canonical,
+    project_inside_triangle,
     read_manifold_surface_mesh,
     trace_geodesic,
     trim_trace_result,
@@ -258,7 +258,7 @@ def _same_element(p: SurfacePoint, s: Source) -> Bool:
 
 
 def _coord_error(p: SurfacePoint, s: Source) -> Float64:
-    """The largest coordinate difference, in roundoffs."""
+    """Returns the largest coordinate difference, in roundoffs."""
     if s.kind == "e":
         return abs(p.t_edge - s.coords.x) / EPS
     if s.kind == "f":
@@ -272,8 +272,8 @@ def _coord_error(p: SurfacePoint, s: Source) -> Float64:
 def _at_vertex(
     mesh: ManifoldSurfaceMesh, p: SurfacePoint, v: Int, tol: Float64
 ) -> Bool:
-    """Whether a point is within `tol` (in barycentric coordinates) of
-    vertex `v`."""
+    """Returns whether a point is within `tol` (in barycentric
+    coordinates) of vertex `v`."""
     comptime T = SurfacePointType
     if p.type == T.VERTEX:
         return p.vertex.index() == v
@@ -344,7 +344,7 @@ def test_traces_match_geometry_central() raises:
             var r: TraceGeodesicResult
             var opts = TraceOptions(include_path=q.path, max_iters=q.max_iters)
             if q.barrier:
-                opts.barrier_edges = barriers.copy()
+                opts.barrier_edges = EdgeData[Bool](copy=barriers)
             var trimmed = False
             if q.kind == "bary":
                 r = trace_geodesic(
@@ -415,8 +415,8 @@ def test_traces_match_geometry_central() raises:
 
 
 def _flat_grid(n: Int) raises -> VertexPositionGeometry:
-    """An `n x n` grid over the unit square in the plane z = 0, each
-    square cut into two right triangles (alternating diagonals), normal
+    """Builds an `n x n` grid over the unit square in the plane z = 0,
+    each square cut into two right triangles (alternating diagonals), normal
     up. Vertex `i * n + j` is at `(i, j) / (n - 1)`."""
     var h = 1.0 / Float64(n - 1)
     var faces = List[List[Int]]()
@@ -442,8 +442,8 @@ def _flat_grid(n: Int) raises -> VertexPositionGeometry:
 def _frame(
     geom: VertexPositionGeometry, tail: Int, tip: Int
 ) -> Tuple[Vector3, Vector3]:
-    """The tangent frame whose x axis points from vertex `tail` to `tip`,
-    in the plane z = 0 (y = z cross x)."""
+    """Returns the tangent frame whose x axis points from vertex `tail` to
+    `tip`, in the plane z = 0 (y = z cross x)."""
     ref p = geom.vertex_positions()
     var x = (
         p[geom.mesh().vertex(tip)] - p[geom.mesh().vertex(tail)]

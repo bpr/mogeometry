@@ -116,7 +116,7 @@ struct MeshCase(Copyable, Movable):
 
 
 def _strided(x: List[StringSlice[_]], at: Int) raises -> List[Float64]:
-    """The values of `STRIDE N V0 V1 ...` starting at word `at`."""
+    """Returns the values of `STRIDE N V0 V1 ...` starting at word `at`."""
     var out = List[Float64]()
     for k in range(atol(x[at + 1])):
         out.append(_bits(x[at + 2 + k]))
@@ -324,7 +324,7 @@ def test_mollify_matches_geometry_central() raises:
         var geom = _geometry(c)
         geom.require[Quantity.EDGE_LENGTHS]()
         for m in c.mollify:
-            var lengths = geom.edge_lengths().copy()
+            var lengths = EdgeData[Float64](copy=geom.edge_lengths())
             mollify_intrinsic(geom.mesh(), lengths, m.factor)
             _compare_lengths(
                 geom.mesh(), lengths, m.stride, m.lengths, c.name + " mollify"
@@ -340,8 +340,8 @@ def test_delaunay_flips_match_geometry_central() raises:
         var geom = _geometry(c)
         geom.require[Quantity.EDGE_LENGTHS]()
         for r in c.idt:
-            var mesh = geom.mesh().copy()
-            var lengths = geom.edge_lengths().copy()
+            var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+            var lengths = EdgeData[Float64](copy=geom.edge_lengths())
             var n = flip_to_delaunay(mesh, lengths, r.flip_type)
             var what = String(c.name, " ", r.flip_type)
             if r.threw:
@@ -362,7 +362,7 @@ def test_delaunay_flips_match_geometry_central() raises:
 def _check_delaunay(
     var mesh: ManifoldSurfaceMesh, var lengths: EdgeData[Float64], what: String
 ) raises:
-    """Every interior edge's cotan weight is at least -1e-6."""
+    """Checks that every interior edge's cotan weight is at least -1e-6."""
     var g = EdgeLengthGeometry(mesh^, lengths^)
     g.require[Quantity.EDGE_COTAN_WEIGHTS]()
     for e in g.mesh().edges():
@@ -378,8 +378,8 @@ def _check_delaunay(
 
 
 def _flat_grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
-    """An `n x n` grid of squares of side `h` in the plane, each cut into
-    two right triangles (alternating diagonals)."""
+    """Builds an `n x n` grid of squares of side `h` in the plane, each cut
+    into two right triangles (alternating diagonals)."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -427,9 +427,9 @@ def test_distance_at_sources() raises:
 
 
 def _flat_error(n: Int) raises -> Tuple[Float64, Float64]:
-    """The heat method's distance from the center of an `n x n` grid on
-    the unit square, against the Euclidean one beyond radius 0.25: its
-    worst relative error and its mean absolute error."""
+    """Measures the heat method's distance from the center of an `n x n`
+    grid on the unit square against the Euclidean one beyond radius 0.25:
+    returns its worst relative error and its mean absolute error."""
     var h = 1.0 / Float64(n - 1)
     var geom = _flat_grid(n, h)
     ref mesh = geom.mesh()
@@ -488,7 +488,8 @@ def test_robust_on_delaunay_mesh_is_plain() raises:
     var geom = _flat_grid(9, 0.125)
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        geom.mesh().copy(), geom.edge_lengths().copy()
+        ManifoldSurfaceMesh(copy=geom.mesh()),
+        EdgeData[Float64](copy=geom.edge_lengths()),
     )
     var v = geom.mesh().vertex(20)
     var plain = HeatMethodDistanceSolver(lengths).compute_distance(lengths, v)
@@ -585,14 +586,14 @@ def test_mollify_degenerate() raises:
     )
     geom.require[Quantity.EDGE_LENGTHS]()
     ref mesh = geom.mesh()
-    var lengths = geom.edge_lengths().copy()
+    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
     mollify_intrinsic_absolute(mesh, lengths, 0.25)
     var total = 0.0
     for e in mesh.edges():
         assert_equal(lengths[e], geom.edge_lengths()[e] + 0.25)
         total += lengths[e]
     assert_equal(total, 4.75)
-    var again = lengths.copy()
+    var again = EdgeData[Float64](copy=lengths)
     mollify_intrinsic_absolute(mesh, again, 0.25)
     for e in mesh.edges():
         assert_equal(again[e], lengths[e])
@@ -613,8 +614,8 @@ def test_flip_to_delaunay_flat() raises:
         ],
     )
     geom.require[Quantity.EDGE_LENGTHS]()
-    var mesh = geom.mesh().copy()
-    var lengths = geom.edge_lengths().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
     assert_equal(flip_to_delaunay(mesh, lengths), 1)
     var diagonal = mesh.connecting_edge(mesh.vertex(1), mesh.vertex(3))
     assert_true(diagonal.is_valid())
@@ -706,7 +707,7 @@ def test_surface_point_errors_and_validation() raises:
         assert_true(raised, String(p))
     assert_equal(
         String(SurfacePoint(mesh.edge(2), 0.5)),
-        "[SurfacePoint: type=Edge, edge= e_2 tEdge= 0.5]",
+        "[SurfacePoint: type=Edge, edge= e_2 t_edge= 0.5]",
     )
 
 

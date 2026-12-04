@@ -5,23 +5,15 @@
 # 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-The vector heat method (`mogeometry.surface.vector_heat_method`)
-================================================================
+"""Extends scalars and transports tangent vectors on a triangle mesh, and
+computes the logarithmic map, by the vector heat method.
+
 Sharp, Soliman, and Crane's vector heat method ("The Vector Heat
 Method", 2019): heat flow of tangent vectors under the connection
 Laplacian for a short time, then normalized, transports vectors along
 shortest geodesics. `VectorHeatMethodSolver` uses it to extend scalars
 and tangent vectors from points to the whole surface and to compute the
 logarithmic map (geodesic polar coordinates) about a point.
-
-```mojo
-var solver = VectorHeatMethodSolver(geom)
-var s = solver.extend_scalar(geom, [v, w], [1.0, 2.0])
-var x = solver.transport_tangent_vector(geom, v, Vector2(1.0, 0.0))
-var log = solver.compute_log_map(geom, v)
-var log2 = solver.compute_log_map(geom, v, LogMapStrategy.AFFINE_LOCAL)
-```
 
 The time is `t_coef` times the mean edge length squared. Each system is
 built and factored the first time a query needs it, then reused: the
@@ -41,7 +33,7 @@ affine connection Laplacian, more accurate near the source;
 vector, so it is factored anew for every source, and is the most
 accurate.
 
-Differences from geometry-central: sources and their values are two
+*Differences from geometry-central:* sources and their values are two
 lists (`extend_scalar(geom, points, values)`) instead of a list of
 tuples; queries take the geometry the solver was built from (as the heat
 method distance's do; AGENTS.md, Architecture), whose quantities they
@@ -50,9 +42,19 @@ raises (geometry-central returns NaNs everywhere). `L` is singular, so
 the Poisson solve grounds one vertex per connected component after
 projecting the right-hand side onto `L`'s range (geometry-central hands
 the singular `L` to an `LDL^T`, whose last pivot is roundoff):
-`poisson_solve` returns the solution that is zero at each component's
+`poisson_solve()` returns the solution that is zero at each component's
 first vertex. A non-Delaunay vector heat operator is factored by
 `SparseLU` (geometry-central's `SquareSolver`, Eigen's `SparseLU`).
+
+Examples:
+
+```mojo
+var solver = VectorHeatMethodSolver(geom)
+var s = solver.extend_scalar(geom, [v, w], [1.0, 2.0])
+var x = solver.transport_tangent_vector(geom, v, Vector2(1.0, 0.0))
+var log = solver.compute_log_map(geom, v)
+var log2 = solver.compute_log_map(geom, v, LogMapStrategy.AFFINE_LOCAL)
+```
 """
 
 from std.math import cos, hypot, isfinite, nan, pi, sin
@@ -76,9 +78,12 @@ from mogeometry.utilities.vector2 import Vector2
 
 
 struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
-    """How `VectorHeatMethodSolver.compute_log_map` computes the log map."""
+    """Selects how `VectorHeatMethodSolver.compute_log_map()` computes the
+    log map."""
 
-    var _code: UInt8
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
 
     comptime VECTOR_HEAT = LogMapStrategy(0)
     """The original vector heat method's: a radial field, integrated for
@@ -90,16 +95,31 @@ struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
     """The affine heat method's in the frame of a transported vector,
     factored anew for each source; the most accurate."""
 
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _code: UInt8
+    """The member's code."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, code: UInt8):
-        """A strategy from its code; use the named members instead.
+        """Makes a strategy from its code; use the named members instead.
 
         Args:
             code: 0, 1, or 2.
         """
         self._code = code
 
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
     def __eq__(self, other: Self) -> Bool:
-        """Whether two strategies are the same.
+        """Returns whether two strategies are the same.
 
         Args:
             other: The other strategy.
@@ -108,6 +128,10 @@ struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
             True if they are equal.
         """
         return self._code == other._code
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the strategy's name.
@@ -124,10 +148,15 @@ struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
 
 
 struct _Poisson(Movable):
-    """`L` with one vertex per connected component grounded (its row and
-    column replaced by the identity's), factored."""
+    """Holds `L` with one vertex per connected component grounded (its row
+    and column replaced by the identity's), factored."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var factor: SparseCholesky
+    """The factored grounded Laplacian."""
     var component: List[Int]
     """The component of each vertex (by dense index)."""
     var size: List[Int]
@@ -135,9 +164,14 @@ struct _Poisson(Movable):
     var ground: List[Int]
     """Each component's grounded vertex: its first."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(
         out self, laplacian: CSRMatrix, var component: List[Int]
     ) raises:
+        """Grounds and factors a Laplacian, given each vertex's component."""
         var n = len(component)
         var n_components = 0
         for c in component:
@@ -171,8 +205,12 @@ struct _Poisson(Movable):
         self.size = size^
         self.ground = ground^
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def solve(self, rhs: RealArray) raises -> RealArray:
-        """The solution of `L x = rhs` (rhs projected onto `L`'s range:
+        """Returns the solution of `L x = rhs` (rhs projected onto `L`'s range:
         its mean removed per component) that is zero at the grounded
         vertices."""
         var n = len(self.component)
@@ -191,8 +229,8 @@ struct _Poisson(Movable):
 def _vertex_components(
     mesh: ManifoldSurfaceMesh, index: VertexData[Int]
 ) raises -> List[Int]:
-    """The connected component of each vertex (by dense index), numbered
-    in order of each component's first vertex."""
+    """Returns the connected component of each vertex (by dense index),
+    numbered in order of each component's first vertex."""
     var n = mesh.n_vertices()
     var sets = DisjointSets(n)
     for e in mesh.edges():
@@ -211,17 +249,19 @@ def _vertex_components(
 
 
 def _complex_at(z: RealArray, i: Int) -> Vector2:
-    """Entry `i` of a complex vector in real form."""
+    """Returns entry `i` of a complex vector in real form."""
     return Vector2(z.unsafe_get(2 * i), z.unsafe_get(2 * i + 1))
 
 
 def _add_complex(mut z: RealArray, i: Int, value: Vector2):
+    """Adds `value` to entry `i` of a complex vector in real form."""
     z.unsafe_set(2 * i, z.unsafe_get(2 * i) + value.x)
     z.unsafe_set(2 * i + 1, z.unsafe_get(2 * i + 1) + value.y)
 
 
 def _normalized(z: Vector2) -> Vector2:
-    """`z / |z|` as Eigen divides a complex by its `abs` (`hypot`)."""
+    """Returns `z / |z|` as Eigen divides a complex by its `abs`
+    (`hypot`)."""
     var a = hypot(z.x, z.y)
     return Vector2(z.x / a, z.y / a)
 
@@ -233,9 +273,9 @@ def _affine_heat_operator(
     dual_areas: List[Float64],
     short_time: Float64,
 ) raises -> CSRMatrix:
-    """`M + t L` for an affine connection Laplacian `L` given by triplets
-    (3 x 3 blocks per vertex) and the dual areas, each repeated three
-    times on `M`'s diagonal."""
+    """Returns `M + t L` for an affine connection Laplacian `L` given by
+    triplets (3 x 3 blocks per vertex) and the dual areas, each repeated
+    three times on `M`'s diagonal."""
     var n = len(dual_areas)
     var laplacian = CSRMatrix.from_coo(
         3 * n, 3 * n, triplets_rows, triplets_cols, triplets_vals
@@ -257,10 +297,10 @@ def _add_block(
     linear: Vector2,
     translation: Vector2,
 ):
-    """The triplets of one halfedge of an affine connection Laplacian:
-    `weight` on the tail's diagonal block, `-weight * T` on the (tail,
-    tip) block, for the affine map `T` that multiplies by the complex
-    number `linear` and then adds `translation` (homogeneous
+    """Appends the triplets of one halfedge of an affine connection
+    Laplacian: `weight` on the tail's diagonal block, `-weight * T` on the
+    (tail, tip) block, for the affine map `T` that multiplies by the
+    complex number `linear` and then adds `translation` (homogeneous
     coordinates: `[[a, -b, t.x], [b, a, t.y], [0, 0, 1]]`)."""
     var transport = SIMD[DType.float64, 16](0.0)
     transport[0] = linear.x
@@ -281,39 +321,51 @@ def _add_block(
 
 
 struct VectorHeatMethodSolver(Movable):
-    """Scalar and tangent vector extension and the logarithmic map by the
-    vector heat method, with its linear systems factored on first use
-    and kept for repeated queries: geometry-central's
-    `VectorHeatMethodSolver`."""
+    """Solves for scalar and tangent vector extension and the logarithmic
+    map by the vector heat method, with its linear systems factored on
+    first use and kept for repeated queries.
+
+    This is geometry-central's `VectorHeatMethodSolver`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var t_coef: Float64
     """The time step, as a multiple of the mean edge length squared."""
     var short_time: Float64
     """The time heat flows for: `t_coef * mean_edge_length^2`."""
     var _n_vertices: Int
+    """The number of vertices of the mesh the solver was built on."""
     var _mass: List[Float64]
     """The lumped mass (dual area) of each vertex, by dense index."""
     var _scalar_heat: Optional[SparseCholesky]
+    """The factored scalar heat operator `M + t L`, once built."""
     var _vector_heat: Optional[CholeskyOrLU]
+    """The factored vector heat operator `M + t L_conn`, once built."""
     var _affine_heat: Optional[SparseLU]
+    """The factored affine heat operator of `AFFINE_LOCAL`, once built."""
     var _poisson: Optional[_Poisson]
+    """The factored, grounded Laplacian `L`, once built."""
 
-    def __init__[
-        G: IntrinsicGeometry
-    ](out self, mut geom: G, t_coef: Float64 = 1.0) raises:
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(
+        out self, mut geom: Some[IntrinsicGeometry], t_coef: Float64 = 1.0
+    ) raises:
         """Prepares the solver; the systems are built when first needed.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry of a triangle mesh (its quantities are
                 required and unrequired; the solver keeps no reference).
             t_coef: The time step, as a multiple of the mean edge length
-                squared.
+                squared (defaults to 1).
 
         Raises:
-            If a face is not a triangle.
+            Error: If a face is not a triangle.
         """
         comptime Q = Quantity
         ref mesh = geom.mesh()
@@ -338,125 +390,19 @@ struct VectorHeatMethodSolver(Movable):
         geom.unrequire[Q.EDGE_LENGTHS]()
 
     # ===------------------------------------------------------------------=== #
-    # The systems
+    # Methods
     # ===------------------------------------------------------------------=== #
 
-    def _check[G: IntrinsicGeometry](self, mut geom: G) raises:
-        var n = geom.mesh().n_vertices()
-        if n != self._n_vertices:
-            raise Error(
-                String(
-                    "VectorHeatMethodSolver: built on ",
-                    self._n_vertices,
-                    " vertices, given a geometry with ",
-                    n,
-                )
-            )
-
-    def _ensure_scalar_heat[G: IntrinsicGeometry](mut self, mut geom: G) raises:
-        if self._scalar_heat:
-            return
-        geom.require[Quantity.COTAN_LAPLACIAN]()
-        var op = CSRMatrix.diag(self._mass) + (
-            geom.cotan_laplacian() * self.short_time
-        )
-        self._scalar_heat = SparseCholesky(op)
-        geom.unrequire[Quantity.COTAN_LAPLACIAN]()
-
-    def _ensure_vector_heat[G: IntrinsicGeometry](mut self, mut geom: G) raises:
-        if self._vector_heat:
-            return
-        comptime Q = Quantity
-        geom.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
-        var mass = List[Float64](capacity=2 * self._n_vertices)
-        for m in self._mass:
-            mass.append(m)
-            mass.append(m)
-        var op = CSRMatrix.diag(mass) + (
-            geom.vertex_connection_laplacian() * self.short_time
-        )
-        geom.unrequire[Q.VERTEX_CONNECTION_LAPLACIAN]()
-        # definite if every edge is Delaunay (and then usually in practice;
-        # geometry-central falls back when it is not)
-        geom.require[Q.EDGE_COTAN_WEIGHTS]()
-        var is_delaunay = True
-        for e in geom.mesh().edges():
-            if geom.edge_cotan_weights()[e] < -1e-6:
-                is_delaunay = False
-                break
-        geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
-        self._vector_heat = CholeskyOrLU(op, try_cholesky=is_delaunay)
-
-    def _ensure_affine_heat[G: IntrinsicGeometry](mut self, mut geom: G) raises:
-        if self._affine_heat:
-            return
-        comptime Q = Quantity
-        geom.require[Q.VERTEX_INDICES]()
-        geom.require[Q.EDGE_COTAN_WEIGHTS]()
-        geom.require[Q.HALFEDGE_VECTORS_IN_VERTEX]()
-        geom.require[Q.VERTEX_DUAL_AREAS]()
-        ref mesh = geom.mesh()
-        ref index = geom.vertex_indices()
-        ref weights = geom.edge_cotan_weights()
-        ref vectors = geom.halfedge_vectors_in_vertex()
-        var rows = List[Int]()
-        var cols = List[Int]()
-        var vals = List[Float64]()
-        for he in mesh.halfedges():
-            var e_ij = vectors[he]
-            var e_ji = vectors[mesh.twin(he)]
-            var rot = -e_ij / e_ji
-            var t = -e_ij
-            # rotation from T_j to T_i, then a translation in T_i
-            _add_block(
-                rows,
-                cols,
-                vals,
-                index[mesh.vertex(he)],
-                index[mesh.tip_vertex(he)],
-                weights[mesh.edge(he)],
-                rot,
-                t,
-            )
-        var areas = List[Float64](length=self._n_vertices, fill=0.0)
-        for v in mesh.vertices():
-            areas[index[v]] = geom.vertex_dual_areas()[v]
-        var op = _affine_heat_operator(
-            rows^, cols^, vals^, areas, self.short_time
-        )
-        geom.unrequire[Q.VERTEX_INDICES]()
-        geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
-        geom.unrequire[Q.HALFEDGE_VECTORS_IN_VERTEX]()
-        geom.unrequire[Q.VERTEX_DUAL_AREAS]()
-        # not symmetric (the translations), so LU
-        self._affine_heat = SparseLU(op)
-
-    def _ensure_poisson[G: IntrinsicGeometry](mut self, mut geom: G) raises:
-        if self._poisson:
-            return
-        comptime Q = Quantity
-        geom.require[Q.COTAN_LAPLACIAN]()
-        geom.require[Q.VERTEX_INDICES]()
-        var component = _vertex_components(geom.mesh(), geom.vertex_indices())
-        self._poisson = _Poisson(geom.cotan_laplacian(), component^)
-        geom.unrequire[Q.COTAN_LAPLACIAN]()
-        geom.unrequire[Q.VERTEX_INDICES]()
-
-    # ===------------------------------------------------------------------=== #
-    # Scalar extension
-    # ===------------------------------------------------------------------=== #
-
-    def extend_scalar[
-        G: IntrinsicGeometry
-    ](
-        mut self, mut geom: G, sources: List[Vertex], values: List[Float64]
+    def extend_scalar(
+        mut self,
+        mut geom: Some[IntrinsicGeometry],
+        sources: List[Vertex],
+        values: List[Float64],
     ) raises -> VertexData[Float64]:
-        """Extends values at vertices to the whole surface: at each
-        vertex, the value of the nearest source, smoothly blended where
-        two are about as near.
+        """Extends values at vertices to the whole surface.
 
-        Parameters:
-            G: The geometry type.
+        Each vertex gets the value of the nearest source, smoothly blended
+        where two are about as near.
 
         Args:
             geom: The geometry the solver was built from.
@@ -467,29 +413,25 @@ struct VectorHeatMethodSolver(Movable):
             The extended values (NaN everywhere if there are no sources).
 
         Raises:
-            If the lists differ in length, or the geometry has another
-            number of vertices.
+            Error: If the lists differ in length, or the geometry has
+                another number of vertices.
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
             points.append(SurfacePoint(v))
         return self.extend_scalar(geom, points, values)
 
-    def extend_scalar[
-        G: IntrinsicGeometry
-    ](
+    def extend_scalar(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         sources: List[SurfacePoint],
         values: List[Float64],
     ) raises -> VertexData[Float64]:
-        """Extends values at points of the surface to the whole surface:
-        the heat-flowed values divided by the heat-flowed indicator, each
-        point's value starting at its face's vertices in proportion to
-        its barycentric coordinates.
+        """Extends values at points of the surface to the whole surface.
 
-        Parameters:
-            G: The geometry type.
+        The result is the heat-flowed values divided by the heat-flowed
+        indicator, each point's value starting at its face's vertices in
+        proportion to its barycentric coordinates.
 
         Args:
             geom: The geometry the solver was built from.
@@ -500,8 +442,8 @@ struct VectorHeatMethodSolver(Movable):
             The extended values (NaN everywhere if there are no sources).
 
         Raises:
-            If the lists differ in length, or the geometry has another
-            number of vertices.
+            Error: If the lists differ in length, or the geometry has
+                another number of vertices.
         """
         if len(sources) != len(values):
             raise Error(
@@ -541,20 +483,14 @@ struct VectorHeatMethodSolver(Movable):
         geom.unrequire[Quantity.VERTEX_INDICES]()
         return out^
 
-    # ===------------------------------------------------------------------=== #
-    # Tangent vector transport
-    # ===------------------------------------------------------------------=== #
-
-    def transport_tangent_vector[
-        G: IntrinsicGeometry
-    ](
-        mut self, mut geom: G, source: Vertex, vector: Vector2
+    def transport_tangent_vector(
+        mut self,
+        mut geom: Some[IntrinsicGeometry],
+        source: Vertex,
+        vector: Vector2,
     ) raises -> VertexData[Vector2]:
         """Parallel transports a tangent vector from a vertex along the
         shortest geodesics to every vertex.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry the solver was built from.
@@ -566,23 +502,21 @@ struct VectorHeatMethodSolver(Movable):
             of the source vector's length.
 
         Raises:
-            If the vector is zero or not finite, or the geometry has
-            another number of vertices.
+            Error: If the vector is zero or not finite, or the geometry
+                has another number of vertices.
         """
         return self.transport_tangent_vectors(
             geom, [SurfacePoint(source)], [vector]
         )
 
-    def transport_tangent_vectors[
-        G: IntrinsicGeometry
-    ](
-        mut self, mut geom: G, sources: List[Vertex], vectors: List[Vector2]
+    def transport_tangent_vectors(
+        mut self,
+        mut geom: Some[IntrinsicGeometry],
+        sources: List[Vertex],
+        vectors: List[Vector2],
     ) raises -> VertexData[Vector2]:
-        """Extends tangent vectors at vertices to a smooth field: each
+        """Extends tangent vectors at vertices to a smooth field, each
         transported from the nearest source.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry the solver was built from.
@@ -594,31 +528,27 @@ struct VectorHeatMethodSolver(Movable):
             vectors if there are no sources).
 
         Raises:
-            If the lists differ in length, a vector is zero or not finite,
-            or the geometry has another number of vertices.
+            Error: If the lists differ in length, a vector is zero or not
+                finite, or the geometry has another number of vertices.
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
             points.append(SurfacePoint(v))
         return self.transport_tangent_vectors(geom, points, vectors)
 
-    def transport_tangent_vectors[
-        G: IntrinsicGeometry
-    ](
+    def transport_tangent_vectors(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         sources: List[SurfacePoint],
         vectors: List[Vector2],
     ) raises -> VertexData[Vector2]:
         """Extends tangent vectors at points of the surface to a smooth
-        field. The unit vectors are diffused under the connection
-        Laplacian, each starting at its face's vertices in proportion to
-        its barycentric coordinates, and normalized; the lengths are
-        extended as scalars (`extend_scalar`), or with one source, are
-        its length.
+        field.
 
-        Parameters:
-            G: The geometry type.
+        The unit vectors are diffused under the connection Laplacian, each
+        starting at its face's vertices in proportion to its barycentric
+        coordinates, and normalized; the lengths are extended as scalars
+        (`extend_scalar()`), or with one source, are its length.
 
         Args:
             geom: The geometry the solver was built from.
@@ -633,8 +563,8 @@ struct VectorHeatMethodSolver(Movable):
             vectors if there are no sources).
 
         Raises:
-            If the lists differ in length, a vector is zero or not finite,
-            or the geometry has another number of vertices.
+            Error: If the lists differ in length, a vector is zero or not
+                finite, or the geometry has another number of vertices.
         """
         if len(sources) != len(vectors):
             raise Error(
@@ -702,38 +632,30 @@ struct VectorHeatMethodSolver(Movable):
             k += 1
         return out^
 
-    # ===------------------------------------------------------------------=== #
-    # The logarithmic map
-    # ===------------------------------------------------------------------=== #
-
-    def compute_log_map[
-        G: IntrinsicGeometry
-    ](
+    def compute_log_map(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         source: Vertex,
         strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
     ) raises -> VertexData[Vector2]:
-        """The logarithmic map about a vertex: at each vertex, the vector
-        in the source's tangent space whose exponential reaches it (its
-        length is the geodesic distance, its direction that of the
-        geodesic leaving the source).
+        """Returns the logarithmic map about a vertex.
 
-        Parameters:
-            G: The geometry type.
+        At each vertex it is the vector in the source's tangent space whose
+        exponential reaches it (its length is the geodesic distance, its
+        direction that of the geodesic leaving the source).
 
         Args:
             geom: The geometry the solver was built from.
             source: The source vertex.
-            strategy: How to compute it.
+            strategy: How to compute it (defaults to `VECTOR_HEAT`).
 
         Returns:
             The log map at each vertex, in the source's tangent basis
             (zero at the source).
 
         Raises:
-            If the geometry has another number of vertices, or a system
-            does not factor.
+            Error: If the geometry has another number of vertices, or a
+                system does not factor.
         """
         self._check(geom)
         if strategy == LogMapStrategy.AFFINE_LOCAL:
@@ -742,34 +664,31 @@ struct VectorHeatMethodSolver(Movable):
             return self._log_map_affine_adaptive(geom, source)
         return self._log_map_vector_heat(geom, source)
 
-    def compute_log_map[
-        G: IntrinsicGeometry
-    ](
+    def compute_log_map(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         source: SurfacePoint,
         strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
     ) raises -> VertexData[Vector2]:
-        """The logarithmic map about a point of the surface: the log maps
-        about its edge's or face's vertices, rotated into the edge's or
-        face's tangent basis and blended by the point's coordinates (an
-        approximation away from the vertices).
+        """Returns the logarithmic map about a point of the surface.
 
-        Parameters:
-            G: The geometry type.
+        It is the log maps about its edge's or face's vertices, rotated
+        into the edge's or face's tangent basis and blended by the point's
+        coordinates (an approximation away from the vertices).
 
         Args:
             geom: The geometry the solver was built from.
             source: The source point.
-            strategy: How to compute each vertex's log map.
+            strategy: How to compute each vertex's log map (defaults to
+                `VECTOR_HEAT`).
 
         Returns:
             The log map at each vertex, in the tangent basis of the
             source's vertex, edge (its halfedge's direction), or face.
 
         Raises:
-            If the geometry has another number of vertices, or a system
-            does not factor.
+            Error: If the geometry has another number of vertices, or a
+                system does not factor.
         """
         comptime Q = Quantity
         if source.type == SurfacePointType.VERTEX:
@@ -813,9 +732,198 @@ struct VectorHeatMethodSolver(Movable):
                     out[v] += weights[k] * rotations[k] * log[v]
         return out^
 
-    def _log_map_vector_heat[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G, source: Vertex) raises -> VertexData[Vector2]:
+    def scalar_diffuse(
+        mut self, mut geom: Some[IntrinsicGeometry], rhs: VertexData[Float64]
+    ) raises -> VertexData[Float64]:
+        """Takes one step of scalar heat flow: `(M + t L)^-1 rhs`.
+
+        Args:
+            geom: The geometry the solver was built from.
+            rhs: The right-hand side at each vertex.
+
+        Returns:
+            The solution at each vertex.
+
+        Raises:
+            Error: If the geometry has another number of vertices.
+        """
+        self._check(geom)
+        self._ensure_scalar_heat(geom)
+        var b = _gather(geom, rhs)
+        var x = self._scalar_heat.value().solve(b)
+        return _scatter(geom, x)
+
+    def vector_diffuse(
+        mut self, mut geom: Some[IntrinsicGeometry], rhs: VertexData[Vector2]
+    ) raises -> VertexData[Vector2]:
+        """Takes one step of vector heat flow: `(M + t L_conn)^-1 rhs`,
+        tangent vectors as complex numbers.
+
+        Args:
+            geom: The geometry the solver was built from.
+            rhs: The right-hand side at each vertex, in its tangent basis.
+
+        Returns:
+            The solution at each vertex, in its tangent basis.
+
+        Raises:
+            Error: If the geometry has another number of vertices.
+        """
+        self._check(geom)
+        self._ensure_vector_heat(geom)
+        geom.require[Quantity.VERTEX_INDICES]()
+        ref mesh = geom.mesh()
+        ref index = geom.vertex_indices()
+        var b = real_vector(2 * self._n_vertices)
+        for v in mesh.vertices():
+            _add_complex(b, index[v], rhs[v])
+        var x = self._vector_heat.value().solve(b)
+        var out = VertexData[Vector2](mesh, Vector2.zero())
+        for v in mesh.vertices():
+            out[v] = _complex_at(x, index[v])
+        geom.unrequire[Quantity.VERTEX_INDICES]()
+        return out^
+
+    def poisson_solve(
+        mut self, mut geom: Some[IntrinsicGeometry], rhs: VertexData[Float64]
+    ) raises -> VertexData[Float64]:
+        """Solves `L x = rhs`.
+
+        `L` is singular (constants on each connected component), so `rhs`
+        is first projected onto its range (its mean removed on each
+        component), and of the solutions the one that is zero at each
+        component's first vertex is returned.
+
+        Args:
+            geom: The geometry the solver was built from.
+            rhs: The right-hand side at each vertex.
+
+        Returns:
+            The solution at each vertex.
+
+        Raises:
+            Error: If the geometry has another number of vertices.
+        """
+        self._check(geom)
+        self._ensure_poisson(geom)
+        var b = _gather(geom, rhs)
+        var x = self._poisson.value().solve(b)
+        return _scatter(geom, x)
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _check(self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Raises if the geometry has another number of vertices."""
+        var n = geom.mesh().n_vertices()
+        if n != self._n_vertices:
+            raise Error(
+                String(
+                    "VectorHeatMethodSolver: built on ",
+                    self._n_vertices,
+                    " vertices, given a geometry with ",
+                    n,
+                )
+            )
+
+    def _ensure_scalar_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Builds and factors the scalar heat operator, unless it is."""
+        if self._scalar_heat:
+            return
+        geom.require[Quantity.COTAN_LAPLACIAN]()
+        var op = CSRMatrix.diag(self._mass) + (
+            geom.cotan_laplacian() * self.short_time
+        )
+        self._scalar_heat = SparseCholesky(op)
+        geom.unrequire[Quantity.COTAN_LAPLACIAN]()
+
+    def _ensure_vector_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Builds and factors the vector heat operator, unless it is."""
+        if self._vector_heat:
+            return
+        comptime Q = Quantity
+        geom.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
+        var mass = List[Float64](capacity=2 * self._n_vertices)
+        for m in self._mass:
+            mass.append(m)
+            mass.append(m)
+        var op = CSRMatrix.diag(mass) + (
+            geom.vertex_connection_laplacian() * self.short_time
+        )
+        geom.unrequire[Q.VERTEX_CONNECTION_LAPLACIAN]()
+        # definite if every edge is Delaunay (and then usually in practice;
+        # geometry-central falls back when it is not)
+        geom.require[Q.EDGE_COTAN_WEIGHTS]()
+        var is_delaunay = True
+        for e in geom.mesh().edges():
+            if geom.edge_cotan_weights()[e] < -1e-6:
+                is_delaunay = False
+                break
+        geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
+        self._vector_heat = CholeskyOrLU(op, try_cholesky=is_delaunay)
+
+    def _ensure_affine_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Builds and factors the affine heat operator, unless it is."""
+        if self._affine_heat:
+            return
+        comptime Q = Quantity
+        geom.require[Q.VERTEX_INDICES]()
+        geom.require[Q.EDGE_COTAN_WEIGHTS]()
+        geom.require[Q.HALFEDGE_VECTORS_IN_VERTEX]()
+        geom.require[Q.VERTEX_DUAL_AREAS]()
+        ref mesh = geom.mesh()
+        ref index = geom.vertex_indices()
+        ref weights = geom.edge_cotan_weights()
+        ref vectors = geom.halfedge_vectors_in_vertex()
+        var rows = List[Int]()
+        var cols = List[Int]()
+        var vals = List[Float64]()
+        for he in mesh.halfedges():
+            var e_ij = vectors[he]
+            var e_ji = vectors[mesh.twin(he)]
+            var rot = -e_ij / e_ji
+            var t = -e_ij
+            # rotation from T_j to T_i, then a translation in T_i
+            _add_block(
+                rows,
+                cols,
+                vals,
+                index[mesh.vertex(he)],
+                index[mesh.tip_vertex(he)],
+                weights[mesh.edge(he)],
+                rot,
+                t,
+            )
+        var areas = List[Float64](length=self._n_vertices, fill=0.0)
+        for v in mesh.vertices():
+            areas[index[v]] = geom.vertex_dual_areas()[v]
+        var op = _affine_heat_operator(
+            rows^, cols^, vals^, areas, self.short_time
+        )
+        geom.unrequire[Q.VERTEX_INDICES]()
+        geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
+        geom.unrequire[Q.HALFEDGE_VECTORS_IN_VERTEX]()
+        geom.unrequire[Q.VERTEX_DUAL_AREAS]()
+        # not symmetric (the translations), so LU
+        self._affine_heat = SparseLU(op)
+
+    def _ensure_poisson(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Builds and factors the grounded Laplacian, unless it is."""
+        if self._poisson:
+            return
+        comptime Q = Quantity
+        geom.require[Q.COTAN_LAPLACIAN]()
+        geom.require[Q.VERTEX_INDICES]()
+        var component = _vertex_components(geom.mesh(), geom.vertex_indices())
+        self._poisson = _Poisson(geom.cotan_laplacian(), component^)
+        geom.unrequire[Q.COTAN_LAPLACIAN]()
+        geom.unrequire[Q.VERTEX_INDICES]()
+
+    def _log_map_vector_heat(
+        mut self, mut geom: Some[IntrinsicGeometry], source: Vertex
+    ) raises -> VertexData[Vector2]:
+        """Returns the log map about a vertex by `VECTOR_HEAT`."""
         comptime Q = Quantity
         self._ensure_vector_heat(geom)
         self._ensure_poisson(geom)
@@ -884,9 +992,10 @@ struct VectorHeatMethodSolver(Movable):
         geom.unrequire[Q.VERTEX_INDICES]()
         return out^
 
-    def _log_map_affine_local[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G, source: Vertex) raises -> VertexData[Vector2]:
+    def _log_map_affine_local(
+        mut self, mut geom: Some[IntrinsicGeometry], source: Vertex
+    ) raises -> VertexData[Vector2]:
+        """Returns the log map about a vertex by `AFFINE_LOCAL`."""
         self._ensure_vector_heat(geom)
         self._ensure_affine_heat(geom)
         var parallel = self.transport_tangent_vector(
@@ -911,9 +1020,10 @@ struct VectorHeatMethodSolver(Movable):
         geom.unrequire[Quantity.VERTEX_INDICES]()
         return out^
 
-    def _log_map_affine_adaptive[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G, source: Vertex) raises -> VertexData[Vector2]:
+    def _log_map_affine_adaptive(
+        mut self, mut geom: Some[IntrinsicGeometry], source: Vertex
+    ) raises -> VertexData[Vector2]:
+        """Returns the log map about a vertex by `AFFINE_ADAPTIVE`."""
         comptime Q = Quantity
         var parallel = self.transport_tangent_vector(
             geom, source, Vector2(1.0, 0.0)
@@ -969,106 +1079,11 @@ struct VectorHeatMethodSolver(Movable):
         geom.unrequire[Q.HALFEDGE_VECTORS_IN_VERTEX]()
         return out^
 
-    # ===------------------------------------------------------------------=== #
-    # Low-level solves
-    # ===------------------------------------------------------------------=== #
 
-    def scalar_diffuse[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G, rhs: VertexData[Float64]) raises -> VertexData[
-        Float64
-    ]:
-        """One step of scalar heat flow: `(M + t L)^-1 rhs`.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            rhs: The right-hand side at each vertex.
-
-        Returns:
-            The solution at each vertex.
-
-        Raises:
-            If the geometry has another number of vertices.
-        """
-        self._check(geom)
-        self._ensure_scalar_heat(geom)
-        var b = _gather(geom, rhs)
-        var x = self._scalar_heat.value().solve(b)
-        return _scatter(geom, x)
-
-    def vector_diffuse[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G, rhs: VertexData[Vector2]) raises -> VertexData[
-        Vector2
-    ]:
-        """One step of vector heat flow: `(M + t L_conn)^-1 rhs`, tangent
-        vectors as complex numbers.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            rhs: The right-hand side at each vertex, in its tangent basis.
-
-        Returns:
-            The solution at each vertex, in its tangent basis.
-
-        Raises:
-            If the geometry has another number of vertices.
-        """
-        self._check(geom)
-        self._ensure_vector_heat(geom)
-        geom.require[Quantity.VERTEX_INDICES]()
-        ref mesh = geom.mesh()
-        ref index = geom.vertex_indices()
-        var b = real_vector(2 * self._n_vertices)
-        for v in mesh.vertices():
-            _add_complex(b, index[v], rhs[v])
-        var x = self._vector_heat.value().solve(b)
-        var out = VertexData[Vector2](mesh, Vector2.zero())
-        for v in mesh.vertices():
-            out[v] = _complex_at(x, index[v])
-        geom.unrequire[Quantity.VERTEX_INDICES]()
-        return out^
-
-    def poisson_solve[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G, rhs: VertexData[Float64]) raises -> VertexData[
-        Float64
-    ]:
-        """Solves `L x = rhs`. `L` is singular (constants on each
-        connected component), so `rhs` is first projected onto its range
-        (its mean removed on each component), and of the solutions the
-        one that is zero at each component's first vertex is returned.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            rhs: The right-hand side at each vertex.
-
-        Returns:
-            The solution at each vertex.
-
-        Raises:
-            If the geometry has another number of vertices.
-        """
-        self._check(geom)
-        self._ensure_poisson(geom)
-        var b = _gather(geom, rhs)
-        var x = self._poisson.value().solve(b)
-        return _scatter(geom, x)
-
-
-def _gather[
-    G: IntrinsicGeometry
-](mut geom: G, data: VertexData[Float64]) raises -> RealArray:
-    """`data` as a vector by dense vertex index."""
+def _gather(
+    mut geom: Some[IntrinsicGeometry], data: VertexData[Float64]
+) raises -> RealArray:
+    """Returns `data` as a vector by dense vertex index."""
     geom.require[Quantity.VERTEX_INDICES]()
     ref mesh = geom.mesh()
     var out = real_vector(mesh.n_vertices())
@@ -1078,10 +1093,10 @@ def _gather[
     return out^
 
 
-def _scatter[
-    G: IntrinsicGeometry
-](mut geom: G, x: RealArray) raises -> VertexData[Float64]:
-    """A vector by dense vertex index as vertex data."""
+def _scatter(
+    mut geom: Some[IntrinsicGeometry], x: RealArray
+) raises -> VertexData[Float64]:
+    """Returns a vector by dense vertex index as vertex data."""
     geom.require[Quantity.VERTEX_INDICES]()
     ref mesh = geom.mesh()
     var out = VertexData[Float64](mesh, 0.0)
@@ -1097,18 +1112,20 @@ def _height(
     lengths: EdgeData[Float64],
     he: Halfedge,
 ) -> Float64:
-    """The height of `he`'s triangle above the edge opposite `he`'s tail."""
+    """Returns the height of `he`'s triangle above the edge opposite
+    `he`'s tail."""
     return 2.0 * areas[mesh.face(he)] / lengths[mesh.edge(mesh.next(he))]
 
 
-def _add_vertex_outward_ball[
-    G: IntrinsicGeometry
-](mut geom: G, vert: Vertex, mut rhs: RealArray):
-    """The right-hand side of the radial field: the outward unit vector
-    field of a small ball about `vert`, integrated against the hat
-    functions (Vector Heat Method, Appendix A). Needs face areas, edge
-    lengths, corner angles, halfedge vectors in vertex, and vertex
-    indices required."""
+def _add_vertex_outward_ball(
+    mut geom: Some[IntrinsicGeometry], vert: Vertex, mut rhs: RealArray
+):
+    """Adds the right-hand side of the radial field to `rhs`: the outward
+    unit vector field of a small ball about `vert`, integrated against the
+    hat functions (Vector Heat Method, Appendix A).
+
+    Needs face areas, edge lengths, corner angles, halfedge vectors in
+    vertex, and vertex indices required."""
     ref mesh = geom.mesh()
     ref index = geom.vertex_indices()
     ref areas = geom.face_areas()

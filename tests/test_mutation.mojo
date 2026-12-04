@@ -406,7 +406,7 @@ def test_scripts_match_geometry_central() raises:
 
 
 def _grid(n: Int, m: Int, triangles: Bool) raises -> ManifoldSurfaceMesh:
-    """An n x m grid of vertices (as in the reference drivers)."""
+    """Builds an n x m grid of vertices (as in the reference drivers)."""
     var f = List[List[Int]]()
     for i in range(n - 1):
         for j in range(m - 1):
@@ -426,8 +426,8 @@ def _grid(n: Int, m: Int, triangles: Bool) raises -> ManifoldSurfaceMesh:
 
 
 def _perforated(n: Int) raises -> ManifoldSurfaceMesh:
-    """A triangulated n x n grid with two triangles left out in two places:
-    three boundary loops."""
+    """Builds a triangulated n x n grid with two triangles left out in two
+    places: three boundary loops."""
     var f = List[List[Int]]()
     for i in range(n - 1):
         for j in range(n - 1):
@@ -461,7 +461,7 @@ def _dodecahedron() raises -> ManifoldSurfaceMesh:
 
 
 def _interior_vertex(mesh: ManifoldSurfaceMesh) raises -> Vertex:
-    """An interior vertex of degree more than 3."""
+    """Returns an interior vertex of degree more than 3."""
     for v in mesh.vertices():
         if not mesh.is_boundary(v) and mesh.degree(v) > 3:
             return v
@@ -545,7 +545,7 @@ def test_container_expand() raises:
 
 def test_boundary_loop_data_follows_compress() raises:
     # geometry-central hands its BoundaryLoopData the loops' renumbering
-    # backward (compressFaces lists them by face index, which runs opposite
+    # backward (compress_faces lists them by face index, which runs opposite
     # to loop index), reversing their values; here each value stays with
     # its loop
     var mesh = _perforated(8)
@@ -618,7 +618,7 @@ def test_renumbering_history() raises:
 
 def test_sync_rejects_old_copies_and_other_meshes() raises:
     var mesh = _grid(5, 5, True)
-    var before = mesh.copy()
+    var before = ManifoldSurfaceMesh(copy=mesh)
     _ = mesh.collapse_edge_triangular(mesh.edge(10))
     mesh.compress()
     var data = VertexData[Int](mesh, 0)
@@ -890,12 +890,16 @@ struct Recorder(MutationPolicy):
     def before_face_split(
         mut self, mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
     ) raises:
-        self.events.append(Event("before_face_split", [f.index()], bary.copy()))
+        self.events.append(
+            Event("before_face_split", [f.index()], List[Float64](copy=bary))
+        )
 
     def after_face_split(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, bary: List[Float64]
     ) raises:
-        self.events.append(Event("after_face_split", [v.index()], bary.copy()))
+        self.events.append(
+            Event("after_face_split", [v.index()], List[Float64](copy=bary))
+        )
 
 
 struct ManagerOp(Copyable, Movable):
@@ -938,7 +942,8 @@ def _float(word: StringSlice) raises -> Float64:
 
 
 def _event(words: List[StringSlice[_]]) raises -> Event:
-    """`KIND NAME INTS... ; DOUBLES...` (up to an `=` if there is one)."""
+    """Parses `KIND NAME INTS... ; DOUBLES...` (up to an `=` if there is
+    one)."""
     var e = Event(String(words[1]), List[Int](), List[Float64]())
     var k = 2
     while words[k] != ";":
@@ -1025,9 +1030,10 @@ def _manager_scripts() raises -> List[ManagerScript]:
 
 
 def _set_constraints[
-    P: MutationPolicy
-](mut mm: MutationManager[P], mesh: ManifoldSurfaceMesh):
-    """The driver's constraints, by element index on the starting mesh."""
+    PolicyType: MutationPolicy
+](mut mm: MutationManager[PolicyType], mesh: ManifoldSurfaceMesh):
+    """Sets the driver's constraints, by element index on the starting
+    mesh."""
     var rep = VertexData[Bool](mesh, True)
     for v in mesh.vertices():
         rep[v] = v.index() % 9 != 4
@@ -1109,8 +1115,8 @@ def _run_manager_op(
 
 
 def _close(got: Float64, want: Float64) -> Bool:
-    """Within 16 roundoffs (the port fuses multiply-adds the reference
-    does not)."""
+    """Returns whether two values are within 16 roundoffs (the port fuses
+    multiply-adds the reference does not)."""
     return abs(got - want) <= 16.0 * EPS * max(1.0, abs(want))
 
 
@@ -1138,8 +1144,8 @@ def _same_events(
         assert_equal(len(g.doubles), len(w.doubles), at)
         for j in range(len(g.doubles)):
             if w.name == "before_collapse" and w.doubles[j] == -1.0:
-                # geometry-central's collapseEdge(e, position) shadows its
-                # tCollapse, so its policies get -1; the port's get the
+                # geometry-central's collapse_edge(e, position) shadows its
+                # t_collapse, so its policies get -1; the port's get the
                 # parameter of the nearest point
                 assert_true(0.0 <= g.doubles[j] <= 1.0, at)
                 continue
@@ -1157,7 +1163,8 @@ def _check_manager_end(
     m: ManifoldSurfaceMesh,
     script: ManagerScript,
 ) raises:
-    """The mesh's raw arrays and the constraints at the end of a script."""
+    """Compares the mesh's raw arrays and the constraints at the end of a
+    script."""
     _check_state(m, script.state, script.name)
     mm.sync(m)
     var rep = List[Int]()
@@ -1279,7 +1286,7 @@ def test_manager_scripts_match_geometry_central() raises:
 
 
 def _wavy_geometry(n: Int, m: Int) raises -> VertexPositionGeometry:
-    """A triangulated `n x m` grid with positions off the plane."""
+    """Builds a triangulated `n x m` grid with positions off the plane."""
     var mesh = _grid(n, m, True)
     var ps = List[Vector3]()
     for i in range(n):
@@ -1335,7 +1342,7 @@ def test_manager_policies() raises:
 struct Interpolate(MutationPolicy):
     """Keeps a value per vertex through edge splits and collapses, by
     linear interpolation (geometry-central's commented-out
-    `managePointwiseScalarData`); a collapse's ends are handed from
+    `manage_pointwise_scalar_data`); a collapse's ends are handed from
     `before` to `after` in the policy's fields."""
 
     var values: VertexData[Float64]
@@ -1471,7 +1478,7 @@ def test_manager_flip_labels_as_geometry_central() raises:
     ends between the same vertices as after one flip, but with its
     halfedge reversed, so the meshes are labeled differently."""
     var mesh = _grid(4, 4, True)
-    var once = mesh.copy()
+    var once = ManifoldSurfaceMesh(copy=mesh)
     var mm = MutationManager()
     var e = mesh.edge(7)
     assert_true(once.flip(e))

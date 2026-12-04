@@ -19,6 +19,7 @@ each with the C++ driver that wrote it:
 | `fast_marching/` | `fast_marching/reference.cpp` | `tests/test_fast_marching.mojo` |
 | `exact_geodesics/` | `exact_geodesics/reference.cpp` | `tests/test_exact_geodesics.mojo` |
 | `bff/` | `bff/reference.cpp` | `tests/test_boundary_first_flattening.mojo` |
+| `uniformize/` | `uniformize/reference.cpp` | `tests/test_uniformize.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -227,6 +228,12 @@ with the wrong sign, these come from `Unshifted`, a subclass in the
 driver that rebuilds the blocks without the shift, with `-u` passed to
 `dirichletToNeumann`; the `_as_is` queries are geometry-central
 unchanged.
+
+`uniformize/reference.txt` holds, for the BFF disks, `uniformizeDisk`
+without edge flips (the lengths, by edge index, and the largest change
+of each of its 50 steps, which it prints and the driver captures), and
+the errors of `uniformizeDisk` with flips and of `parameterizeDisk`,
+which throw "boundary" on every disk.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

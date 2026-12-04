@@ -12,10 +12,10 @@ from mogeometry import (
     EdgeLengthGeometry,
     Halfedge,
     InitialDistance,
-    Vertex,
     ManifoldSurfaceMesh,
     SurfacePoint,
     Vector3,
+    Vertex,
     VertexData,
     VertexPositionGeometry,
     fmm_distance,
@@ -181,8 +181,8 @@ def _point(mesh: ManifoldSurfaceMesh, s: Source) -> SurfacePoint:
 def _expected_side(
     q: Query, v: Vertex, c: Vertex, far: Vertex, on_curve: Bool
 ) -> Int:
-    """The side every vertex must be on, for a closed signed query (0 for
-    those on the curve, and for the open `signed_gap`). The rings and
+    """Returns the side every vertex must be on, for a closed signed query
+    (0 for those on the curve, and for the open `signed_gap`). The rings and
     loops around `c` follow its outgoing halfedges, clockwise, so `c` is
     on their right (+); the boundary loop has the mesh on its right."""
     if on_curve or q.name == "signed_gap":
@@ -310,9 +310,9 @@ def test_fmm_matches_geometry_central() raises:
 
 
 def _grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
-    """An `n x n` grid of squares of side `h` in the plane, each cut into
-    two right triangles (alternating diagonals). Vertex `i * n + j` is at
-    `(i h, j h)`."""
+    """Builds an `n x n` grid of squares of side `h` in the plane, each cut
+    into two right triangles (alternating diagonals). Vertex `i * n + j` is
+    at `(i h, j h)`."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -396,8 +396,8 @@ def test_edge_and_face_sources() raises:
 def _square_loop(
     mesh: ManifoldSurfaceMesh, n: Int, lo: Int, hi: Int
 ) -> List[InitialDistance]:
-    """The vertices around the square `[lo, hi]^2` of an `n x n` grid,
-    counterclockwise, closed."""
+    """Returns the vertices around the square `[lo, hi]^2` of an `n x n`
+    grid, counterclockwise, closed."""
     var loop = List[InitialDistance]()
     for i in range(lo, hi):
         loop.append(InitialDistance(mesh.vertex(i * n + lo)))
@@ -452,8 +452,8 @@ def _reversed(curve: List[InitialDistance]) -> List[InitialDistance]:
 
 
 def _region(mesh: ManifoldSurfaceMesh, c: Vertex, r: Int) -> VertexData[Bool]:
-    """The vertices within `r` edges of `c`, with the holes in that set
-    filled (every vertex not connected to the far side outside it), so
+    """Returns the vertices within `r` edges of `c`, with the holes in
+    that set filled (every vertex not connected to the far side outside it), so
     that its border is one loop."""
     var hops = VertexData[Int](mesh, -1)
     var queue: List[Vertex] = [c]
@@ -492,8 +492,8 @@ def _region(mesh: ManifoldSurfaceMesh, c: Vertex, r: Int) -> VertexData[Bool]:
 def _loop_around(
     mesh: ManifoldSurfaceMesh, inside: VertexData[Bool], seed: Int
 ) raises -> List[InitialDistance]:
-    """A closed curve around the `inside` vertices through the faces
-    between them and the rest: a point on each edge it crosses and one
+    """Builds a closed curve around the `inside` vertices through the
+    faces between them and the rest: a point on each edge it crosses and one
     in each face between (both pseudo-random), in the order of marching
     triangles, so that the inside is on the curve's left. Checks that
     it crosses every such face (one loop)."""
@@ -628,7 +628,7 @@ def test_loop_around_a_torus_tube() raises:
 
 
 def _periodic(k: Int, n: Int) -> Int:
-    """`k` mod `n`, in `(-n/2, n/2]`."""
+    """Returns `k` mod `n`, in `(-n/2, n/2]`."""
     var m = k % n
     if m < 0:
         m += n

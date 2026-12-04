@@ -5,23 +5,14 @@
 # License, Copyright (c) 2017-2019 Nicholas Sharp and the geometry-central
 # contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Tracing geodesics (`mogeometry.surface.trace_geodesic`)
-=======================================================
-Straightest paths on a triangle mesh: from a point and a tangent vector,
-walk straight across each face and unfold into the next until the
-vector's length is used up (the discrete exponential map). Each face is
-crossed in barycentric coordinates, which keeps the walk robust near
-edges and vertices; the direction is carried between faces in the
-halfedges' frames.
+"""Traces straightest paths (geodesics) on a triangle mesh.
 
-```mojo
-var r = trace_geodesic(geom, SurfacePoint(v), Vector2(0.3, 0.1))
-var end = r.end_point          # a point in a face (or on the boundary)
-var opts = TraceOptions(include_path=True)
-var r2 = trace_geodesic(geom, SurfacePoint(f, bary), dir, opts)
-var crossings = r2.path_points # start, edge crossings, end
-```
+From a point and a tangent vector, `trace_geodesic()` walks straight
+across each face and unfolds into the next until the vector's length is
+used up (the discrete exponential map). Each face is crossed in
+barycentric coordinates, which keeps the walk robust near edges and
+vertices; the direction is carried between faces in the halfedges'
+frames.
 
 The vector is in the start point's tangent space: a vertex's
 (`halfedge_vectors_in_vertex`, with its angle scaled to the vertex's
@@ -29,16 +20,26 @@ angle sum), an edge's (along its halfedge, rotated a quarter turn into
 the face on its left), or a face's (`halfedge_vectors_in_face`). The
 path ends in a face, or on an edge where it meets the boundary or a
 barrier edge (`hit_boundary`), or after `max_iters` crossings.
-`trim_trace_result` cleans up the end of a path aimed at a vertex.
+`trim_trace_result()` cleans up the end of a path aimed at a vertex.
 
-Differences from geometry-central: a zero vector ends at the start point
-(geometry-central leaves the end point unset); a trace that stops on the
-edge it starts from, at the boundary, keeps its whole length unused
-(geometry-central subtracts an uninitialized value); `max_iters` is -1
-for no limit; `trim_trace_result` takes the mesh. The Cartesian to
-barycentric conversions solve by Cramer's rule rather than Eigen's QR
+*Differences from geometry-central:* a zero vector ends at the start
+point (geometry-central leaves the end point unset); a trace that stops
+on the edge it starts from, at the boundary, keeps its whole length
+unused (geometry-central subtracts an uninitialized value); `max_iters`
+is -1 for no limit; `trim_trace_result()` takes the mesh. The Cartesian
+to barycentric conversions solve by Cramer's rule rather than Eigen's QR
 (`barycentric_coordinate_helpers`), so results agree with
 geometry-central's up to rounding.
+
+Examples:
+
+```mojo
+var r = trace_geodesic(geom, SurfacePoint(v), Vector2(0.3, 0.1))
+var end = r.end_point  # a point in a face (or on the boundary)
+var opts = TraceOptions(include_path=True)
+var r2 = trace_geodesic(geom, SurfacePoint(f, bary), dir, opts)
+ref crossings = r2.path_points  # start, edge crossings, end
+```
 """
 
 from std.math import inf, isfinite
@@ -68,12 +69,20 @@ from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
 comptime _EPS_TIGHT = 1e-12
+"""The tight tolerance of geometry-central's tracer."""
 comptime _EPS_LOOSE = 1e-9
+"""The loose tolerance of geometry-central's tracer."""
 
 
 struct TraceGeodesicResult(Copyable, Movable):
-    """The outcome of `trace_geodesic` (geometry-central's
-    `TraceGeodesicResult`)."""
+    """Holds the outcome of `trace_geodesic()`.
+
+    This is geometry-central's `TraceGeodesicResult`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var end_point: SurfacePoint
     """Where the trace ended."""
@@ -91,8 +100,12 @@ struct TraceGeodesicResult(Copyable, Movable):
     var length: Float64
     """The length traced: the vector's, unless it stopped early."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self):
-        """An empty result."""
+        """Makes an empty result."""
         self.end_point = SurfacePoint()
         self.path_points = List[SurfacePoint]()
         self.ending_dir = Vector2.zero()
@@ -102,7 +115,14 @@ struct TraceGeodesicResult(Copyable, Movable):
 
 
 struct TraceOptions(Copyable, Movable):
-    """How `trace_geodesic` traces (geometry-central's `TraceOptions`)."""
+    """Holds how `trace_geodesic()` traces.
+
+    This is geometry-central's `TraceOptions`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var include_path: Bool
     """Record the path's points."""
@@ -113,6 +133,10 @@ struct TraceOptions(Copyable, Movable):
     var max_iters: Int
     """The most edge crossings, or -1 for no limit."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(
         out self,
         *,
@@ -121,13 +145,15 @@ struct TraceOptions(Copyable, Movable):
         var barrier_edges: Optional[EdgeData[Bool]] = None,
         max_iters: Int = -1,
     ):
-        """The options (geometry-central's defaults by default).
+        """Makes the options (geometry-central's defaults by default).
 
         Args:
-            include_path: Record the path's points.
-            error_on_problem: Raise on numerical trouble.
-            barrier_edges: Edges the trace stops at.
-            max_iters: The most edge crossings, or -1 for no limit.
+            include_path: Record the path's points (defaults to False).
+            error_on_problem: Raise on numerical trouble (defaults to
+                False).
+            barrier_edges: Edges the trace stops at (defaults to none).
+            max_iters: The most edge crossings, or -1 for no limit
+                (defaults to -1).
         """
         self.include_path = include_path
         self.error_on_problem = error_on_problem
@@ -142,50 +168,70 @@ struct TraceOptions(Copyable, Movable):
 
 @fieldwise_init
 struct _Step(Copyable, Movable):
-    """The outcome of one step: the trace ended (`terminated`: at
-    `end_point`, arriving along `incoming`), or crossed `cross_he` at
-    `t_cross` with `dir`, `length` left, measured against `cross_he`."""
+    """Holds the outcome of one step.
+
+    Either the trace ended (`terminated`: at `end_point`, arriving along
+    `incoming`), or it crossed `cross_he` at `t_cross` with `dir`,
+    `length` left, measured against `cross_he`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var terminated: Bool
+    """Whether the trace ended in this step."""
     var cross_he: Halfedge
+    """The halfedge crossed, if the trace goes on."""
     var t_cross: Float64
+    """Where along `cross_he` it was crossed."""
     var dir: Vector2
+    """The direction, in `cross_he`'s frame."""
     var length: Float64
+    """The length left to trace."""
     var end_point: SurfacePoint
+    """Where the trace ended, if it did."""
     var incoming: Vector2
+    """The direction of arrival at `end_point`."""
+
+    # ===------------------------------------------------------------------=== #
+    # Factory methods
+    # ===------------------------------------------------------------------=== #
 
     @staticmethod
     def ended(
         end_point: SurfacePoint, incoming: Vector2, length: Float64
     ) -> Self:
+        """Returns the step of a trace that ended."""
         return Self(
             True, Halfedge(), 0.0, Vector2.zero(), length, end_point, incoming
         )
 
 
 def _t_to_edge(mesh: ManifoldSurfaceMesh, he: Halfedge, t: Float64) -> Float64:
-    """A position along a halfedge as one along its edge."""
+    """Returns a position along a halfedge as one along its edge."""
     return t if he == mesh.halfedge(mesh.edge(he)) else 1.0 - t
 
 
 def _vec_to_edge(
     mesh: ManifoldSurfaceMesh, he: Halfedge, v: Vector2
 ) -> Vector2:
-    """A vector in a halfedge's frame in its edge's frame."""
+    """Returns a vector in a halfedge's frame in its edge's frame."""
     return v if he == mesh.halfedge(mesh.edge(he)) else -v
 
 
 def _is_barrier(options: TraceOptions, e: Edge) -> Bool:
+    """Returns whether an edge is a barrier edge."""
     if options.barrier_edges:
         return options.barrier_edges.value()[e]
     return False
 
 
-def _corners[
-    G: IntrinsicGeometry
-](geom: G, face: Face) -> Tuple[Vector2, Vector2, Vector2]:
-    """The face's vertices in its plane: the first at the origin, the
-    second along the x axis."""
+def _corners(
+    geom: Some[IntrinsicGeometry], face: Face
+) -> Tuple[Vector2, Vector2, Vector2]:
+    """Returns the face's vertices in its plane: the first at the origin,
+    the second along the x axis."""
     ref mesh = geom.mesh()
     ref vectors = geom.halfedge_vectors_in_face()
     var he = mesh.halfedge(face)
@@ -197,6 +243,7 @@ def _corners[
 
 
 def _corner(c: Tuple[Vector2, Vector2, Vector2], k: Int) -> Vector2:
+    """Returns corner `k` of `_corners()`."""
     if k == 0:
         return c[0]
     if k == 1:
@@ -204,10 +251,8 @@ def _corner(c: Tuple[Vector2, Vector2, Vector2], k: Int) -> Vector2:
     return c[2]
 
 
-def _trace_in_face_barycentric[
-    G: IntrinsicGeometry
-](
-    geom: G,
+def _trace_in_face_barycentric(
+    geom: Some[IntrinsicGeometry],
     face: Face,
     start: Vector3,
     vec_bary: Vector3,
@@ -216,9 +261,9 @@ def _trace_in_face_barycentric[
     hittable: SIMD[DType.bool, 4],
     options: TraceOptions,
 ) raises -> _Step:
-    """The general step: from `start` along `vec_bary` (the same vector
-    as `vec_dir * vec_len` in the face's plane), ending in the face or
-    crossing the first hittable edge it reaches."""
+    """Takes the general step: from `start` along `vec_bary` (the same
+    vector as `vec_dir * vec_len` in the face's plane), ending in the face
+    or crossing the first hittable edge it reaches."""
     ref mesh = geom.mesh()
     var c = _corners(geom, face)
     if start.sum() < 0.5 and options.error_on_problem:
@@ -287,16 +332,15 @@ def _trace_in_face_barycentric[
     )
 
 
-def _trace_towards_edge[
-    G: IntrinsicGeometry
-](
-    geom: G,
+def _trace_towards_edge(
+    geom: Some[IntrinsicGeometry],
     towards_he: Halfedge,
     vec_dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
 ) raises -> _Step:
-    """A step from the vertex opposite `towards_he`, into its face."""
+    """Takes a step from the vertex opposite `towards_he`, into its
+    face."""
     ref mesh = geom.mesh()
     var face = mesh.face(towards_he)
     var root = mesh.next(mesh.next(towards_he))
@@ -326,18 +370,16 @@ def _trace_towards_edge[
     )
 
 
-def _trace_from_edge_into_face[
-    G: IntrinsicGeometry
-](
-    geom: G,
+def _trace_from_edge_into_face(
+    geom: Some[IntrinsicGeometry],
     from_he: Halfedge,
     t_from: Float64,
     dir_in_he: Vector2,
     vec_len: Float64,
     options: TraceOptions,
 ) raises -> _Step:
-    """A step into the face across `from_he`, from `t_from` along it,
-    with the direction in `from_he`'s frame."""
+    """Takes a step into the face across `from_he`, from `t_from` along
+    it, with the direction in `from_he`'s frame."""
     ref mesh = geom.mesh()
     var face_he = mesh.twin(from_he)
     var face = mesh.face(face_he)
@@ -380,17 +422,15 @@ def _trace_from_edge_into_face[
     )
 
 
-def _trace_from_edge[
-    G: IntrinsicGeometry
-](
-    geom: G,
+def _trace_from_edge(
+    geom: Some[IntrinsicGeometry],
     e: Edge,
     t_edge: Float64,
     dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
 ) raises -> _Step:
-    """The first step from a point on an edge, the direction in the
+    """Takes the first step from a point on an edge, the direction in the
     edge's frame."""
     ref mesh = geom.mesh()
     var t = clamp(t_edge, 0.0, 1.0)
@@ -410,17 +450,15 @@ def _trace_from_edge[
     )
 
 
-def _trace_from_face[
-    G: IntrinsicGeometry
-](
-    geom: G,
+def _trace_from_face(
+    geom: Some[IntrinsicGeometry],
     face: Face,
     bary: Vector3,
     dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
 ) raises -> _Step:
-    """The first step from a point in a face."""
+    """Takes the first step from a point in a face."""
     var c = _corners(geom, face)
     var vec_bary = (
         cartesian_vector_to_barycentric(c[0], c[1], c[2], dir) * vec_len
@@ -437,12 +475,14 @@ def _trace_from_face[
     )
 
 
-def _trace_from_vertex[
-    G: IntrinsicGeometry
-](
-    geom: G, v: Vertex, dir: Vector2, vec_len: Float64, options: TraceOptions
+def _trace_from_vertex(
+    geom: Some[IntrinsicGeometry],
+    v: Vertex,
+    dir: Vector2,
+    vec_len: Float64,
+    options: TraceOptions,
 ) raises -> _Step:
-    """The first step from a vertex: into the wedge (corner) the
+    """Takes the first step from a vertex: into the wedge (corner) the
     direction points into, the angle unscaled from the vertex's tangent
     space to the face's."""
     ref mesh = geom.mesh()
@@ -495,10 +535,8 @@ def _trace_from_vertex[
     )
 
 
-def _trace_iterative[
-    G: IntrinsicGeometry
-](
-    geom: G,
+def _trace_iterative(
+    geom: Some[IntrinsicGeometry],
     mut result: TraceGeodesicResult,
     var step: _Step,
     options: TraceOptions,
@@ -536,13 +574,15 @@ def _trace_iterative[
         result.hit_boundary = True
 
 
-def _require[G: IntrinsicGeometry](mut geom: G) raises:
+def _require(mut geom: Some[IntrinsicGeometry]) raises:
+    """Requires the quantities a trace reads."""
     geom.require[Quantity.VERTEX_ANGLE_SUMS]()
     geom.require[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
     geom.require[Quantity.HALFEDGE_VECTORS_IN_FACE]()
 
 
-def _unrequire[G: IntrinsicGeometry](mut geom: G) raises:
+def _unrequire(mut geom: Some[IntrinsicGeometry]) raises:
+    """Unrequires the quantities a trace reads."""
     geom.unrequire[Quantity.VERTEX_ANGLE_SUMS]()
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_FACE]()
@@ -553,34 +593,29 @@ def _unrequire[G: IntrinsicGeometry](mut geom: G) raises:
 # ===----------------------------------------------------------------------=== #
 
 
-def trace_geodesic[
-    G: IntrinsicGeometry
-](
-    mut geom: G,
+def trace_geodesic(
+    mut geom: Some[IntrinsicGeometry],
     start: SurfacePoint,
     trace_vec: Vector2,
     options: TraceOptions = TraceOptions(),
 ) raises -> TraceGeodesicResult:
     """Traces the straightest path from a point along a tangent vector,
-    for the vector's length (geometry-central's `traceGeodesic`).
-
-    Parameters:
-        G: The geometry type.
+    for the vector's length.
 
     Args:
         geom: The geometry of a triangle mesh.
         start: The start point.
         trace_vec: The vector, in the start point's tangent space (see
             the module doc string).
-        options: How to trace.
+        options: How to trace (defaults to `TraceOptions()`).
 
     Returns:
         The end point, the path if asked for, the arriving direction, and
         the length traced.
 
     Raises:
-        If `options.error_on_problem` and the trace runs into numerical
-        trouble, or a face is not a triangle.
+        Error: If `options.error_on_problem` and the trace runs into
+            numerical trouble, or a face is not a triangle.
     """
     _require(geom)
     var result = TraceGeodesicResult()
@@ -612,21 +647,17 @@ def trace_geodesic[
     return result^
 
 
-def trace_geodesic[
-    G: IntrinsicGeometry
-](
-    mut geom: G,
+def trace_geodesic(
+    mut geom: Some[IntrinsicGeometry],
     start_face: Face,
     start_bary: Vector3,
     trace_bary_vec: Vector3,
     options: TraceOptions = TraceOptions(),
 ) raises -> TraceGeodesicResult:
     """Traces the straightest path from a point in a face along a
-    barycentric displacement in it (geometry-central's `traceGeodesic`
-    with barycentric arguments).
+    barycentric displacement in it.
 
-    Parameters:
-        G: The geometry type.
+    This is geometry-central's overload with barycentric arguments.
 
     Args:
         geom: The geometry of a triangle mesh.
@@ -634,14 +665,14 @@ def trace_geodesic[
         start_bary: The start point's barycentric coordinates (projected
             into the face).
         trace_bary_vec: The displacement (shifted to sum to 0).
-        options: How to trace.
+        options: How to trace (defaults to `TraceOptions()`).
 
     Returns:
-        As the other `trace_geodesic`.
+        As the other `trace_geodesic()` overload.
 
     Raises:
-        If `options.error_on_problem` and the trace runs into numerical
-        trouble, or a face is not a triangle.
+        Error: If `options.error_on_problem` and the trace runs into
+            numerical trouble, or a face is not a triangle.
     """
     _require(geom)
     var result = TraceGeodesicResult()
@@ -677,11 +708,12 @@ def trace_geodesic[
 def trim_trace_result(
     mesh: ManifoldSurfaceMesh, mut result: TraceGeodesicResult, target: Vertex
 ) -> Bool:
-    """Cleans up the end of a path that was aimed at a vertex: drops the
-    trailing points in faces, at vertices, and on edges at the target
-    (rounding noise once the path is in its one-ring), as
-    geometry-central's `trimTraceResult`. The ending direction becomes
-    undefined if anything is dropped.
+    """Cleans up the end of a path that was aimed at a vertex.
+
+    Drops the trailing points in faces, at vertices, and on edges at the
+    target (rounding noise once the path is in its one-ring), as
+    geometry-central does. The ending direction becomes undefined if
+    anything is dropped.
 
     Args:
         mesh: The mesh.

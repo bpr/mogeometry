@@ -4,9 +4,9 @@
 # (https://github.com/bpr/MojoDEC, MIT License, Copyright (c) 2026 Brian
 # Rogoff): the byte reader, its number scanning, and `write_float`.
 # ===----------------------------------------------------------------------=== #
-"""
-Byte-level reading for the mesh file readers (`mogeometry.utilities.scan`)
-=========================================================================
+"""Reads the bytes of a mesh file: ASCII numbers, binary values, and
+lines.
+
 `ByteReader` holds a whole file and a position in it. It parses ASCII
 numbers in place, without a `String` per token, reads binary values of
 either byte order, and can confine itself to one line at a time for
@@ -17,6 +17,16 @@ geometry-central reads files with C++ streams; this module has no
 counterpart there. Decimal numbers are parsed correctly rounded, as C++'s
 `>> double` does: Clinger's exact fast path, and Mojo's `atof` (also
 correctly rounded) for the rest.
+
+Examples:
+
+```mojo
+var r = ByteReader.open("mesh.obj", "read_obj")  # holds "v 1.5 -2"
+while r.next_line():
+    var key = r.token()  # "v"
+    var x = r.float_()  # 1.5
+    var y = r.int_()  # -2
+```
 """
 
 from std.bit import byte_swap
@@ -26,11 +36,15 @@ from std.sys import Endian, size_of
 
 
 struct ByteReader(Movable):
-    """A cursor over the bytes of a file.
+    """Reads the bytes of a file, from a cursor.
 
     Text methods stop at `end`: the end of the data, or, after
     `next_line`, the end of the current line.
     """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var data: List[Byte]
     """The file's contents."""
@@ -43,14 +57,19 @@ struct ByteReader(Movable):
     var big_endian: Bool
     """Whether binary values are big-endian."""
     var context: String
-    """Prefixes error messages, e.g. `"read_obj"`."""
+    """Prefixes error messages, for example `"read_obj"`."""
     var suffix: String
-    """Ends error messages, e.g. `" in mesh.obj"`."""
+    """Ends error messages, for example `" in mesh.obj"`."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
 
     def __init__(
         out self, var data: List[Byte], context: String, suffix: String = ""
     ):
-        """A reader at the start of `data`, for little-endian binary values.
+        """Creates a reader at the start of `data`, for little-endian binary
+        values.
 
         Args:
             data: The file's contents.
@@ -65,10 +84,14 @@ struct ByteReader(Movable):
         self.context = context
         self.suffix = suffix
 
+    # ===------------------------------------------------------------------=== #
+    # Factory methods
+    # ===------------------------------------------------------------------=== #
+
     @staticmethod
     def open(path: String, context: String) raises -> Self:
-        """A reader over the contents of a file; error messages end with
-        the file's name.
+        """Returns a reader over the contents of a file; error messages end
+        with the file's name.
 
         Args:
             path: The file.
@@ -78,12 +101,16 @@ struct ByteReader(Movable):
             The reader, at offset 0.
 
         Raises:
-            If the file cannot be read.
+            Error: If the file cannot be read.
         """
         return Self(read_file_bytes(path), context, String(" in ", path))
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def err(self, message: String) -> Error:
-        """An error with this reader's context.
+        """Returns an error with this reader's context.
 
         Args:
             message: What went wrong.
@@ -93,12 +120,10 @@ struct ByteReader(Movable):
         """
         return Error(String(self.context, ": ", message, self.suffix))
 
-    # ===------------------------------------------------------------------=== #
     # Lines
-    # ===------------------------------------------------------------------=== #
 
     def next_line(mut self) -> Bool:
-        """Confine reading to the next line (without its line break or
+        """Confines reading to the next line (without its line break or
         `\\r`); the first call gives the first line.
 
         Returns:
@@ -122,14 +147,14 @@ struct ByteReader(Movable):
         return True
 
     def whole(mut self):
-        """Lift the confinement to one line: read on to the end of the
+        """Lifts the confinement to one line: reads on to the end of the
         data, from the start of the line after the current one."""
         self.pos = min(self._next_line, len(self.data))
         self.end = len(self.data)
 
     def line_text(self) -> String:
-        """The current line (all of it, wherever `pos` is), for error
-        messages.
+        """Returns the current line (all of it, wherever `pos` is), for
+        error messages.
 
         Returns:
             The line's text.
@@ -140,18 +165,16 @@ struct ByteReader(Movable):
             start -= 1
         return self._text(start, self.end)
 
-    # ===------------------------------------------------------------------=== #
     # Text
-    # ===------------------------------------------------------------------=== #
 
     def skip_space(mut self):
-        """Move past white space (to `end` at most)."""
+        """Moves past white space (to `end` at most)."""
         var p = self.data.unsafe_ptr()
         while self.pos < self.end and is_space(p[unsafe_offset=self.pos]):
             self.pos += 1
 
     def more(mut self) -> Bool:
-        """Whether anything but white space is left before `end`.
+        """Returns whether anything but white space is left before `end`.
 
         Returns:
             True if a token follows.
@@ -160,7 +183,7 @@ struct ByteReader(Movable):
         return self.pos < self.end
 
     def skip_line(mut self):
-        """Move past the next line break (ignores `end`)."""
+        """Moves past the next line break (ignores `end`)."""
         var p = self.data.unsafe_ptr()
         var n = len(self.data)
         while self.pos < n and p[unsafe_offset=self.pos] != Byte(ord("\n")):
@@ -169,14 +192,14 @@ struct ByteReader(Movable):
             self.pos += 1
 
     def token_span(mut self) raises -> Tuple[Int, Int]:
-        """The offsets of the next whitespace-delimited token, moving past
-        it.
+        """Returns the offsets of the next whitespace-delimited token, and
+        moves past it.
 
         Returns:
             Its start and end.
 
         Raises:
-            If only white space is left.
+            Error: If only white space is left.
         """
         self.skip_space()
         var start = self.pos
@@ -193,19 +216,19 @@ struct ByteReader(Movable):
         return (start, self.pos)
 
     def token(mut self) raises -> String:
-        """The next whitespace-delimited token.
+        """Returns the next whitespace-delimited token.
 
         Returns:
             The token.
 
         Raises:
-            If only white space is left.
+            Error: If only white space is left.
         """
         var r = self.token_span()
         return self._text(r[0], r[1])
 
     def is_text(self, start: Int, end: Int, word: StringLiteral) -> Bool:
-        """Whether `data[start:end]` is `word`.
+        """Returns whether `data[start:end]` is `word`.
 
         Args:
             start: The first offset.
@@ -225,7 +248,7 @@ struct ByteReader(Movable):
         return True
 
     def float_(mut self) raises -> Float64:
-        """The next token, as a float, correctly rounded.
+        """Returns the next token, as a float, correctly rounded.
 
         A decimal with a significand of at most 2^53 and a power of ten
         within 10^±22 is read in one pass: the significand and the power
@@ -236,7 +259,8 @@ struct ByteReader(Movable):
             The value.
 
         Raises:
-            If only white space is left, or the token is not a number.
+            Error: If only white space is left, or the token is not a
+                number.
         """
         self.skip_space()
         if self.pos < self.end:
@@ -252,14 +276,14 @@ struct ByteReader(Movable):
             raise self.err(String("not a number: ", self._text(r[0], r[1])))
 
     def int_(mut self) raises -> Int:
-        """The next token, as an integer.
+        """Returns the next token, as an integer.
 
         Returns:
             The value.
 
         Raises:
-            If only white space is left, or the token is not an integer
-            of at most 18 digits.
+            Error: If only white space is left, or the token is not an
+                integer of at most 18 digits.
         """
         var r = self.token_span()
         var v = self.digits(r[0], r[1])
@@ -268,8 +292,8 @@ struct ByteReader(Movable):
         raise self.err(String("not an integer: ", self._text(r[0], r[1])))
 
     def digits(self, start: Int, end: Int) -> Optional[Int]:
-        """The integer in `data[start:end]` if it is an optional sign and 1
-        to 18 decimal digits, else None.
+        """Returns the integer in `data[start:end]` if it is an optional
+        sign and 1 to 18 decimal digits, else None.
 
         Args:
             start: The first offset.
@@ -298,16 +322,10 @@ struct ByteReader(Movable):
             i += 1
         return -v if negative else v
 
-    def _text(self, start: Int, end: Int) -> String:
-        # file bytes need not be UTF-8: invalid sequences become U+FFFD
-        return String(from_utf8_lossy=Span(self.data)[start:end])
-
-    # ===------------------------------------------------------------------=== #
     # Binary
-    # ===------------------------------------------------------------------=== #
 
     def binary[dtype: DType](mut self) raises -> Scalar[dtype]:
-        """The next binary value, in the reader's byte order.
+        """Returns the next binary value, in the reader's byte order.
 
         Parameters:
             dtype: The value's type.
@@ -316,7 +334,7 @@ struct ByteReader(Movable):
             The value.
 
         Raises:
-            If fewer than `size_of[dtype]()` bytes are left.
+            Error: If fewer than `size_of[dtype]()` bytes are left.
         """
         comptime size = size_of[dtype]()
         if self.pos + size > len(self.data):
@@ -333,36 +351,50 @@ struct ByteReader(Movable):
         return x
 
     def require_items(self, count: Int, size: Int) raises:
-        """Check that `count` items of at least `size` bytes each are left,
-        before allocating room for them. It does not compute `count *
-        size`, which can overflow for a count read from a file.
+        """Checks that `count` items of at least `size` bytes each are
+        left, before allocating room for them.
+
+        It does not compute `count * size`, which can overflow for a count
+        read from a file.
 
         Args:
             count: The number of items.
             size: The size of each, in bytes (positive).
 
         Raises:
-            If fewer are left, or `count` is negative.
+            Error: If fewer are left, or `count` is negative.
         """
         if count < 0 or count > (len(self.data) - self.pos) // size:
             raise self.err("file ends early")
 
     def skip(mut self, count: Int) raises:
-        """Move past `count` bytes.
+        """Moves past `count` bytes.
 
         Args:
             count: The number of bytes.
 
         Raises:
-            If fewer than `count` bytes are left, or `count` is negative.
+            Error: If fewer than `count` bytes are left, or `count` is
+                negative.
         """
         if count < 0 or count > len(self.data) - self.pos:
             raise self.err("file ends early")
         self.pos += count
 
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _text(self, start: Int, end: Int) -> String:
+        """Returns `data[start:end]` as text.
+
+        File bytes need not be UTF-8: invalid sequences become U+FFFD.
+        """
+        return String(from_utf8_lossy=Span(self.data)[start:end])
+
 
 def read_file_bytes(path: String) raises -> List[Byte]:
-    """The contents of a file.
+    """Returns the contents of a file.
 
     Args:
         path: The file.
@@ -371,7 +403,7 @@ def read_file_bytes(path: String) raises -> List[Byte]:
         Its bytes.
 
     Raises:
-        If the file cannot be read.
+        Error: If the file cannot be read.
     """
     var data: List[Byte]
     with open(path, "r") as f:
@@ -386,8 +418,8 @@ def read_file_bytes(path: String) raises -> List[Byte]:
 
 
 def is_space(b: Byte) -> Bool:
-    """Whether `b` is white space as C's `isspace` has it: space, tab,
-    line feed, vertical tab, form feed, carriage return.
+    """Returns whether `b` is white space as C's `isspace` has it: space,
+    tab, line feed, vertical tab, form feed, carriage return.
 
     Args:
         b: The byte.
@@ -399,12 +431,13 @@ def is_space(b: Byte) -> Bool:
 
 
 def write_float(mut s: Some[Writer], x: Float64):
-    """Write `x` as text that reads back as exactly `x`.
+    """Writes `x` as text that reads back as exactly `x`.
 
     Mojo's `String(Float64)` drops a digit for about one in five
-    consecutive integral doubles between about 1.8e16 and 1e23 (e.g. the
-    double after 3e16 prints as `3.000000000000001e+16`, which is the
-    double before it); those values are written as exact integers.
+    consecutive integral doubles between about 1.8e16 and 1e23 (for
+    example, the double after 3e16 prints as `3.000000000000001e+16`,
+    which is the double before it); those values are written as exact
+    integers.
 
     Args:
         s: The destination.
@@ -437,7 +470,7 @@ comptime _OTHER: UInt8 = 3
 
 
 def _token_float(v: UInt64, kind: UInt8) -> Float64:
-    """The value of a token `_scan_number` took."""
+    """Returns the value of a token `_scan_number` took."""
     if kind == _INT:
         return Float64(Int64(v))
     if kind == _MINUS_ZERO:
@@ -446,16 +479,16 @@ def _token_float(v: UInt64, kind: UInt8) -> Float64:
 
 
 def _ends_token(p: Pointer[Byte, _], j: Int, end: Int) -> Bool:
-    """Whether a token ends at `j`: at `end` or white space."""
+    """Returns whether a token ends at `j`: at `end` or white space."""
     return j == end or is_space(p[unsafe_offset=j])
 
 
 def _scan_number(
     p: Pointer[Byte, _], start: Int, end: Int
 ) -> Tuple[Int, UInt64, UInt8]:
-    """The token at `p[start]` (not white space), read no further than
-    `end`: the offset after it, its bits, and its kind (`_OTHER` when the
-    slow path must judge it)."""
+    """Scans the token at `p[start]` (not white space), reading no further
+    than `end`: returns the offset after it, its bits, and its kind
+    (`_OTHER` when the slow path must judge it)."""
     # first the common forms, short integers and decimals without an
     # exponent
     var c0 = p[unsafe_offset=start]
@@ -502,7 +535,7 @@ def _scan_number(
 def _scan_decimal(
     p: Pointer[Byte, _], start: Int, end: Int
 ) -> Tuple[Int, UInt64, UInt8]:
-    """`_scan_number` for the other forms."""
+    """Scans the forms `_scan_number` leaves to it."""
     var i = start
     var negative = False
     var c0 = p[unsafe_offset=i]
@@ -569,8 +602,8 @@ def _scan_decimal(
 def _digit_run(
     p: Pointer[Byte, _], mut i: Int, n: Int, mut m: UInt64, mut nd: Int
 ):
-    """Move `i` past the decimal digits at `p[i]` (reading no further than
-    `n`), appending them to `m`; `nd` counts the digits from the first
+    """Moves `i` past the decimal digits at `p[i]` (reading no further
+    than `n`), appending them to `m`; `nd` counts the digits from the first
     that is not zero. Past 19 of those, `m` may have wrapped."""
     while i < n:
         var c = UInt64(p[unsafe_offset=i]) - UInt64(ord("0"))
@@ -583,7 +616,7 @@ def _digit_run(
 
 @always_inline
 def _pow10(k: Int) -> Float64:
-    """10^k, exactly, for k from 0 to 22."""
+    """Returns 10^k, exactly, for k from 0 to 22."""
     # every partial product is a power of ten up to 10^22, so exact
     var a = 10.0 if k & 1 else 1.0
     var b = 100.0 if k & 2 else 1.0
@@ -594,6 +627,11 @@ def _pow10(k: Int) -> Float64:
 
 
 def _swap[dtype: DType](x: Scalar[dtype]) -> Scalar[dtype]:
+    """Returns `x` with its bytes in the opposite order.
+
+    Constraints:
+        The size of `dtype` is 1, 2, 4, or 8 bytes.
+    """
     comptime size = size_of[dtype]()
     comptime if size == 1:
         return x

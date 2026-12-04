@@ -7,12 +7,12 @@ from std.math import cos, sin
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from mogeometry import (
+    PI,
     BarycentricVector,
     BarycentricVectorType,
     Edge,
     Face,
     ManifoldSurfaceMesh,
-    PI,
     Quantity,
     SurfacePoint,
     Vector2,
@@ -31,7 +31,7 @@ def _geometry() raises -> VertexPositionGeometry:
 def _in_3d(
     geom: VertexPositionGeometry, v: BarycentricVector
 ) raises -> Vector3:
-    """The 3D vector a barycentric vector stands for."""
+    """Returns the 3D vector a barycentric vector stands for."""
     ref mesh = geom.mesh()
     ref p = geom.vertex_positions()
     comptime T = BarycentricVectorType

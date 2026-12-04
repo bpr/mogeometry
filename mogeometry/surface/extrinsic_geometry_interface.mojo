@@ -6,16 +6,15 @@
 # (c) 2017-2019 Nicholas Sharp and the geometry-central contributors); see
 # NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Extrinsic geometry (`mogeometry.surface.extrinsic_geometry_interface`)
-=====================================================================
-The quantities that depend on how a surface bends in space, beyond its
-metric: edge dihedral angles (which a realization computes), and from
-them vertex mean curvatures, principal curvatures, and principal
-curvature directions. `ExtrinsicGeometry` is geometry-central's
-`ExtrinsicGeometryInterface`; `VertexPositionGeometry` realizes it.
+"""Computes the quantities that depend on how a surface bends in space.
 
-Differences from geometry-central: see `base_geometry_interface`.
+Beyond its metric, a surface has edge dihedral angles (which a
+realization computes), and from them vertex mean curvatures, principal
+curvatures, and principal curvature directions. `ExtrinsicGeometry` is
+geometry-central's `ExtrinsicGeometryInterface`; `VertexPositionGeometry`
+conforms to it.
+
+*Differences from geometry-central:* see `base_geometry_interface`.
 """
 
 from std.math import sqrt
@@ -39,9 +38,9 @@ from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.utilities.vector2 import Vector2
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The computations
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 def compute_vertex_mean_curvatures(
@@ -49,7 +48,7 @@ def compute_vertex_mean_curvatures(
     edge_lengths: EdgeData[Float64],
     edge_dihedral_angles: EdgeData[Float64],
 ) -> VertexData[Float64]:
-    """Each vertex's integrated mean curvature, by the Steiner
+    """Computes each vertex's integrated mean curvature, by the Steiner
     approximation: half of the sum over its edges of half the dihedral
     angle times the length (1 per unit area on a unit sphere).
 
@@ -79,6 +78,8 @@ def _principal_curvatures[
     vertex_mean_curvatures: VertexData[Float64],
     vertex_dual_areas: VertexData[Float64],
 ) -> VertexData[Float64]:
+    """Returns the larger (`maximum`) or smaller principal curvature at
+    each vertex."""
     var kappa = VertexData[Float64](mesh, 0.0)
     for v in mesh.vertices():
         # The curvatures are integrated; divide by the dual area.
@@ -102,9 +103,9 @@ def compute_vertex_min_principal_curvatures(
     vertex_mean_curvatures: VertexData[Float64],
     vertex_dual_areas: VertexData[Float64],
 ) -> VertexData[Float64]:
-    """The smaller principal curvature at each vertex, `H - sqrt(H^2 -
-    K)` from the pointwise mean and Gaussian curvatures (the integrated
-    ones over the dual area).
+    """Computes the smaller principal curvature at each vertex,
+    `H - sqrt(H^2 - K)` from the pointwise mean and Gaussian curvatures
+    (the integrated ones over the dual area).
 
     Args:
         mesh: The mesh.
@@ -130,8 +131,8 @@ def compute_vertex_max_principal_curvatures(
     vertex_mean_curvatures: VertexData[Float64],
     vertex_dual_areas: VertexData[Float64],
 ) -> VertexData[Float64]:
-    """The larger principal curvature at each vertex, `H + sqrt(H^2 -
-    K)` from the pointwise mean and Gaussian curvatures.
+    """Computes the larger principal curvature at each vertex,
+    `H + sqrt(H^2 - K)` from the pointwise mean and Gaussian curvatures.
 
     Args:
         mesh: The mesh.
@@ -157,9 +158,9 @@ def compute_vertex_principal_curvature_directions(
     halfedge_vectors_in_vertex: HalfedgeData[Vector2],
     edge_dihedral_angles: EdgeData[Float64],
 ) -> VertexData[Vector2]:
-    """The principal curvature direction at each vertex, as a 2-symmetric
-    vector (a complex number squared) in its tangent space, whose length
-    grows with the difference of the principal curvatures.
+    """Computes the principal curvature direction at each vertex, as a
+    2-symmetric vector (a complex number squared) in its tangent space,
+    whose length grows with the difference of the principal curvatures.
 
     Args:
         mesh: The mesh.
@@ -188,8 +189,8 @@ def compute_face_principal_curvature_directions(
     halfedge_vectors_in_face: HalfedgeData[Vector2],
     edge_dihedral_angles: EdgeData[Float64],
 ) -> FaceData[Vector2]:
-    """The principal curvature direction in each face, as a 2-symmetric
-    vector in its tangent space.
+    """Computes the principal curvature direction in each face, as a
+    2-symmetric vector in its tangent space.
 
     Args:
         mesh: The mesh.
@@ -212,73 +213,187 @@ def compute_face_principal_curvature_directions(
     return dirs^
 
 
-def extrinsic_dependencies(q: Int) -> UInt64:
-    """What each extrinsic quantity is computed from (the dihedral
-    angles depend on the realization).
+def extrinsic_dependencies(quantity: Int) -> UInt64:
+    """Returns what each extrinsic quantity is computed from (the
+    dihedral angles depend on the realization).
 
     Args:
-        q: The quantity.
+        quantity: The quantity.
 
     Returns:
         The bit mask of its dependencies.
     """
-    comptime Q = Quantity
-    if q == Q.EDGE_DIHEDRAL_ANGLES:
+    if quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
         return 0
-    if q == Q.VERTEX_MEAN_CURVATURES:
-        return depends(Q.EDGE_LENGTHS, Q.EDGE_DIHEDRAL_ANGLES)
+    if quantity == Quantity.VERTEX_MEAN_CURVATURES:
+        return depends(Quantity.EDGE_LENGTHS, Quantity.EDGE_DIHEDRAL_ANGLES)
     if (
-        q == Q.VERTEX_MIN_PRINCIPAL_CURVATURES
-        or q == Q.VERTEX_MAX_PRINCIPAL_CURVATURES
+        quantity == Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES
+        or quantity == Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES
     ):
         return depends(
-            Q.VERTEX_GAUSSIAN_CURVATURES,
-            Q.VERTEX_MEAN_CURVATURES,
-            Q.VERTEX_DUAL_AREAS,
+            Quantity.VERTEX_GAUSSIAN_CURVATURES,
+            Quantity.VERTEX_MEAN_CURVATURES,
+            Quantity.VERTEX_DUAL_AREAS,
         )
-    if q == Q.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
+    if quantity == Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
         return depends(
-            Q.EDGE_LENGTHS, Q.HALFEDGE_VECTORS_IN_VERTEX, Q.EDGE_DIHEDRAL_ANGLES
+            Quantity.EDGE_LENGTHS,
+            Quantity.HALFEDGE_VECTORS_IN_VERTEX,
+            Quantity.EDGE_DIHEDRAL_ANGLES,
         )
-    if q == Q.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
+    if quantity == Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
         return depends(
-            Q.EDGE_LENGTHS, Q.HALFEDGE_VECTORS_IN_FACE, Q.EDGE_DIHEDRAL_ANGLES
+            Quantity.EDGE_LENGTHS,
+            Quantity.HALFEDGE_VECTORS_IN_FACE,
+            Quantity.EDGE_DIHEDRAL_ANGLES,
         )
-    return intrinsic_dependencies(q)
+    return intrinsic_dependencies(quantity)
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The interface
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 trait ExtrinsicGeometry(IntrinsicGeometry):
-    """A geometry that also knows how its surface bends: geometry-central's
-    `ExtrinsicGeometryInterface`. A realization computes the dihedral
+    """Represents a geometry that also knows how its surface bends:
+    geometry-central's `ExtrinsicGeometryInterface`.
+
+    It refines `IntrinsicGeometry`. A realization computes the dihedral
     angles.
     """
 
-    def _compute_extrinsic[q: Int](mut self) raises:
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def edge_dihedral_angles[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] EdgeData[Float64]:
+        """Returns the signed angle between the normals of the faces on either
+        side of each edge, positive where the surface is convex; zero on
+        boundary edges (`Quantity.EDGE_DIHEDRAL_ANGLES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the angles.
+        """
+        self._check[Quantity.EDGE_DIHEDRAL_ANGLES]()
+        return widen[origin](self._cache().edge_dihedral_angles.unsafe_value())
+
+    def vertex_mean_curvatures[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Float64]:
+        """Returns the integrated mean curvature at each vertex
+        (`Quantity.VERTEX_MEAN_CURVATURES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the curvatures.
+        """
+        self._check[Quantity.VERTEX_MEAN_CURVATURES]()
+        return widen[origin](
+            self._cache().vertex_mean_curvatures.unsafe_value()
+        )
+
+    def vertex_min_principal_curvatures[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Float64]:
+        """Returns the smaller pointwise principal curvature at each vertex
+        (`Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the curvatures.
+        """
+        self._check[Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES]()
+        return widen[origin](
+            self._cache().vertex_min_principal_curvatures.unsafe_value()
+        )
+
+    def vertex_max_principal_curvatures[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Float64]:
+        """Returns the larger pointwise principal curvature at each vertex
+        (`Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the curvatures.
+        """
+        self._check[Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES]()
+        return widen[origin](
+            self._cache().vertex_max_principal_curvatures.unsafe_value()
+        )
+
+    def vertex_principal_curvature_directions[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Vector2]:
+        """Returns the principal curvature direction at each vertex, a
+        2-symmetric tangent vector
+        (`Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the directions.
+        """
+        self._check[Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS]()
+        return widen[origin](
+            self._cache().vertex_principal_curvature_directions.unsafe_value()
+        )
+
+    def face_principal_curvature_directions[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Vector2]:
+        """Returns the principal curvature direction in each face, a 2-symmetric
+        tangent vector (`Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the directions.
+        """
+        self._check[Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS]()
+        return widen[origin](
+            self._cache().face_principal_curvature_directions.unsafe_value()
+        )
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _compute_extrinsic[quantity: Int](mut self) raises:
         """Computes an extrinsic (or intrinsic, or base) quantity.
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity.
 
         Raises:
-            If a face is not a triangle, or `q` is the dihedral angles
-            (which a realization computes).
+            Error: If a face is not a triangle, or the quantity is the
+                dihedral angles (which a realization computes).
         """
-        comptime Q = Quantity
-        comptime if q == Q.EDGE_DIHEDRAL_ANGLES:
+        comptime if quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
             raise Error("dihedral angles are computed by the realization")
-        elif q == Q.VERTEX_MEAN_CURVATURES:
+        elif quantity == Quantity.VERTEX_MEAN_CURVATURES:
             var r = compute_vertex_mean_curvatures(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
                 self._cache().edge_dihedral_angles.unsafe_value(),
             )
             self._cache().vertex_mean_curvatures = r^
-        elif q == Q.VERTEX_MIN_PRINCIPAL_CURVATURES:
+        elif quantity == Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
             var r = compute_vertex_min_principal_curvatures(
                 self.mesh(),
                 self._cache().vertex_gaussian_curvatures.unsafe_value(),
@@ -286,7 +401,7 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
                 self._cache().vertex_dual_areas.unsafe_value(),
             )
             self._cache().vertex_min_principal_curvatures = r^
-        elif q == Q.VERTEX_MAX_PRINCIPAL_CURVATURES:
+        elif quantity == Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
             var r = compute_vertex_max_principal_curvatures(
                 self.mesh(),
                 self._cache().vertex_gaussian_curvatures.unsafe_value(),
@@ -294,7 +409,7 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
                 self._cache().vertex_dual_areas.unsafe_value(),
             )
             self._cache().vertex_max_principal_curvatures = r^
-        elif q == Q.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
+        elif quantity == Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
             var r = compute_vertex_principal_curvature_directions(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
@@ -302,7 +417,7 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
                 self._cache().edge_dihedral_angles.unsafe_value(),
             )
             self._cache().vertex_principal_curvature_directions = r^
-        elif q == Q.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
+        elif quantity == Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
             var r = compute_face_principal_curvature_directions(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
@@ -311,106 +426,4 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             )
             self._cache().face_principal_curvature_directions = r^
         else:
-            self._compute_intrinsic[q]()
-
-    # === Quantities
-
-    def edge_dihedral_angles[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] EdgeData[Float64]:
-        """The signed angle between the normals of the faces on either
-        side of each edge, positive where the surface is convex; zero on
-        boundary edges (`Quantity.EDGE_DIHEDRAL_ANGLES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the angles.
-        """
-        self._check[Quantity.EDGE_DIHEDRAL_ANGLES]()
-        return widen[o](self._cache().edge_dihedral_angles.unsafe_value())
-
-    def vertex_mean_curvatures[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Float64]:
-        """The integrated mean curvature at each vertex
-        (`Quantity.VERTEX_MEAN_CURVATURES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the curvatures.
-        """
-        self._check[Quantity.VERTEX_MEAN_CURVATURES]()
-        return widen[o](self._cache().vertex_mean_curvatures.unsafe_value())
-
-    def vertex_min_principal_curvatures[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Float64]:
-        """The smaller pointwise principal curvature at each vertex
-        (`Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the curvatures.
-        """
-        self._check[Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES]()
-        return widen[o](
-            self._cache().vertex_min_principal_curvatures.unsafe_value()
-        )
-
-    def vertex_max_principal_curvatures[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Float64]:
-        """The larger pointwise principal curvature at each vertex
-        (`Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the curvatures.
-        """
-        self._check[Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES]()
-        return widen[o](
-            self._cache().vertex_max_principal_curvatures.unsafe_value()
-        )
-
-    def vertex_principal_curvature_directions[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Vector2]:
-        """The principal curvature direction at each vertex, a
-        2-symmetric tangent vector
-        (`Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the directions.
-        """
-        self._check[Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS]()
-        return widen[o](
-            self._cache().vertex_principal_curvature_directions.unsafe_value()
-        )
-
-    def face_principal_curvature_directions[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] FaceData[Vector2]:
-        """The principal curvature direction in each face, a 2-symmetric
-        tangent vector (`Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the directions.
-        """
-        self._check[Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS]()
-        return widen[o](
-            self._cache().face_principal_curvature_directions.unsafe_value()
-        )
+            self._compute_intrinsic[quantity]()

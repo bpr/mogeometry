@@ -5,14 +5,13 @@
 # (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and
 # the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Building a mesh with its geometry (`mogeometry.surface.surface_mesh_factories`)
-==============================================================================
-A `VertexPositionGeometry` (a `ManifoldSurfaceMesh` with its vertex
-positions), and texture coordinates, built from face lists and position
-lists.
+"""Builds a mesh with its geometry from face lists and position lists.
 
-Differences from geometry-central:
+The result is a `VertexPositionGeometry` (a `ManifoldSurfaceMesh` with
+its vertex positions), with texture coordinates in a `ParameterizedMesh`
+where they are given.
+
+*Differences from geometry-central:*
 
 - geometry-central returns the mesh and the geometry; here the geometry
   owns the mesh (`geom.mesh()`), and the texture coordinates come with
@@ -23,6 +22,17 @@ Differences from geometry-central:
   silently leaves the texture coordinates zero.
 - Not ported: the general `SurfaceMesh` versions, the construction from
   a twin list, and the Eigen matrix versions.
+
+Examples:
+
+```mojo
+var polygons: List[List[Int]] = [[0, 1, 2]]
+var positions: List[Vector3] = [
+    Vector3(0.0, 0.0, 0.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0)
+]
+var geom = make_manifold_surface_mesh_and_geometry(polygons, positions)
+print(geom.mesh().n_faces())  # 1
+```
 """
 
 from mogeometry.surface.halfedge_element_types import CornerData, VertexData
@@ -35,8 +45,8 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 struct ParameterizedMesh(Copyable, Movable):
-    """A mesh with its vertex positions (a `VertexPositionGeometry`), and
-    texture coordinates at its corners (so they can be discontinuous
+    """Holds a mesh with its vertex positions (a `VertexPositionGeometry`),
+    and texture coordinates at its corners (so they can be discontinuous
     across edges, at seams)."""
 
     var geometry: VertexPositionGeometry
@@ -50,7 +60,7 @@ struct ParameterizedMesh(Copyable, Movable):
         var geometry: VertexPositionGeometry,
         var param: CornerData[Vector2],
     ):
-        """A geometry with texture coordinates.
+        """Combines a geometry with texture coordinates.
 
         Args:
             geometry: The mesh and its positions.
@@ -63,7 +73,7 @@ struct ParameterizedMesh(Copyable, Movable):
 def make_manifold_surface_mesh_and_geometry(
     polygons: List[List[Int]], vertex_positions: List[Vector3]
 ) raises -> VertexPositionGeometry:
-    """A manifold mesh from its faces, with its vertex positions.
+    """Builds a manifold mesh from its faces, with its vertex positions.
 
     Args:
         polygons: The faces, each a list of vertex indices.
@@ -74,9 +84,9 @@ def make_manifold_surface_mesh_and_geometry(
         The geometry (which owns the mesh).
 
     Raises:
-        If the faces do not make a manifold, oriented mesh (see
-        `ManifoldSurfaceMesh`), or there are fewer positions than
-        vertices.
+        Error: If the faces do not make a manifold, oriented mesh (see
+            `ManifoldSurfaceMesh`), or there are fewer positions than
+            vertices.
     """
     var mesh = ManifoldSurfaceMesh(polygons)
     var positions = _positions(mesh, vertex_positions)
@@ -88,8 +98,8 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
     vertex_positions: List[Vector3],
     param_coordinates: List[List[Vector2]],
 ) raises -> ParameterizedMesh:
-    """A manifold mesh from its faces, with its vertex positions and the
-    texture coordinates of its corners.
+    """Builds a manifold mesh from its faces, with its vertex positions and
+    the texture coordinates of its corners.
 
     Args:
         polygons: The faces, each a list of vertex indices.
@@ -103,9 +113,9 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
         The geometry (which owns the mesh) and the texture coordinates.
 
     Raises:
-        If the faces do not make a manifold, oriented mesh (see
-        `ManifoldSurfaceMesh`), there are fewer positions than vertices,
-        or the texture coordinates do not match the faces.
+        Error: If the faces do not make a manifold, oriented mesh (see
+            `ManifoldSurfaceMesh`), there are fewer positions than
+            vertices, or the texture coordinates do not match the faces.
     """
     var mesh = ManifoldSurfaceMesh(polygons)
     var positions = _positions(mesh, vertex_positions)
@@ -145,6 +155,11 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
 def _positions(
     mesh: ManifoldSurfaceMesh, vertex_positions: List[Vector3]
 ) raises -> VertexData[Vector3]:
+    """Returns the first `n_vertices()` positions as vertex data.
+
+    Raises:
+        Error: If there are fewer positions than vertices.
+    """
     var n = mesh.n_vertices()
     if len(vertex_positions) < n:
         raise Error(

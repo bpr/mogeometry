@@ -4,29 +4,23 @@
 # MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-The Top-Level Package (`mogeometry`).
-=====================================
-Geometry processing on surface meshes and point clouds: halfedge meshes,
-their intrinsic and embedded geometry, and the algorithms built on them
-(geodesic distance, vector transport, direction fields, intrinsic
-triangulations, parameterization, remeshing). A Mojo port of
-geometry-central. Sparse linear algebra comes from molina.
+"""Provides geometry processing on surface meshes: halfedge meshes, their
+intrinsic and embedded geometry, and the algorithms built on them.
 
-Ported so far: the small vectors and elementary geometry of
-`mogeometry.utilities`, and `ManifoldSurfaceMesh` with its element
-handles, navigation, data containers, and mutations (flips, splits,
-collapses, `compress()`), mesh files (OBJ, PLY, STL, OFF) through
-`SimplePolygonMesh` and `read_manifold_surface_mesh`, and the cached
-geometry: `VertexPositionGeometry` and `EdgeLengthGeometry` with their
-lengths, areas, angles, curvatures, normals, tangent spaces, and
-operators (`require[Quantity.X]()`; `mogeometry.surface`), and
-`MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
-mollification and Delaunay flips, the heat method distance, the vector
-heat method, direction fields, the signed heat method, geodesic
-tracing, the fast marching method, exact geodesics (MMP, and within a
-radius by unfolding), and boundary first flattening.
-`docs/plan.md` gives the order of the rest.
+mogeometry is a Mojo port of
+[geometry-central](https://github.com/nmwsharp/geometry-central), the
+C++ library behind Keenan Crane's discrete differential geometry course.
+Use it to build a mesh from a file or a face list, attach a geometry
+(vertex positions or edge lengths) that computes and caches quantities
+on demand, and run the algorithms: geodesic distance by the heat method,
+fast marching, or exact polyhedral paths; vector transport and direction
+fields; geodesic tracing; conformal flattening. Sparse linear algebra
+comes from [molina](https://github.com/bpr/molina).
+
+Everything public is re-exported here, so `from mogeometry import ...`
+reaches it; `mogeometry.surface` and `mogeometry.utilities` hold the
+modules, which follow geometry-central's files one for one.
+`docs/plan.md` gives what is ported and in what order the rest comes.
 """
 
 from mogeometry.surface import (
@@ -67,6 +61,8 @@ from mogeometry.surface import (
     parameterize_bff,
     parameterize_bff_from_exterior_angles,
     parameterize_bff_from_scale_factors,
+    parameterize_disk,
+    uniformize_disk,
     IntrinsicGeometry,
     LevelSetConstraint,
     LogMapStrategy,

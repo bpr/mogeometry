@@ -4,18 +4,25 @@
 # (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Scalar Helpers (`mogeometry.utilities.utilities`)
-=================================================
-The constants and scalar arithmetic of geometry-central's `utilities.h`
-that the rest of the port uses: `PI`, `clamp`, `regularize_angle`, C's
-`fmin` and `fmax` (which geometry-central calls through `std::`), and
-`libm_pow` and `libm_exp`, the C library's `pow` and `exp`, which are
-more accurate than Mojo's.
+"""Provides the constants and scalar arithmetic of geometry-central's
+`utilities.h` that the rest of the port uses.
 
-Not ported: the memory, type-name, and permutation helpers (C++
-plumbing), `INVALID_IND` (handles will say which index is invalid), and
-the random-number helpers, which arrive with their first user.
+These are `PI`, `clamp`, `regularize_angle`, C's `fmin` and `fmax` (which
+geometry-central calls through `std::`), and `libm_pow` and `libm_exp`,
+the C library's `pow` and `exp`, which are more accurate than Mojo's.
+
+*Differences from geometry-central:* not ported are the memory,
+type-name, and permutation helpers (C++ plumbing), `INVALID_IND` (handles
+will say which index is invalid), and the random-number helpers, which
+arrive with their first user.
+
+Examples:
+
+```mojo
+print(clamp(1.5, 0.0, 1.0))  # 1.0
+print(regularize_angle(-PI / 2) == 3 * PI / 2)  # True
+print(libm_pow(2.0, 0.5))  # 1.4142135623730951
+```
 """
 
 from std.ffi import external_call
@@ -26,7 +33,7 @@ comptime PI: Float64 = 3.1415926535897932384
 
 
 def clamp(val: Float64, low: Float64, high: Float64) -> Float64:
-    """`val` limited to the interval `[low, high]`.
+    """Returns `val` limited to the interval `[low, high]`.
 
     A NaN `val` passes through unchanged.
 
@@ -46,7 +53,8 @@ def clamp(val: Float64, low: Float64, high: Float64) -> Float64:
 
 
 def regularize_angle(theta: Float64) -> Float64:
-    """`theta` mapped into `[0, 2 pi)` by adding a multiple of `2 pi`.
+    """Returns `theta` mapped into `[0, 2 pi)` by adding a multiple of
+    `2 pi`.
 
     Args:
         theta: An angle in radians.
@@ -58,7 +66,7 @@ def regularize_angle(theta: Float64) -> Float64:
 
 
 def libm_pow(x: Float64, y: Float64) -> Float64:
-    """`x` to the power `y`, by the C library's `pow`.
+    """Returns `x` to the power `y`, by the C library's `pow`.
 
     Mojo's `**` with a fractional exponent is off by up to ~5e-12
     relative (see AGENTS.md, Known toolchain bugs); this is correctly
@@ -75,7 +83,7 @@ def libm_pow(x: Float64, y: Float64) -> Float64:
 
 
 def libm_exp(x: Float64) -> Float64:
-    """`e` to the power `x`, by the C library's `exp`.
+    """Returns `e` to the power `x`, by the C library's `exp`.
 
     Mojo's `std.math.exp` on `Float64` is off by up to ~35,000 ulps
     (~8e-12 relative; see AGENTS.md, Known toolchain bugs); this is
@@ -91,7 +99,7 @@ def libm_exp(x: Float64) -> Float64:
 
 
 def fmin(a: Float64, b: Float64) -> Float64:
-    """The smaller of `a` and `b`, ignoring a NaN, as C's `fmin`.
+    """Returns the smaller of `a` and `b`, ignoring a NaN, as C's `fmin`.
 
     Args:
         a: A number.
@@ -108,7 +116,7 @@ def fmin(a: Float64, b: Float64) -> Float64:
 
 
 def fmax(a: Float64, b: Float64) -> Float64:
-    """The larger of `a` and `b`, ignoring a NaN, as C's `fmax`.
+    """Returns the larger of `a` and `b`, ignoring a NaN, as C's `fmax`.
 
     Args:
         a: A number.

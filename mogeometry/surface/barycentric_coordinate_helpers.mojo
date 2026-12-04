@@ -5,19 +5,18 @@
 # (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and
 # the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Barycentric coordinate helpers (`mogeometry.surface.barycentric_coordinate_helpers`)
-====================================================================================
-Arithmetic on barycentric coordinates in a triangle: points (summing to
-1) and displacements (summing to 0), their lengths from the triangle's
-edge lengths, conversion to and from coordinates in the plane of the
-triangle, and reordering between a face's canonical vertex order (from
-its halfedge) and the order from another of its halfedges.
+"""Provides arithmetic on barycentric coordinates in a triangle.
 
-Differences from geometry-central: the vertex coordinates are three
-arguments instead of a `std::array`; `cartesian_vector_to_barycentric`
+The coordinates are points (summing to 1) and displacements (summing to
+0). The functions give their lengths from the triangle's edge lengths,
+convert them to and from coordinates in the plane of the triangle, and
+reorder them between a face's canonical vertex order (from its halfedge)
+and the order from another of its halfedges.
+
+*Differences from geometry-central:* the vertex coordinates are three
+arguments instead of a `std::array`; `cartesian_vector_to_barycentric()`
 solves its 3 x 3 system by Cramer's rule instead of Eigen's pivoted QR
-(the same up to rounding); `halfedge_index_in_triangle` and the
+(the same up to rounding); `halfedge_index_in_triangle()` and the
 permutations take the mesh.
 """
 
@@ -33,7 +32,7 @@ from mogeometry.utilities.vector3 import Vector3
 def displacement_length2(
     displacement: Vector3, triangle_lengths: Vector3
 ) -> Float64:
-    """The squared length of a barycentric displacement.
+    """Returns the squared length of a barycentric displacement.
 
     Args:
         displacement: The displacement (summing to 0).
@@ -57,12 +56,13 @@ def displacement_length2(
 def displacement_length(
     displacement: Vector3, triangle_lengths: Vector3
 ) -> Float64:
-    """The length of a barycentric displacement (0 if rounding makes its
-    square negative).
+    """Returns the length of a barycentric displacement.
+
+    The length is 0 if rounding makes its square negative.
 
     Args:
         displacement: The displacement (summing to 0).
-        triangle_lengths: The edge lengths, as `displacement_length2`.
+        triangle_lengths: The edge lengths, as `displacement_length2()`.
 
     Returns:
         The length.
@@ -73,7 +73,7 @@ def displacement_length(
 def barycentric_displacement_to_cartesian(
     c0: Vector2, c1: Vector2, c2: Vector2, bary: Vector3
 ) -> Vector2:
-    """A barycentric displacement (or point) as a vector in the plane.
+    """Returns a barycentric displacement (or point) as a vector in the plane.
 
     Args:
         c0: The first vertex's coordinates.
@@ -90,9 +90,10 @@ def barycentric_displacement_to_cartesian(
 def cartesian_vector_to_barycentric(
     c0: Vector2, c1: Vector2, c2: Vector2, v: Vector2
 ) -> Vector3:
-    """A vector in the plane as a barycentric displacement: the solution
-    of `c0 b0 + c1 b1 + c2 b2 = v`, `b0 + b1 + b2 = 0`, shifted to sum to
-    0 exactly.
+    """Returns a vector in the plane as a barycentric displacement.
+
+    The displacement is the solution of `c0 b0 + c1 b1 + c2 b2 = v`,
+    `b0 + b1 + b2 = 0`, shifted to sum to 0 exactly.
 
     Args:
         c0: The first vertex's coordinates.
@@ -112,7 +113,7 @@ def cartesian_vector_to_barycentric(
 
 
 def normalize_barycentric(bary: Vector3) -> Vector3:
-    """Barycentric coordinates scaled to sum to 1.
+    """Returns barycentric coordinates scaled to sum to 1.
 
     Args:
         bary: The coordinates (any sum).
@@ -127,7 +128,7 @@ def normalize_barycentric(bary: Vector3) -> Vector3:
 
 
 def normalize_barycentric_displacement(bary: Vector3) -> Vector3:
-    """A displacement shifted to sum to 0.
+    """Returns a displacement shifted to sum to 0.
 
     Args:
         bary: The displacement.
@@ -139,8 +140,11 @@ def normalize_barycentric_displacement(bary: Vector3) -> Vector3:
 
 
 def project_inside_triangle(bary: Vector3) -> Vector3:
-    """The nearest point inside the triangle, as geometry-central takes
-    it: negative coordinates set to 0, then scaled to sum to 1.
+    """Returns the nearest point inside the triangle, as geometry-central
+    takes it.
+
+    Negative coordinates are set to 0, then the coordinates are scaled to
+    sum to 1.
 
     Args:
         bary: The coordinates (any sum).
@@ -155,7 +159,7 @@ def project_inside_triangle(bary: Vector3) -> Vector3:
 
 
 def is_inside_triangle(bary: Vector3) -> Bool:
-    """Whether a point is inside the triangle or on its boundary.
+    """Returns whether a point is inside the triangle or on its boundary.
 
     Args:
         bary: The coordinates.
@@ -169,7 +173,8 @@ def is_inside_triangle(bary: Vector3) -> Bool:
 def halfedge_index_in_triangle(
     mesh: ManifoldSurfaceMesh, he: Halfedge
 ) raises -> Int:
-    """The position of a halfedge in its face, from the face's halfedge.
+    """Returns the position of a halfedge in its face, from the face's
+    halfedge.
 
     Args:
         mesh: The mesh.
@@ -179,8 +184,8 @@ def halfedge_index_in_triangle(
         0, 1, or 2.
 
     Raises:
-        If the face is not a triangle (`he` is not within two steps of
-        the face's halfedge).
+        Error: If the face is not a triangle (`he` is not within two steps
+            of the face's halfedge).
     """
     var h = mesh.halfedge(mesh.face(he))
     for i in range(3):
@@ -195,8 +200,8 @@ def halfedge_index_in_triangle(
 def permute_barycentric_to_canonical(
     mesh: ManifoldSurfaceMesh, bary: Vector3, ref_he: Halfedge
 ) raises -> Vector3:
-    """Coordinates ordered from `ref_he`'s tail, reordered from the face's
-    halfedge's tail.
+    """Reorders coordinates ordered from `ref_he`'s tail to start from the
+    face's halfedge's tail.
 
     Args:
         mesh: The mesh.
@@ -207,7 +212,7 @@ def permute_barycentric_to_canonical(
         The coordinates in the face's order.
 
     Raises:
-        If the face is not a triangle.
+        Error: If the face is not a triangle.
     """
     var k = halfedge_index_in_triangle(mesh, ref_he)
     var out = Vector3.zero()
@@ -219,7 +224,10 @@ def permute_barycentric_to_canonical(
 def permute_barycentric_from_canonical(
     mesh: ManifoldSurfaceMesh, bary: Vector3, ref_he: Halfedge
 ) raises -> Vector3:
-    """The inverse of `permute_barycentric_to_canonical`.
+    """Reorders coordinates in the face's order to start from `ref_he`'s
+    tail.
+
+    This is the inverse of `permute_barycentric_to_canonical()`.
 
     Args:
         mesh: The mesh.
@@ -230,7 +238,7 @@ def permute_barycentric_from_canonical(
         The coordinates, the first at `ref_he`'s tail.
 
     Raises:
-        If the face is not a triangle.
+        Error: If the face is not a triangle.
     """
     var k = halfedge_index_in_triangle(mesh, ref_he)
     var out = Vector3.zero()

@@ -2,7 +2,7 @@
 # written by tests/data/meshio/reference.cpp (`pixi run -e ref ref-data`),
 # which writes the test files in tests/data/meshio/files/, then reads them,
 # the CC0 meshes in tests/meshes/, and geometry-central's test/assets/ with
-# geometry-central's SimplePolygonMesh and readManifoldSurfaceMesh, and
+# geometry-central's SimplePolygonMesh and read_manifold_surface_mesh, and
 # records hashes of what it read. The files in geometry-central's checkout
 # are not copied here (most carry no license): they are read from
 # $GEOMETRY_CENTRAL_PATH (default ../../c++/geometry-central) and skipped
@@ -110,8 +110,8 @@ def gc_path() -> String:
 
 
 def resolve(path: String) -> Optional[String]:
-    """The file's path, or None for a geometry-central asset that is not
-    there."""
+    """Returns the file's path, or None for a geometry-central asset that
+    is not there."""
     if path.startswith("gc:"):
         var full = String(gc_path(), "/", path[byte=3:])
         if not exists(full):
@@ -144,7 +144,7 @@ def reference_lines(kind: String) raises -> List[List[String]]:
 def check_simple(
     what: String, m: SimplePolygonMesh, w: List[String], at: Int
 ) raises:
-    """`w[at:]` is `F V P HPOLY HCOORD HPARAM`."""
+    """Checks that `w[at:]` is `F V P HPOLY HCOORD HPARAM` for `m`."""
     var got: List[Int] = [
         m.n_faces(),
         m.n_vertices(),
@@ -309,8 +309,8 @@ def test_clean_ups_match_geometry_central() raises:
 
 
 def test_union_matches_geometry_central() raises:
-    """`union_meshes` matches `unionMeshes`, dropping texture coordinates
-    unless every mesh has them."""
+    """`union_meshes` matches geometry-central's `union_meshes`, dropping
+    texture coordinates unless every mesh has them."""
     for w in reference_lines("union"):
         var meshes = List[SimplePolygonMesh]()
         meshes.append(SimplePolygonMesh(w[1]))
@@ -730,7 +730,7 @@ def test_consistently_orient_faces_makes_a_mesh() raises:
     m.consistently_orient_faces()
     var kept = List[List[Int]]()
     for i in range(6):
-        kept.append(m.polygons[i].copy())
+        kept.append(List[Int](copy=m.polygons[i]))
     var mesh = ManifoldSurfaceMesh(kept)
     assert_equal(mesh.n_faces(), 6)
 

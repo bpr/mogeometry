@@ -4,81 +4,70 @@
 # surface_mesh.h and .ipp, manifold_surface_mesh.h, halfedge_element_types.ipp
 # (the navigation), src/surface/surface_mesh.cpp (with the element
 # allocation, deletion, flip, and compress), and
-# src/surface/manifold_surface_mesh.cpp (the mutations) (commit 019669d, MIT License,
-# Copyright (c) 2017-2019 Nicholas Sharp and the geometry-central
-# contributors); see NOTICE.
+# src/surface/manifold_surface_mesh.cpp (the mutations) (commit 019669d,
+# MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
+# geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Manifold surface meshes (`mogeometry.surface.manifold_surface_mesh`)
-====================================================================
-`ManifoldSurfaceMesh`, geometry-central's halfedge mesh of an oriented
-manifold surface, possibly with boundary, with polygon faces: built from
-a list of faces, it stores for each halfedge its next halfedge, its tail
-vertex, and its face, and for each vertex and face one halfedge. Twins
-are implicit (`twin(h)` is `h ^ 1`, `edge(h)` is `h / 2`), and each hole
-is a boundary loop, stored as an extra face after the real ones.
+"""Defines `ManifoldSurfaceMesh`, geometry-central's halfedge mesh of an
+oriented manifold surface with polygon faces, possibly with boundary.
 
-Navigation is on the mesh, with handles (`Vertex`, `Halfedge`, ...) as
-arguments:
+Built from a list of faces, the mesh stores for each halfedge its next
+halfedge, its tail vertex, and its face, and for each vertex and face one
+halfedge. Twins are implicit (`twin(h)` is `h ^ 1`, `edge(h)` is `h / 2`),
+and each hole is a boundary loop, stored as an extra face after the real
+ones. Navigation is on the mesh, with handles (`Vertex`, `Halfedge`, ...)
+as arguments. The element order (indices) is geometry-central's exactly, so
+results can be compared with it element by element.
+
+Mutations (`flip()`, `split_edge_triangular()`, `collapse_edge_triangular()`,
+`insert_vertex()`, `remove_vertex()`, ...) never renumber: new elements go
+at the end and deleted ones are marked dead, so handles stay valid, and
+containers catch up with `data.sync(mesh)`. `compress()` renumbers densely;
+it bumps the mesh's generation (handles from before then fail the debug
+checks) and logs the renumbering for `sync`. New elements are numbered
+exactly as geometry-central numbers them. A mutating loop must not iterate
+the mesh it changes: collect the handles first.
+
+*Differences from geometry-central:* navigation and element queries are
+mesh methods: `he.twin().vertex()` is `mesh.vertex(mesh.twin(he))`,
+`v.degree()` is `mesh.degree(v)`, and `f.adjacent_vertices()` is
+`mesh.adjacent_vertices(f)`. Only the manifold mesh exists: there is no
+general `SurfaceMesh` (no nonmanifold or unoriented meshes, no `sibling`
+lists), so queries geometry-central answers in general (`is_manifold`,
+`is_oriented`) are constant here. Connectivity is stored as `MESH_INDEX`
+(`Int32`), so a mesh has fewer than 2^31 halfedges. Invalid input raises
+(geometry-central throws from `GC_SAFETY_ASSERT`, or skips the check when
+built with `NGC_SAFETY_CHECKS`). In the mutations, `connect_vertices()`,
+`insert_vertex()`, and `triangulate()` raise in a boundary loop;
+`separate_edge()` raises (as geometry-central throws) when both ends are on
+the boundary. `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
+renumberings (`set_renumbering_history()`): geometry-central's containers
+are permuted by callbacks instead. A mutation that would outgrow
+`MESH_INDEX` raises. Not yet ported: the construction from a twin list,
+`get_vertex_manifold_status` and the other constant status queries, the
+no-op `separate_nonmanifold_edges`, `separate_nonmanifold_vertices`, and
+`greedily_orient_faces`, `MutationManager` (it needs the geometry), and
+conversion to a general mesh.
+
+*Where geometry-central is wrong:* its `separate_edge` steps around a
+vertex by `next().next()`, and its `remove_face_along_boundary` fixes up
+one vertex of the removed face; both are right only for triangles (on
+other faces the first never returns). Here both handle any polygon, and
+agree with it on triangles. Those two also leave geometry-central's
+interior halfedge count (and `n_corners`) off by the halfedges that move
+to the boundary; here the count stays right. After `compress()`,
+geometry-central gives `BoundaryLoopData` the loops' renumbering backward,
+so with two or more loops their values are reversed; here each value stays
+with its loop.
+
+Examples:
 
 ```mojo
 var mesh = ManifoldSurfaceMesh(faces)
 for v in mesh.vertices():
     for h in mesh.outgoing_halfedges(v):
-        var w = mesh.tip_vertex(h)
+        var w = mesh.tip_vertex(h)  # a neighbor of v
 ```
-
-The element order (indices) is geometry-central's exactly, so results
-can be compared with it element by element.
-
-Differences from geometry-central:
-
-- Navigation and element queries are mesh methods: `he.twin().vertex()`
-  is `mesh.vertex(mesh.twin(he))`, `v.degree()` is `mesh.degree(v)`,
-  `f.adjacentVertices()` is `mesh.adjacent_vertices(f)`.
-- Only the manifold mesh: there is no general `SurfaceMesh` (no
-  nonmanifold or unoriented meshes, no `sibling` lists), so queries
-  geometry-central answers in general (`isManifold`, `isOriented`) are
-  constant here.
-- Connectivity is stored as `MESH_INDEX` (`Int32`), so a mesh has fewer
-  than 2^31 halfedges.
-- Invalid input raises (geometry-central throws from `GC_SAFETY_ASSERT`,
-  or skips the check when built with `NGC_SAFETY_CHECKS`).
-
-Mutations (`flip`, `split_edge_triangular`, `collapse_edge_triangular`,
-`insert_vertex`, `remove_vertex`, ...) never renumber: new elements go
-at the end and deleted ones are marked dead, so handles stay valid, and
-containers catch up with `data.sync(mesh)`. `compress()` renumbers
-densely; it bumps the mesh's generation (handles from before then fail
-the debug checks) and logs the renumbering for `sync`. New elements are
-numbered exactly as geometry-central numbers them. A mutating loop must
-not iterate the mesh it changes: collect the handles first.
-
-Differences in the mutations:
-
-- geometry-central's `separateEdge` steps around a vertex by
-  `next().next()`, and its `removeFaceAlongBoundary` fixes up one vertex
-  of the removed face; both are right only for triangles (on other
-  faces the first never returns). Here both handle any polygon, and
-  agree with it on triangles.
-- Those two also leave geometry-central's interior halfedge count (and
-  `nCorners`) off by the halfedges that move to the boundary; here the
-  count stays right.
-- After `compress()`, geometry-central gives `BoundaryLoopData` the
-  loops' renumbering backward, so with two or more loops their values
-  are reversed; here each value stays with its loop.
-- `connect_vertices`, `insert_vertex`, and `triangulate` raise in a
-  boundary loop; `separate_edge` raises (as geometry-central throws)
-  when both ends are on the boundary.
-- `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
-  renumberings (`set_renumbering_history`): geometry-central's containers
-  are permuted by callbacks instead.
-- A mutation that would outgrow `MESH_INDEX` raises.
-- Not yet ported: the construction from a twin list,
-  `getVertexManifoldStatus` and the other constant status queries, the
-  no-op `separateNonmanifoldEdges`, `separateNonmanifoldVertices`, and
-  `greedilyOrientFaces`, `MutationManager` (it needs the geometry), and
-  conversion to a general mesh.
 """
 
 from std.collections import Set
@@ -135,7 +124,7 @@ comptime _MAX_INDEX = Int(_Index.MAX)
 
 
 def _fnv1a(hash: UInt64, x: Int) -> UInt64:
-    """One step of 64-bit FNV-1a, over the eight bytes of `x`."""
+    """Returns one step of 64-bit FNV-1a, over the eight bytes of `x`."""
     var h = hash
     var u = UInt64(x)
     for k in range(8):
@@ -144,17 +133,17 @@ def _fnv1a(hash: UInt64, x: Int) -> UInt64:
 
 
 def _c_div2(x: Int) -> Int:
-    """`x / 2` rounded toward zero, as C++ divides `int`s."""
+    """Returns `x / 2` rounded toward zero, as C++ divides `int`s."""
     return x // 2 if x >= 0 else -((-x) // 2)
 
 
 comptime DEFAULT_RENUMBERING_HISTORY = 4
-"""How many `compress()` renumberings a mesh keeps for `MeshData.sync`,
-unless `set_renumbering_history` changes it."""
+"""The number of `compress()` renumberings a mesh keeps for
+`MeshData.sync`, unless `set_renumbering_history` changes it."""
 
 
 struct _Renumbering(Copyable, Movable):
-    """How one `compress()` renumbered each kind of element."""
+    """Records how one `compress()` renumbered each kind of element."""
 
     var generation: Int
     """The generation the compression started."""
@@ -165,6 +154,8 @@ struct _Renumbering(Copyable, Movable):
     """For each `ElementKind`, the number of elements after."""
 
     def __init__(out self, generation: Int):
+        """Starts a record with no maps for the compression that starts a
+        generation."""
         self.generation = generation
         self.maps = List[List[_Index]]()
         self.sizes = List[Int]()
@@ -189,7 +180,8 @@ struct _Renumbering(Copyable, Movable):
 
 
 def _permuted(arr: List[_Index], new_to_old: List[Int]) -> List[_Index]:
-    """`arr` reordered: entry `i` of the result is `arr[new_to_old[i]]`."""
+    """Returns `arr` reordered: entry `i` of the result is
+    `arr[new_to_old[i]]`."""
     var out = List[_Index](capacity=len(new_to_old))
     for i in new_to_old:
         out.append(arr[i])
@@ -211,7 +203,7 @@ def _grow(mut arr: List[_Index], n: Int):
 
 
 struct SeparatedEdge(ImplicitlyCopyable, Movable):
-    """The two halfedges along an edge cut by `separate_edge`."""
+    """Holds the two halfedges along an edge cut by `separate_edge()`."""
 
     var halfedge: Halfedge
     """The one where the edge's halfedge was."""
@@ -219,7 +211,7 @@ struct SeparatedEdge(ImplicitlyCopyable, Movable):
     """The one where its twin was."""
 
     def __init__(out self, halfedge: Halfedge, twin: Halfedge):
-        """The pair.
+        """Initializes the pair.
 
         Args:
             halfedge: The one where the edge's halfedge was.
@@ -230,13 +222,26 @@ struct SeparatedEdge(ImplicitlyCopyable, Movable):
 
 
 struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
-    """A halfedge mesh of an oriented manifold surface, possibly with
-    boundary, with polygon faces (geometry-central's
+    """Represents a halfedge mesh of an oriented manifold surface,
+    possibly with boundary, with polygon faces (geometry-central's
     `ManifoldSurfaceMesh`).
 
-    Copies (`mesh.copy()`) have the same elements, and their handles are
-    interchangeable.
+    Copies (`ManifoldSurfaceMesh(copy=mesh)`) have the same elements, and
+    their handles are interchangeable. In debug builds, every method that
+    takes a handle checks that it belongs to this mesh (see `owns()`).
+
+    Examples:
+
+    ```mojo
+    var faces: List[List[Int]] = [[0, 1, 2], [0, 2, 3]]
+    var mesh = ManifoldSurfaceMesh(faces)
+    print(mesh.n_edges(), mesh.n_boundary_loops())  # 5 1
+    ```
     """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _he_next_arr: List[_Index]
     """Each halfedge's next halfedge in its face (or boundary loop)."""
@@ -302,12 +307,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     """How many renumberings to keep."""
 
     # ===------------------------------------------------------------------=== #
-    # Construction
+    # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
     def __init__(out self, polygons: List[List[Int]]) raises:
-        """A mesh from faces, each a list of 0-based vertex indices in
-        counterclockwise order.
+        """Builds a mesh from faces, each a list of 0-based vertex indices
+        in counterclockwise order.
 
         Every index from 0 to the largest must appear in some face. Vertex
         and face indices are kept; edge `e` is the `e`-th distinct edge met
@@ -318,12 +323,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             polygons: The faces.
 
         Raises:
-            If a face has fewer than three vertices, an index is negative
-            or unused, a face repeats a vertex consecutively, a directed
-            edge appears twice (three faces at an edge, or two faces
-            oriented inconsistently), a vertex is on two boundary loops or
-            has disconnected neighborhoods (an hourglass), or the mesh has
-            too many halfedges for `MESH_INDEX`.
+            Error: If a face has fewer than three vertices, an index is negative
+                or unused, a face repeats a vertex consecutively, a directed
+                edge appears twice (three faces at an edge, or two faces
+                oriented inconsistently), a vertex is on two boundary loops or
+                has disconnected neighborhoods (an hourglass), or the mesh has
+                too many halfedges for `MESH_INDEX`.
         """
         # == Count, check, and hash the input
         var n_faces = len(polygons)
@@ -400,7 +405,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             tail_start[tail[s] + 1] += 1
         for v in range(n_vertices):
             tail_start[v + 1] += tail_start[v]
-        var fill = tail_start.copy()
+        var fill = List[Int](copy=tail_start)
         var order = List[Int](length=n_slots, fill=0)
         for k in range(n_slots):
             var s = by_tip[k]
@@ -590,199 +595,11 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._renumbering_history = DEFAULT_RENUMBERING_HISTORY
 
     # ===------------------------------------------------------------------=== #
-    # Element counts, capacities, and index sizes
-    # ===------------------------------------------------------------------=== #
-
-    def n_halfedges(self) -> Int:
-        """The number of halfedges, interior and exterior.
-
-        Returns:
-            The count.
-        """
-        return self._n_halfedges_count
-
-    def n_interior_halfedges(self) -> Int:
-        """The number of halfedges in faces.
-
-        Returns:
-            The count.
-        """
-        return self._n_interior_halfedges_count
-
-    def n_exterior_halfedges(self) -> Int:
-        """The number of halfedges in boundary loops.
-
-        Returns:
-            The count.
-        """
-        return self._n_halfedges_count - self._n_interior_halfedges_count
-
-    def n_corners(self) -> Int:
-        """The number of corners (interior halfedges).
-
-        Returns:
-            The count.
-        """
-        return self._n_interior_halfedges_count
-
-    def n_vertices(self) -> Int:
-        """The number of vertices.
-
-        Returns:
-            The count.
-        """
-        return self._n_vertices_count
-
-    def n_interior_vertices(self) -> Int:
-        """The number of vertices not on the boundary (O(n)).
-
-        Returns:
-            The count.
-        """
-        var n = 0
-        for v in self.vertices():
-            if not self.is_boundary(v):
-                n += 1
-        return n
-
-    def n_edges(self) -> Int:
-        """The number of edges.
-
-        Returns:
-            The count.
-        """
-        return self._n_edges_count
-
-    def n_faces(self) -> Int:
-        """The number of faces (not counting boundary loops).
-
-        Returns:
-            The count.
-        """
-        return self._n_faces_count
-
-    def n_boundary_loops(self) -> Int:
-        """The number of boundary loops (holes).
-
-        Returns:
-            The count.
-        """
-        return self._n_boundary_loops_count
-
-    def n_halfedges_capacity(self) -> Int:
-        """The number of halfedges the arrays have room for.
-
-        Returns:
-            The capacity.
-        """
-        return self._n_halfedges_capacity_count
-
-    def n_corners_capacity(self) -> Int:
-        """The number of corners the arrays have room for.
-
-        Returns:
-            The capacity (the halfedges').
-        """
-        return self._n_halfedges_capacity_count
-
-    def n_vertices_capacity(self) -> Int:
-        """The number of vertices the arrays have room for.
-
-        Returns:
-            The capacity.
-        """
-        return self._n_vertices_capacity_count
-
-    def n_edges_capacity(self) -> Int:
-        """The number of edges the arrays have room for.
-
-        Returns:
-            The capacity.
-        """
-        return self._n_edges_capacity_count
-
-    def n_faces_capacity(self) -> Int:
-        """The number of faces the arrays have room for (boundary loops
-        take the rest).
-
-        Returns:
-            The capacity.
-        """
-        return self._n_faces_capacity_count - self._n_boundary_loops_fill_count
-
-    def n_boundary_loops_capacity(self) -> Int:
-        """The number of boundary loops the arrays have room for.
-
-        Returns:
-            The capacity.
-        """
-        return self._n_faces_capacity_count - self._n_faces_fill_count
-
-    def halfedge_index_size(self) -> Int:
-        """One past the largest halfedge index in use.
-
-        Returns:
-            The index size.
-        """
-        return self._n_halfedges_fill_count
-
-    def corner_index_size(self) -> Int:
-        """At least one past the largest corner index in use (it may be one
-        more, as in geometry-central).
-
-        Returns:
-            The index size.
-        """
-        return self._n_halfedges_fill_count
-
-    def vertex_index_size(self) -> Int:
-        """One past the largest vertex index in use.
-
-        Returns:
-            The index size.
-        """
-        return self._n_vertices_fill_count
-
-    def edge_index_size(self) -> Int:
-        """One past the largest edge index in use.
-
-        Returns:
-            The index size.
-        """
-        return self._n_edges_fill_count
-
-    def face_index_size(self) -> Int:
-        """One past the largest face index in use (boundary loops' face
-        indices come after).
-
-        Returns:
-            The index size.
-        """
-        return self._n_faces_fill_count
-
-    def boundary_loop_index_size(self) -> Int:
-        """One past the largest boundary loop index in use.
-
-        Returns:
-            The index size.
-        """
-        return self._n_boundary_loops_fill_count
-
-    def is_compressed(self) -> Bool:
-        """Whether every index space is dense (no deleted elements).
-
-        Returns:
-            True for a mesh that has not lost elements since it was built
-            or compressed.
-        """
-        return self._is_compressed
-
-    # ===------------------------------------------------------------------=== #
-    # ElementMesh, tags, and checks
+    # Trait implementations
     # ===------------------------------------------------------------------=== #
 
     def element_capacity(self, kind: Int) -> Int:
-        """The number of elements of a kind a container must hold.
+        """Returns the number of elements of a kind a container must hold.
 
         Args:
             kind: An `ElementKind` value.
@@ -802,7 +619,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def mesh_tag(self) -> Int:
-        """The mesh's tag (`MeshTag`), which its handles carry in debug
+        """Returns the mesh's tag (`MeshTag`), which its handles carry in debug
         builds.
 
         Returns:
@@ -811,7 +628,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._tag
 
     def mesh_generation(self) -> Int:
-        """How many times the mesh has been compressed (and renumbered).
+        """Returns how many times the mesh has been compressed (and renumbered).
 
         Returns:
             The generation, 0 for a mesh never compressed.
@@ -819,7 +636,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._generation
 
     def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
-        """How the `compress()` that started a generation renumbered the
+        """Returns how the `compress()` that started a generation renumbered the
         elements of a kind (what `MeshData.sync` applies).
 
         Args:
@@ -831,8 +648,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             For each new index, the old index of its element.
 
         Raises:
-            If the mesh no longer keeps that renumbering (see
-            `set_renumbering_history`) or has not reached that generation.
+            Error: If the mesh no longer keeps that renumbering (see
+                `set_renumbering_history`) or has not reached that generation.
         """
         var k = ElementKind.HALFEDGE if kind == ElementKind.CORNER else kind
         for ref r in self._renumberings:
@@ -858,12 +675,205 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             )
         )
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    # --- Element counts, capacities, and index sizes ---
+
+    def n_halfedges(self) -> Int:
+        """Returns the number of halfedges, interior and exterior.
+
+        Returns:
+            The count.
+        """
+        return self._n_halfedges_count
+
+    def n_interior_halfedges(self) -> Int:
+        """Returns the number of halfedges in faces.
+
+        Returns:
+            The count.
+        """
+        return self._n_interior_halfedges_count
+
+    def n_exterior_halfedges(self) -> Int:
+        """Returns the number of halfedges in boundary loops.
+
+        Returns:
+            The count.
+        """
+        return self._n_halfedges_count - self._n_interior_halfedges_count
+
+    def n_corners(self) -> Int:
+        """Returns the number of corners (interior halfedges).
+
+        Returns:
+            The count.
+        """
+        return self._n_interior_halfedges_count
+
+    def n_vertices(self) -> Int:
+        """Returns the number of vertices.
+
+        Returns:
+            The count.
+        """
+        return self._n_vertices_count
+
+    def n_interior_vertices(self) -> Int:
+        """Returns the number of vertices not on the boundary (O(n)).
+
+        Returns:
+            The count.
+        """
+        var n = 0
+        for v in self.vertices():
+            if not self.is_boundary(v):
+                n += 1
+        return n
+
+    def n_edges(self) -> Int:
+        """Returns the number of edges.
+
+        Returns:
+            The count.
+        """
+        return self._n_edges_count
+
+    def n_faces(self) -> Int:
+        """Returns the number of faces (not counting boundary loops).
+
+        Returns:
+            The count.
+        """
+        return self._n_faces_count
+
+    def n_boundary_loops(self) -> Int:
+        """Returns the number of boundary loops (holes).
+
+        Returns:
+            The count.
+        """
+        return self._n_boundary_loops_count
+
+    def n_halfedges_capacity(self) -> Int:
+        """Returns the number of halfedges the arrays have room for.
+
+        Returns:
+            The capacity.
+        """
+        return self._n_halfedges_capacity_count
+
+    def n_corners_capacity(self) -> Int:
+        """Returns the number of corners the arrays have room for.
+
+        Returns:
+            The capacity (the halfedges').
+        """
+        return self._n_halfedges_capacity_count
+
+    def n_vertices_capacity(self) -> Int:
+        """Returns the number of vertices the arrays have room for.
+
+        Returns:
+            The capacity.
+        """
+        return self._n_vertices_capacity_count
+
+    def n_edges_capacity(self) -> Int:
+        """Returns the number of edges the arrays have room for.
+
+        Returns:
+            The capacity.
+        """
+        return self._n_edges_capacity_count
+
+    def n_faces_capacity(self) -> Int:
+        """Returns the number of faces the arrays have room for (boundary loops
+        take the rest).
+
+        Returns:
+            The capacity.
+        """
+        return self._n_faces_capacity_count - self._n_boundary_loops_fill_count
+
+    def n_boundary_loops_capacity(self) -> Int:
+        """Returns the number of boundary loops the arrays have room for.
+
+        Returns:
+            The capacity.
+        """
+        return self._n_faces_capacity_count - self._n_faces_fill_count
+
+    def halfedge_index_size(self) -> Int:
+        """Returns one past the largest halfedge index in use.
+
+        Returns:
+            The index size.
+        """
+        return self._n_halfedges_fill_count
+
+    def corner_index_size(self) -> Int:
+        """Returns at least one past the largest corner index in use (it may be
+        one more, as in geometry-central).
+
+        Returns:
+            The index size.
+        """
+        return self._n_halfedges_fill_count
+
+    def vertex_index_size(self) -> Int:
+        """Returns one past the largest vertex index in use.
+
+        Returns:
+            The index size.
+        """
+        return self._n_vertices_fill_count
+
+    def edge_index_size(self) -> Int:
+        """Returns one past the largest edge index in use.
+
+        Returns:
+            The index size.
+        """
+        return self._n_edges_fill_count
+
+    def face_index_size(self) -> Int:
+        """Returns one past the largest face index in use (boundary loops' face
+        indices come after).
+
+        Returns:
+            The index size.
+        """
+        return self._n_faces_fill_count
+
+    def boundary_loop_index_size(self) -> Int:
+        """Returns one past the largest boundary loop index in use.
+
+        Returns:
+            The index size.
+        """
+        return self._n_boundary_loops_fill_count
+
+    def is_compressed(self) -> Bool:
+        """Returns whether every index space is dense (no deleted elements).
+
+        Returns:
+            True for a mesh that has not lost elements since it was built
+            or compressed.
+        """
+        return self._is_compressed
+
+    # --- Tags and checks ---
+
     def set_renumbering_history(mut self, n: Int):
         """Sets how many `compress()` renumberings the mesh keeps, so that
-        a container not synced since then can still catch up (default
-        `DEFAULT_RENUMBERING_HISTORY`). Each costs about four bytes per
-        element; 0 means a container must be synced before the mesh is
-        compressed, or it can no longer be.
+        a container not synced since then can still catch up.
+
+        The default is `DEFAULT_RENUMBERING_HISTORY`. Each renumbering costs
+        about four bytes per element; 0 means a container must be synced
+        before the mesh is compressed, or it can no longer be.
 
         Args:
             n: The number to keep (at least 0).
@@ -871,43 +881,21 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._renumbering_history = max(n, 0)
         self._trim_renumberings()
 
-    def _trim_renumberings(mut self):
-        var extra = len(self._renumberings) - self._renumbering_history
-        if extra > 0:
-            var kept = List[_Renumbering]()
-            for i in range(extra, len(self._renumberings)):
-                kept.append(self._renumberings[i].copy())
-            self._renumberings = kept^
-
     def modification_tick(self) -> Int:
-        """A count that changes whenever the mesh does (geometry-central's
-        `modificationTick`, which is protected there).
+        """Returns a count that changes whenever the mesh does
+        (geometry-central's `modification_tick`, which is protected there).
 
         Returns:
             The count.
         """
         return self._modification_tick
 
-    @always_inline
-    def _index_size[kind: Int](self) -> Int:
-        """One past the largest valid index of a kind of handle."""
-        comptime if kind == ElementKind.VERTEX:
-            return self._n_vertices_fill_count
-        elif kind == ElementKind.HALFEDGE or kind == ElementKind.CORNER:
-            return self._n_halfedges_fill_count
-        elif kind == ElementKind.EDGE:
-            return self._n_edges_fill_count
-        elif kind == ElementKind.FACE:
-            return self._n_faces_capacity_count
-        else:
-            return self._n_boundary_loops_fill_count
-
     def owns[kind: Int](self, e: ElementHandle[kind]) -> Bool:
-        """Whether a handle can be used with this mesh: its index is in
+        """Returns whether a handle can be used with this mesh: its index is in
         range and, in debug builds, it carries this mesh's tag or none.
 
         Mesh methods assert this of every handle they take (in debug
-        builds); this is the same check, without stopping the program.
+        builds); `owns()` is the same check, without stopping the program.
 
         Parameters:
             kind: The `ElementKind` of the handle.
@@ -923,76 +911,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             ok = ok and (e.tag() == 0 or e.tag() == self._tag)
         return ok
 
-    @always_inline
-    def _check[kind: Int](self, e: ElementHandle[kind]) -> Int:
-        """The handle's index, asserting (in debug builds) that it belongs
-        to this mesh."""
-        comptime if MESH_CHECKS:
-            debug_assert[assert_mode="safe"](
-                e.tag() == 0 or e.tag() == self._tag,
-                "ManifoldSurfaceMesh: element handle from another mesh, or",
-                " from before compress()",
-            )
-            debug_assert[assert_mode="safe"](
-                0 <= e.index() < self._index_size[kind](),
-                "ManifoldSurfaceMesh: element index out of range",
-            )
-        return e.index()
-
-    @always_inline
-    def _halfedge_at(self, i: Int) -> Halfedge:
-        return Halfedge(index=i, tag=self._tag)
-
-    @always_inline
-    def _vertex_at(self, i: Int) -> Vertex:
-        return Vertex(index=i, tag=self._tag)
-
-    @always_inline
-    def _face_at(self, i: Int) -> Face:
-        return Face(index=i, tag=self._tag)
-
-    @always_inline
-    def _face_is_boundary_loop(self, f: Int) -> Bool:
-        return f >= self._n_faces_fill_count
-
-    @always_inline
-    def _element_okay[kind: Int, filter: Int](self, i: Int) -> Bool:
-        """Whether index `i` is a live element an `ElementRange` yields."""
-        comptime if kind == ElementKind.VERTEX:
-            return Int(self._v_halfedge_arr[i]) != INVALID_IND
-        elif kind == ElementKind.HALFEDGE:
-            if Int(self._he_next_arr[i]) == INVALID_IND:
-                return False
-            comptime if filter == RangeFilter.INTERIOR:
-                return not self._face_is_boundary_loop(
-                    Int(self._he_face_arr[i])
-                )
-            elif filter == RangeFilter.EXTERIOR:
-                return self._face_is_boundary_loop(Int(self._he_face_arr[i]))
-            else:
-                return True
-        elif kind == ElementKind.CORNER:
-            return Int(
-                self._he_next_arr[i]
-            ) != INVALID_IND and not self._face_is_boundary_loop(
-                Int(self._he_face_arr[i])
-            )
-        elif kind == ElementKind.EDGE:
-            return Int(self._he_next_arr[2 * i]) != INVALID_IND
-        elif kind == ElementKind.FACE:
-            return Int(self._f_halfedge_arr[i]) != INVALID_IND
-        else:
-            return (
-                Int(self._f_halfedge_arr[self._n_faces_capacity_count - 1 - i])
-                != INVALID_IND
-            )
-
-    # ===------------------------------------------------------------------=== #
-    # Elements by index, and all elements of a kind
-    # ===------------------------------------------------------------------=== #
+    # --- Elements by index, and all elements of a kind ---
 
     def vertex(self, index: Int) -> Vertex:
-        """The vertex with an index (meaningful when the mesh is
+        """Returns the vertex with an index (meaningful when the mesh is
         compressed).
 
         Args:
@@ -1004,7 +926,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._vertex_at(self._check(Vertex(index)))
 
     def halfedge(self, index: Int) -> Halfedge:
-        """The halfedge with an index.
+        """Returns the halfedge with an index.
 
         Args:
             index: The index.
@@ -1015,7 +937,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._halfedge_at(self._check(Halfedge(index)))
 
     def corner(self, index: Int) -> Corner:
-        """The corner with an index (its halfedge's).
+        """Returns the corner with an index (its halfedge's).
 
         Args:
             index: The index.
@@ -1026,7 +948,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Corner(index=self._check(Corner(index)), tag=self._tag)
 
     def edge(self, index: Int) -> Edge:
-        """The edge with an index.
+        """Returns the edge with an index.
 
         Args:
             index: The index.
@@ -1037,8 +959,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Edge(index=self._check(Edge(index)), tag=self._tag)
 
     def face(self, index: Int) -> Face:
-        """The face with an index (boundary loops' face indices come after
-        the faces').
+        """Returns the face with an index (boundary loops' face indices come
+        after the faces').
 
         Args:
             index: The index.
@@ -1049,7 +971,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._face_at(self._check(Face(index)))
 
     def boundary_loop(self, index: Int) -> BoundaryLoop:
-        """The boundary loop with an index.
+        """Returns the boundary loop with an index.
 
         Args:
             index: The index.
@@ -1064,7 +986,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def vertices(
         ref self,
     ) -> ElementRange[ElementKind.VERTEX, RangeFilter.ALL, origin_of(self)]:
-        """Every vertex, by index.
+        """Returns every vertex, by index.
 
         Returns:
             An iterator over the vertices.
@@ -1076,7 +998,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def halfedges(
         ref self,
     ) -> ElementRange[ElementKind.HALFEDGE, RangeFilter.ALL, origin_of(self)]:
-        """Every halfedge, by index.
+        """Returns every halfedge, by index.
 
         Returns:
             An iterator over the halfedges.
@@ -1090,7 +1012,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     ) -> ElementRange[
         ElementKind.HALFEDGE, RangeFilter.INTERIOR, origin_of(self)
     ]:
-        """Every halfedge in a face, by index.
+        """Returns every halfedge in a face, by index.
 
         Returns:
             An iterator over the interior halfedges.
@@ -1104,7 +1026,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     ) -> ElementRange[
         ElementKind.HALFEDGE, RangeFilter.EXTERIOR, origin_of(self)
     ]:
-        """Every halfedge in a boundary loop, by index.
+        """Returns every halfedge in a boundary loop, by index.
 
         Returns:
             An iterator over the exterior halfedges.
@@ -1116,7 +1038,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def corners(
         ref self,
     ) -> ElementRange[ElementKind.CORNER, RangeFilter.ALL, origin_of(self)]:
-        """Every corner, by index.
+        """Returns every corner, by index.
 
         Returns:
             An iterator over the corners.
@@ -1128,7 +1050,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def edges(
         ref self,
     ) -> ElementRange[ElementKind.EDGE, RangeFilter.ALL, origin_of(self)]:
-        """Every edge, by index.
+        """Returns every edge, by index.
 
         Returns:
             An iterator over the edges.
@@ -1140,7 +1062,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def faces(
         ref self,
     ) -> ElementRange[ElementKind.FACE, RangeFilter.ALL, origin_of(self)]:
-        """Every face (not boundary loops), by index.
+        """Returns every face (not boundary loops), by index.
 
         Returns:
             An iterator over the faces.
@@ -1154,7 +1076,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     ) -> ElementRange[
         ElementKind.BOUNDARY_LOOP, RangeFilter.ALL, origin_of(self)
     ]:
-        """Every boundary loop, by index.
+        """Returns every boundary loop, by index.
 
         Returns:
             An iterator over the boundary loops.
@@ -1163,13 +1085,11 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             Pointer(to=self), self._n_boundary_loops_fill_count
         )
 
-    # ===------------------------------------------------------------------=== #
-    # Halfedges
-    # ===------------------------------------------------------------------=== #
+    # --- Halfedges ---
 
     @always_inline
     def twin(self, h: Halfedge) -> Halfedge:
-        """The other halfedge of `h`'s edge.
+        """Returns the other halfedge of `h`'s edge.
 
         Args:
             h: A halfedge.
@@ -1181,7 +1101,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def sibling(self, h: Halfedge) -> Halfedge:
-        """The next halfedge around `h`'s edge: its twin, in a manifold
+        """Returns the next halfedge around `h`'s edge: its twin, in a manifold
         mesh.
 
         Args:
@@ -1194,7 +1114,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def next(self, h: Halfedge) -> Halfedge:
-        """The next halfedge around `h`'s face (or boundary loop).
+        """Returns the next halfedge around `h`'s face (or boundary loop).
 
         Args:
             h: A halfedge.
@@ -1206,7 +1126,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def vertex(self, h: Halfedge) -> Vertex:
-        """The vertex `h` leaves (its tail).
+        """Returns the vertex `h` leaves (its tail).
 
         Args:
             h: A halfedge.
@@ -1218,7 +1138,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def tail_vertex(self, h: Halfedge) -> Vertex:
-        """The vertex `h` leaves.
+        """Returns the vertex `h` leaves.
 
         Args:
             h: A halfedge.
@@ -1230,7 +1150,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def tip_vertex(self, h: Halfedge) -> Vertex:
-        """The vertex `h` points to.
+        """Returns the vertex `h` points to.
 
         Args:
             h: A halfedge.
@@ -1242,7 +1162,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def next_outgoing_neighbor(self, h: Halfedge) -> Halfedge:
-        """The next halfedge leaving `h`'s tail (`next(twin(h))`).
+        """Returns the next halfedge leaving `h`'s tail (`next(twin(h))`).
 
         Args:
             h: A halfedge.
@@ -1254,7 +1174,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def next_incoming_neighbor(self, h: Halfedge) -> Halfedge:
-        """The next halfedge arriving at `h`'s tip (`twin(next(h))`).
+        """Returns the next halfedge arriving at `h`'s tip (`twin(next(h))`).
 
         Args:
             h: A halfedge.
@@ -1266,7 +1186,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def edge(self, h: Halfedge) -> Edge:
-        """The edge `h` is a side of.
+        """Returns the edge `h` is a side of.
 
         Args:
             h: A halfedge.
@@ -1278,7 +1198,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def face(self, h: Halfedge) -> Face:
-        """The face `h` is in: a boundary loop's face (see
+        """Returns the face `h` is in: a boundary loop's face (see
         `is_boundary_loop`) if `h` is exterior.
 
         Args:
@@ -1291,7 +1211,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def corner(self, h: Halfedge) -> Corner:
-        """The corner at `h`'s tail in its face (meaningful for interior
+        """Returns the corner at `h`'s tail in its face (meaningful for interior
         halfedges).
 
         Args:
@@ -1303,7 +1223,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Corner(index=self._check(h), tag=self._tag)
 
     def is_dead(self, h: Halfedge) -> Bool:
-        """Whether `h` was deleted.
+        """Returns whether `h` was deleted.
 
         Args:
             h: A halfedge.
@@ -1315,7 +1235,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     @always_inline
     def is_interior(self, h: Halfedge) -> Bool:
-        """Whether `h` is in a face (rather than a boundary loop).
+        """Returns whether `h` is in a face (rather than a boundary loop).
 
         Args:
             h: A halfedge.
@@ -1328,7 +1248,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         )
 
     def orientation(self, h: Halfedge) -> Bool:
-        """Whether `h` points the same way as its edge's halfedge.
+        """Returns whether `h` points the same way as its edge's halfedge.
 
         Args:
             h: A halfedge.
@@ -1339,7 +1259,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._check(h) % 2 == 0
 
     def prev_orbit_face(self, h: Halfedge) -> Halfedge:
-        """The halfedge before `h` in its face, found by walking around it.
+        """Returns the halfedge before `h` in its face, found by walking around
+        it.
 
         Args:
             h: A halfedge.
@@ -1356,8 +1277,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return cur
 
     def prev_orbit_vertex(self, h: Halfedge) -> Halfedge:
-        """The halfedge before `h` in its face, found by walking around its
-        tip.
+        """Returns the halfedge before `h` in its face, found by walking around
+        its tip.
 
         Args:
             h: A halfedge.
@@ -1373,12 +1294,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             cur = self.twin(nxt)
         return cur
 
-    # ===------------------------------------------------------------------=== #
-    # Corners
-    # ===------------------------------------------------------------------=== #
+    # --- Corners ---
 
     def halfedge(self, c: Corner) -> Halfedge:
-        """The halfedge leaving a corner's vertex in its face.
+        """Returns the halfedge leaving a corner's vertex in its face.
 
         Args:
             c: A corner.
@@ -1389,7 +1308,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._halfedge_at(self._check(c))
 
     def vertex(self, c: Corner) -> Vertex:
-        """A corner's vertex.
+        """Returns a corner's vertex.
 
         Args:
             c: A corner.
@@ -1400,7 +1319,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.vertex(self.halfedge(c))
 
     def face(self, c: Corner) -> Face:
-        """A corner's face.
+        """Returns a corner's face.
 
         Args:
             c: A corner.
@@ -1411,7 +1330,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.face(self.halfedge(c))
 
     def is_dead(self, c: Corner) -> Bool:
-        """Whether a corner was deleted.
+        """Returns whether a corner was deleted.
 
         Args:
             c: A corner.
@@ -1421,14 +1340,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.is_dead(self.halfedge(c))
 
-    # ===------------------------------------------------------------------=== #
-    # Vertices
-    # ===------------------------------------------------------------------=== #
+    # --- Vertices ---
 
     @always_inline
     def halfedge(self, v: Vertex) -> Halfedge:
-        """A halfedge leaving `v`: for a boundary vertex, the interior one
-        along the boundary (whose twin is exterior).
+        """Returns a halfedge leaving `v`: for a boundary vertex, the interior
+        one along the boundary (whose twin is exterior).
 
         Args:
             v: A vertex.
@@ -1439,7 +1356,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._halfedge_at(Int(self._v_halfedge_arr[self._check(v)]))
 
     def corner(self, v: Vertex) -> Corner:
-        """A corner at `v`: `halfedge(v)`'s.
+        """Returns a corner at `v`: `halfedge(v)`'s.
 
         Args:
             v: A vertex.
@@ -1450,7 +1367,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.corner(self.halfedge(v))
 
     def is_dead(self, v: Vertex) -> Bool:
-        """Whether `v` was deleted.
+        """Returns whether `v` was deleted.
 
         Args:
             v: A vertex.
@@ -1461,7 +1378,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Int(self._v_halfedge_arr[self._check(v)]) == INVALID_IND
 
     def is_boundary(self, v: Vertex) -> Bool:
-        """Whether `v` is on the boundary.
+        """Returns whether `v` is on the boundary.
 
         Args:
             v: A vertex.
@@ -1472,8 +1389,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return not self.is_interior(self.twin(self.halfedge(v)))
 
     def is_manifold(self, v: Vertex) -> Bool:
-        """Whether `v`'s neighborhood is a disk or half-disk: always, in a
-        manifold mesh.
+        """Returns whether `v`'s neighborhood is a disk or half-disk: always, in
+        a manifold mesh.
 
         Args:
             v: A vertex.
@@ -1484,7 +1401,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def degree(self, v: Vertex) -> Int:
-        """The number of edges at `v`.
+        """Returns the number of edges at `v`.
 
         Args:
             v: A vertex.
@@ -1498,7 +1415,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return k
 
     def face_degree(self, v: Vertex) -> Int:
-        """The number of faces at `v` (one less than its degree on the
+        """Returns the number of faces at `v` (one less than its degree on the
         boundary).
 
         Args:
@@ -1515,7 +1432,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def outgoing_halfedges(
         ref self, v: Vertex
     ) -> NavigationIterator[VertexOutgoingHalfedgeNavigator, origin_of(self)]:
-        """The halfedges leaving `v`, counterclockwise, from
+        """Returns the halfedges leaving `v`, counterclockwise, from
         `halfedge(v)`.
 
         Args:
@@ -1531,7 +1448,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def incoming_halfedges(
         ref self, v: Vertex
     ) -> NavigationIterator[VertexIncomingHalfedgeNavigator, origin_of(self)]:
-        """The halfedges arriving at `v`, from the one before
+        """Returns the halfedges arriving at `v`, from the one before
         `halfedge(v)` in its face.
 
         Args:
@@ -1550,7 +1467,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_vertices(
         ref self, v: Vertex
     ) -> NavigationIterator[VertexAdjacentVertexNavigator, origin_of(self)]:
-        """The neighbors of `v`, in the order of its outgoing halfedges.
+        """Returns the neighbors of `v`, in the order of its outgoing halfedges.
 
         Args:
             v: A vertex.
@@ -1565,7 +1482,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_corners(
         ref self, v: Vertex
     ) -> NavigationIterator[VertexAdjacentCornerNavigator, origin_of(self)]:
-        """The corners at `v`.
+        """Returns the corners at `v`.
 
         Args:
             v: A vertex.
@@ -1580,7 +1497,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_edges(
         ref self, v: Vertex
     ) -> NavigationIterator[VertexAdjacentEdgeNavigator, origin_of(self)]:
-        """The edges at `v`.
+        """Returns the edges at `v`.
 
         Args:
             v: A vertex.
@@ -1595,7 +1512,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_faces(
         ref self, v: Vertex
     ) -> NavigationIterator[VertexAdjacentFaceNavigator, origin_of(self)]:
-        """The faces at `v`.
+        """Returns the faces at `v`.
 
         Args:
             v: A vertex.
@@ -1607,13 +1524,11 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             Pointer(to=self), VertexAdjacentFaceNavigator(self.halfedge(v))
         )
 
-    # ===------------------------------------------------------------------=== #
-    # Edges
-    # ===------------------------------------------------------------------=== #
+    # --- Edges ---
 
     @always_inline
     def halfedge(self, e: Edge) -> Halfedge:
-        """The edge's halfedge, `2e`: interior unless the edge is on the
+        """Returns the edge's halfedge, `2e`: interior unless the edge is on the
         boundary with its face on the other side.
 
         Args:
@@ -1625,7 +1540,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._halfedge_at(2 * self._check(e))
 
     def other_vertex(self, e: Edge, v: Vertex) -> Vertex:
-        """The end of `e` that is not `v`.
+        """Returns the end of `e` that is not `v`.
 
         Args:
             e: An edge.
@@ -1640,7 +1555,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.tail_vertex(h)
 
     def first_vertex(self, e: Edge) -> Vertex:
-        """The tail of `halfedge(e)`.
+        """Returns the tail of `halfedge(e)`.
 
         Args:
             e: An edge.
@@ -1651,7 +1566,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.tail_vertex(self.halfedge(e))
 
     def second_vertex(self, e: Edge) -> Vertex:
-        """The tip of `halfedge(e)`.
+        """Returns the tip of `halfedge(e)`.
 
         Args:
             e: An edge.
@@ -1662,7 +1577,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.tip_vertex(self.halfedge(e))
 
     def adjacent_vertices(self, e: Edge) -> EdgeVertices:
-        """The two ends of `e`.
+        """Returns the two ends of `e`.
 
         Args:
             e: An edge.
@@ -1674,7 +1589,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return EdgeVertices(self.tail_vertex(h), self.tip_vertex(h))
 
     def diamond_boundary(self, e: Edge) raises -> DiamondBoundary:
-        """The four halfedges around the two triangles at `e`.
+        """Returns the four halfedges around the two triangles at `e`.
 
         Args:
             e: An interior edge between two triangles.
@@ -1684,8 +1599,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             `h = halfedge(e)` and `t = twin(h)`.
 
         Raises:
-            If `e` is on the boundary or a face beside it is not a
-            triangle.
+            Error: If `e` is on the boundary or a face beside it is not a
+                triangle.
         """
         var h = self.halfedge(e)
         var hn = self.next(h)
@@ -1702,7 +1617,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return DiamondBoundary(hn, hnn, htn, htnn)
 
     def is_dead(self, e: Edge) -> Bool:
-        """Whether `e` was deleted.
+        """Returns whether `e` was deleted.
 
         Args:
             e: An edge.
@@ -1713,7 +1628,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Int(self._he_next_arr[2 * self._check(e)]) == INVALID_IND
 
     def is_boundary(self, e: Edge) -> Bool:
-        """Whether `e` is on the boundary.
+        """Returns whether `e` is on the boundary.
 
         Args:
             e: An edge.
@@ -1724,7 +1639,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return not self.is_interior(self.twin(self.halfedge(e)))
 
     def is_manifold(self, e: Edge) -> Bool:
-        """Whether at most two faces meet at `e`: always, in a manifold
+        """Returns whether at most two faces meet at `e`: always, in a manifold
         mesh.
 
         Args:
@@ -1736,8 +1651,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def is_oriented(self, e: Edge) -> Bool:
-        """Whether the faces at `e` agree on its orientation: always, in a
-        manifold mesh.
+        """Returns whether the faces at `e` agree on its orientation: always, in
+        a manifold mesh.
 
         Args:
             e: An edge.
@@ -1748,7 +1663,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def degree(self, e: Edge) -> Int:
-        """The number of faces at `e`.
+        """Returns the number of faces at `e`.
 
         Args:
             e: An edge.
@@ -1764,7 +1679,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_halfedges(
         ref self, e: Edge
     ) -> NavigationIterator[EdgeAdjacentHalfedgeNavigator, origin_of(self)]:
-        """The two halfedges of `e`, `halfedge(e)` first.
+        """Returns the two halfedges of `e`, `halfedge(e)` first.
 
         Args:
             e: An edge.
@@ -1781,7 +1696,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     ) -> NavigationIterator[
         EdgeAdjacentInteriorHalfedgeNavigator, origin_of(self)
     ]:
-        """The halfedges of `e` that are in faces.
+        """Returns the halfedges of `e` that are in faces.
 
         Args:
             e: An edge.
@@ -1797,7 +1712,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_faces(
         ref self, e: Edge
     ) -> NavigationIterator[EdgeAdjacentFaceNavigator, origin_of(self)]:
-        """The faces at `e`.
+        """Returns the faces at `e`.
 
         Args:
             e: An edge.
@@ -1809,13 +1724,11 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             Pointer(to=self), EdgeAdjacentFaceNavigator(self.halfedge(e))
         )
 
-    # ===------------------------------------------------------------------=== #
-    # Faces
-    # ===------------------------------------------------------------------=== #
+    # --- Faces ---
 
     @always_inline
     def halfedge(self, f: Face) -> Halfedge:
-        """A halfedge of `f`.
+        """Returns a halfedge of `f`.
 
         Args:
             f: A face (or a boundary loop's face).
@@ -1826,17 +1739,21 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._halfedge_at(Int(self._f_halfedge_arr[self._check(f)]))
 
     def as_boundary_loop(self, f: Face) -> BoundaryLoop:
-        """The boundary loop a boundary-loop face stands for.
+        """Returns the boundary loop a boundary-loop face stands for.
 
         Args:
-            f: A face for which `is_boundary_loop(f)`.
+            f: A boundary loop's face.
 
         Returns:
             The boundary loop.
+
+        Preconditions:
+            `is_boundary_loop(f)` must be true.
         """
         debug_assert[assert_mode="safe"](
             self.is_boundary_loop(f),
-            "face must be boundary loop to call as_boundary_loop()",
+            "expected a boundary loop's face in as_boundary_loop(), found",
+            " a real face",
         )
         return BoundaryLoop(
             index=self._n_faces_capacity_count - 1 - self._check(f),
@@ -1844,7 +1761,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         )
 
     def is_dead(self, f: Face) -> Bool:
-        """Whether `f` was deleted.
+        """Returns whether `f` was deleted.
 
         Args:
             f: A face.
@@ -1855,7 +1772,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Int(self._f_halfedge_arr[self._check(f)]) == INVALID_IND
 
     def is_boundary_loop(self, f: Face) -> Bool:
-        """Whether `f` is a boundary loop's face rather than a real face.
+        """Returns whether `f` is a boundary loop's face rather than a real
+        face.
 
         Args:
             f: A face.
@@ -1866,7 +1784,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._face_is_boundary_loop(self._check(f))
 
     def is_triangle(self, f: Face) -> Bool:
-        """Whether `f` has three sides.
+        """Returns whether `f` has three sides.
 
         Args:
             f: A face.
@@ -1878,7 +1796,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return h == self.next(self.next(self.next(h)))
 
     def degree(self, f: Face) -> Int:
-        """The number of sides of `f`.
+        """Returns the number of sides of `f`.
 
         Args:
             f: A face.
@@ -1894,7 +1812,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_halfedges(
         ref self, f: Face
     ) -> NavigationIterator[FaceAdjacentHalfedgeNavigator, origin_of(self)]:
-        """The halfedges around `f`, from `halfedge(f)`.
+        """Returns the halfedges around `f`, from `halfedge(f)`.
 
         Args:
             f: A face.
@@ -1909,7 +1827,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_vertices(
         ref self, f: Face
     ) -> NavigationIterator[FaceAdjacentVertexNavigator, origin_of(self)]:
-        """The vertices around `f`, counterclockwise.
+        """Returns the vertices around `f`, counterclockwise.
 
         Args:
             f: A face.
@@ -1924,7 +1842,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_corners(
         ref self, f: Face
     ) -> NavigationIterator[FaceAdjacentCornerNavigator, origin_of(self)]:
-        """The corners of `f`.
+        """Returns the corners of `f`.
 
         Args:
             f: A face.
@@ -1939,7 +1857,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_edges(
         ref self, f: Face
     ) -> NavigationIterator[FaceAdjacentEdgeNavigator, origin_of(self)]:
-        """The edges around `f`.
+        """Returns the edges around `f`.
 
         Args:
             f: A face.
@@ -1954,7 +1872,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_faces(
         ref self, f: Face
     ) -> NavigationIterator[FaceAdjacentFaceNavigator, origin_of(self)]:
-        """The faces across `f`'s edges (none across a boundary edge).
+        """Returns the faces across `f`'s edges (none across a boundary edge).
 
         Args:
             f: A face.
@@ -1967,12 +1885,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             Pointer(to=self), FaceAdjacentFaceNavigator(h, h)
         )
 
-    # ===------------------------------------------------------------------=== #
-    # Boundary loops
-    # ===------------------------------------------------------------------=== #
+    # --- Boundary loops ---
 
     def as_face(self, b: BoundaryLoop) -> Face:
-        """The face a boundary loop is stored as.
+        """Returns the face a boundary loop is stored as.
 
         Args:
             b: A boundary loop.
@@ -1983,7 +1899,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._face_at(self._n_faces_capacity_count - 1 - self._check(b))
 
     def halfedge(self, b: BoundaryLoop) -> Halfedge:
-        """A halfedge of a boundary loop (exterior).
+        """Returns a halfedge of a boundary loop (exterior).
 
         Args:
             b: A boundary loop.
@@ -1994,7 +1910,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.halfedge(self.as_face(b))
 
     def is_dead(self, b: BoundaryLoop) -> Bool:
-        """Whether a boundary loop was deleted.
+        """Returns whether a boundary loop was deleted.
 
         Args:
             b: A boundary loop.
@@ -2005,7 +1921,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self.is_dead(self.as_face(b))
 
     def degree(self, b: BoundaryLoop) -> Int:
-        """The number of edges around a boundary loop.
+        """Returns the number of edges around a boundary loop.
 
         Args:
             b: A boundary loop.
@@ -2018,7 +1934,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_halfedges(
         ref self, b: BoundaryLoop
     ) -> NavigationIterator[FaceAdjacentHalfedgeNavigator, origin_of(self)]:
-        """The halfedges around a boundary loop.
+        """Returns the halfedges around a boundary loop.
 
         Args:
             b: A boundary loop.
@@ -2033,7 +1949,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_vertices(
         ref self, b: BoundaryLoop
     ) -> NavigationIterator[FaceAdjacentVertexNavigator, origin_of(self)]:
-        """The vertices around a boundary loop.
+        """Returns the vertices around a boundary loop.
 
         Args:
             b: A boundary loop.
@@ -2048,7 +1964,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     def adjacent_edges(
         ref self, b: BoundaryLoop
     ) -> NavigationIterator[FaceAdjacentEdgeNavigator, origin_of(self)]:
-        """The edges around a boundary loop.
+        """Returns the edges around a boundary loop.
 
         Args:
             b: A boundary loop.
@@ -2060,12 +1976,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             Pointer(to=self), FaceAdjacentEdgeNavigator(self.halfedge(b))
         )
 
-    # ===------------------------------------------------------------------=== #
-    # Whole-mesh queries
-    # ===------------------------------------------------------------------=== #
+    # --- Whole-mesh queries ---
 
     def has_boundary(self) -> Bool:
-        """Whether the mesh has boundary (is not closed).
+        """Returns whether the mesh has boundary (is not closed).
 
         Returns:
             True if it has a boundary loop.
@@ -2073,7 +1987,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return self._n_boundary_loops_count > 0
 
     def is_triangular(self) -> Bool:
-        """Whether every face is a triangle (O(n)).
+        """Returns whether every face is a triangle (O(n)).
 
         Returns:
             True for a triangle mesh.
@@ -2084,7 +1998,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def is_manifold(self) -> Bool:
-        """Whether the mesh is manifold: always, for this type.
+        """Returns whether the mesh is manifold: always, for this type.
 
         Returns:
             True.
@@ -2092,7 +2006,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def is_edge_manifold(self) -> Bool:
-        """Whether every edge is manifold: always, for this type.
+        """Returns whether every edge is manifold: always, for this type.
 
         Returns:
             True.
@@ -2100,7 +2014,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def is_oriented(self) -> Bool:
-        """Whether the faces are consistently oriented: always, for this
+        """Returns whether the faces are consistently oriented: always, for this
         type.
 
         Returns:
@@ -2109,7 +2023,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return True
 
     def euler_characteristic(self) -> Int:
-        """`V - E + F`, counting boundary loops as faces.
+        """Returns `V - E + F`, counting boundary loops as faces.
 
         Returns:
             The Euler characteristic (2 for a sphere).
@@ -2122,9 +2036,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         )
 
     def genus(self) -> Int:
-        """The genus, `(2 - b - chi) / 2` with `b` boundary loops (rounded
-        toward zero, as geometry-central's `int` division does; meaningful
-        for a connected mesh).
+        """Returns the genus, `(2 - b - chi) / 2` with `b` boundary loops
+        (rounded toward zero, as geometry-central's `int` division does;
+        meaningful for a connected mesh).
 
         Returns:
             The genus (1 for a torus).
@@ -2134,7 +2048,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         )
 
     def n_connected_components(self) -> Int:
-        """The number of connected components (O(n)).
+        """Returns the number of connected components (O(n)).
 
         Returns:
             The count.
@@ -2157,7 +2071,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return n
 
     def connecting_edge(self, a: Vertex, b: Vertex) -> Edge:
-        """The edge between two vertices.
+        """Returns the edge between two vertices.
 
         Args:
             a: A vertex.
@@ -2172,8 +2086,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return Edge()
 
     def get_vertex_indices(self) -> VertexData[Int]:
-        """A dense numbering of the vertices, in index order (their indices,
-        when the mesh is compressed).
+        """Returns a dense numbering of the vertices, in index order (their
+        indices, when the mesh is compressed).
 
         Returns:
             Each vertex's number.
@@ -2186,7 +2100,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_interior_vertex_indices(self) -> VertexData[Int]:
-        """A dense numbering of the interior vertices, in index order.
+        """Returns a dense numbering of the interior vertices, in index order.
 
         Returns:
             Each interior vertex's number, and `INVALID_IND` for boundary
@@ -2201,7 +2115,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_halfedge_indices(self) -> HalfedgeData[Int]:
-        """A dense numbering of the halfedges, in index order.
+        """Returns a dense numbering of the halfedges, in index order.
 
         Returns:
             Each halfedge's number.
@@ -2214,7 +2128,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_corner_indices(self) -> CornerData[Int]:
-        """A dense numbering of the corners, in index order.
+        """Returns a dense numbering of the corners, in index order.
 
         Returns:
             Each corner's number.
@@ -2227,7 +2141,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_edge_indices(self) -> EdgeData[Int]:
-        """A dense numbering of the edges, in index order.
+        """Returns a dense numbering of the edges, in index order.
 
         Returns:
             Each edge's number.
@@ -2240,7 +2154,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_face_indices(self) -> FaceData[Int]:
-        """A dense numbering of the faces, in index order.
+        """Returns a dense numbering of the faces, in index order.
 
         Returns:
             Each face's number.
@@ -2253,7 +2167,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_boundary_loop_indices(self) -> BoundaryLoopData[Int]:
-        """A dense numbering of the boundary loops, in index order.
+        """Returns a dense numbering of the boundary loops, in index order.
 
         Returns:
             Each boundary loop's number.
@@ -2266,7 +2180,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_vertex_boundary_status(self) -> VertexData[Bool]:
-        """Which vertices are on the boundary.
+        """Returns which vertices are on the boundary.
 
         Returns:
             `is_boundary(v)` for each vertex.
@@ -2277,8 +2191,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         return out^
 
     def get_face_vertex_list(self) -> List[List[Int]]:
-        """The faces as lists of vertex numbers (`get_vertex_indices`), the
-        input format of the constructor.
+        """Returns the faces as lists of vertex numbers (`get_vertex_indices`),
+        the input format of the constructor.
 
         Returns:
             Each face's vertices, counterclockwise from its halfedge's
@@ -2316,19 +2230,19 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             sep="",
         )
 
-    # ===------------------------------------------------------------------=== #
-    # Mutation
-    # ===------------------------------------------------------------------=== #
+    # --- Mutation ---
 
     def flip(mut self, e: Edge, prevent_self_edges: Bool = True) -> Bool:
         """Flips an edge between two triangles: it then joins the two
-        vertices opposite it. Its halfedges are kept (rotated), so `e`
-        stays valid.
+        vertices opposite it.
+
+        Its halfedges are kept (rotated), so `e` stays valid.
 
         Args:
             e: The edge.
-            prevent_self_edges: Refuse when the opposite vertices are
-                already joined by an edge (the flip would duplicate it).
+            prevent_self_edges: Whether to refuse when the opposite vertices
+                are already joined by an edge, which the flip would duplicate
+                (defaults to True).
 
         Returns:
             Whether the edge was flipped: false on the boundary, beside a
@@ -2382,8 +2296,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     def insert_vertex_along_edge(mut self, e: Edge) raises -> Halfedge:
         """Adds a vertex in the middle of an edge, raising the degree of
-        the faces beside it. The edge becomes the half from the new vertex
-        to its old second vertex; the other half is a new edge.
+        the faces beside it.
+
+        The edge becomes the half from the new vertex to its old second
+        vertex; the other half is a new edge.
 
         Args:
             e: The edge.
@@ -2392,7 +2308,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             `halfedge(e)`, which now leaves the new vertex.
 
         Raises:
-            If the mesh would outgrow `MESH_INDEX`.
+            Error: If the mesh would outgrow `MESH_INDEX`.
         """
         var is_boundary = self.is_boundary(e)
         var new_v = self._new_vertex()
@@ -2435,8 +2351,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             direction of `halfedge(e)`.
 
         Raises:
-            If a face beside `e` is not a triangle, or the mesh would
-            outgrow `MESH_INDEX`.
+            Error: If a face beside `e` is not a triangle, or the mesh would
+                outgrow `MESH_INDEX`.
         """
         if not self.is_triangle(self.face(self.halfedge(e))):
             raise Error("split_edge_triangular: requires triangular faces")
@@ -2467,8 +2383,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             new face (the one containing `he_a`).
 
         Raises:
-            If the halfedges are in different faces or a boundary loop, are
-            the same or adjacent, or the mesh would outgrow `MESH_INDEX`.
+            Error: If the halfedges are in different faces or a boundary loop,
+                are the same or adjacent, or the mesh would outgrow
+                `MESH_INDEX`.
         """
         var he_a_prev = self.prev_orbit_vertex(he_a)
         var he_b_prev = self.prev_orbit_vertex(he_b)
@@ -2520,9 +2437,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             were (each interior, with an exterior twin).
 
         Raises:
-            If `e` is on the boundary, both its ends are (not implemented,
-            as in geometry-central), or the mesh would outgrow
-            `MESH_INDEX`.
+            Error: If `e` is on the boundary, both its ends are (not
+                implemented, as in geometry-central), or the mesh would outgrow
+                `MESH_INDEX`.
         """
         if self.is_boundary(e):
             raise Error("separate_edge: tried to separate boundary edge")
@@ -2664,8 +2581,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             The new vertex.
 
         Raises:
-            If `f` is a boundary loop, or the mesh would outgrow
-            `MESH_INDEX`.
+            Error: If `f` is a boundary loop, or the mesh would outgrow
+                `MESH_INDEX`.
         """
         if self.is_boundary_loop(f):
             raise Error("insert_vertex: cannot insert in a boundary loop")
@@ -2709,8 +2626,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     def collapse_edge_triangular(mut self, e: Edge) raises -> Vertex:
         """Collapses an edge between triangles to a point, removing the
-        triangles beside it. One end survives; it does not move (positions
-        are the caller's to update).
+        triangles beside it.
+
+        One end survives; it does not move (positions are the caller's to
+        update).
 
         Args:
             e: An edge whose faces are triangles.
@@ -2723,8 +2642,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             interior edge are on the boundary.
 
         Raises:
-            If a face beside `e` is not a triangle, or the vertex to remove
-            is interior with degree less than 3.
+            Error: If a face beside `e` is not a triangle, or the vertex to
+                remove is interior with degree less than 3.
         """
         if not self.is_triangle(self.face(self.halfedge(e))):
             raise Error(
@@ -2873,23 +2792,6 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._delete_face(f_b)
         return v_b
 
-    def _collapse_pinches(self, he_a0: Halfedge) -> Bool:
-        """Whether collapsing `he_a0`'s edge would pinch the mesh: a path
-        of two edges from its tip back to its tail, other than around a
-        face beside it."""
-        var v_a = self.vertex(he_a0)
-        for he1 in self.outgoing_halfedges(self.tip_vertex(he_a0)):
-            for he2 in self.outgoing_halfedges(self.tip_vertex(he1)):
-                var around_a = self.next(he_a0) == he1 and self.next(he1) == he2
-                var around_b = (
-                    self.twin(self.next(self.twin(he1))) == he_a0
-                    and self.twin(self.next(self.twin(he2))) == he1
-                )
-                if not around_a and not around_b:
-                    if self.tip_vertex(he2) == v_a:
-                        return True
-        return False
-
     def remove_edge(mut self, e: Edge) raises -> Face:
         """Removes an interior edge, merging the two faces beside it.
 
@@ -2902,8 +2804,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             twice around them.
 
         Raises:
-            If `e` is on the boundary (not implemented, as in
-            geometry-central).
+            Error: If `e` is on the boundary (not implemented, as in
+                geometry-central).
         """
         if self.is_boundary(e):
             raise Error("remove_edge: not implemented for a boundary edge")
@@ -2957,7 +2859,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             implemented, as in geometry-central).
 
         Raises:
-            If `f` has no boundary edge.
+            Error: If `f` has no boundary edge.
         """
         var he_b = Halfedge()
         var b_count = 0
@@ -3028,8 +2930,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             not leave a simple face).
 
         Raises:
-            If `v` is on the boundary (not implemented, as in
-            geometry-central).
+            Error: If `v` is on the boundary (not implemented, as in
+                geometry-central).
         """
         if self.is_boundary(v):
             raise Error("remove_vertex: not implemented for a boundary vertex")
@@ -3107,8 +3009,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             The triangles, `f` first.
 
         Raises:
-            If `f` is a boundary loop, or the mesh would outgrow
-            `MESH_INDEX`.
+            Error: If `f` is a boundary loop, or the mesh would outgrow
+                `MESH_INDEX`.
         """
         if self.is_boundary_loop(f):
             raise Error("triangulate: cannot triangulate boundary loop")
@@ -3128,9 +3030,11 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     def compress(mut self):
         """Renumbers the elements densely, dropping deleted ones and spare
-        capacity, keeping the order of the rest. Handles from before are
-        invalid afterward (debug builds check), and containers catch up
-        with `sync(mesh)`. Does nothing if the mesh is compressed already.
+        capacity, keeping the order of the rest.
+
+        Handles from before are invalid afterward (debug builds check), and
+        containers catch up with `sync(mesh)`. Does nothing if the mesh is
+        compressed already.
         """
         if self._is_compressed:
             return
@@ -3214,185 +3118,22 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._renumberings.append(log^)
         self._trim_renumberings()
 
-    # ===------------------------------------------------------------------=== #
-    # Mutation helpers: element creation and deletion
-    # ===------------------------------------------------------------------=== #
-
-    @always_inline
-    def _set_next(mut self, h: Halfedge, n: Halfedge):
-        self._he_next_arr[h.index()] = _Index(n.index())
-
-    @always_inline
-    def _set_vertex(mut self, h: Halfedge, v: Vertex):
-        self._he_vertex_arr[h.index()] = _Index(v.index())
-
-    @always_inline
-    def _set_face(mut self, h: Halfedge, f: Face):
-        self._he_face_arr[h.index()] = _Index(f.index())
-
-    @always_inline
-    def _set_halfedge(mut self, v: Vertex, h: Halfedge):
-        self._v_halfedge_arr[v.index()] = _Index(h.index())
-
-    @always_inline
-    def _set_halfedge(mut self, f: Face, h: Halfedge):
-        self._f_halfedge_arr[f.index()] = _Index(h.index())
-
-    @staticmethod
-    def _grown(capacity: Int, need: Int) raises -> Int:
-        """The doubled capacity (geometry-central's growth), at most what
-        `MESH_INDEX` can index; raises if that is less than `need`."""
-        var n = min(max(2 * capacity, need), _MAX_INDEX + 1)
-        if n < need:
-            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
-        return n
-
-    def _new_vertex(mut self) raises -> Vertex:
-        if self._n_vertices_fill_count >= self._n_vertices_capacity_count:
-            var n = Self._grown(
-                self._n_vertices_capacity_count,
-                self._n_vertices_fill_count + 1,
-            )
-            _grow(self._v_halfedge_arr, n)
-            self._n_vertices_capacity_count = n
-        self._n_vertices_fill_count += 1
-        self._n_vertices_count += 1
-        self._modification_tick += 1
-        self._is_compressed = False
-        return self._vertex_at(self._n_vertices_fill_count - 1)
-
-    def _new_edge_triple(mut self, on_boundary: Bool) raises -> Halfedge:
-        """A new edge and its two halfedges; `on_boundary` if one of them
-        will be exterior. Returns the edge's halfedge."""
-        if self._n_halfedges_fill_count + 1 >= self._n_halfedges_capacity_count:
-            var n = Self._grown(
-                self._n_halfedges_capacity_count,
-                self._n_halfedges_fill_count + 2,
-            )
-            _grow(self._he_next_arr, n)
-            _grow(self._he_vertex_arr, n)
-            _grow(self._he_face_arr, n)
-            self._n_halfedges_capacity_count = n
-            self._n_edges_capacity_count = n // 2
-        self._n_halfedges_fill_count += 2
-        self._n_halfedges_count += 2
-        self._n_interior_halfedges_count += 1 if on_boundary else 2
-        self._n_edges_fill_count += 1
-        self._n_edges_count += 1
-        self._modification_tick += 1
-        self._is_compressed = False
-        return self._halfedge_at(self._n_halfedges_fill_count - 2)
-
-    def _new_face(mut self) raises -> Face:
-        if (
-            self._n_faces_fill_count + self._n_boundary_loops_fill_count
-            >= self._n_faces_capacity_count
-        ):
-            self._expand_face_storage()
-        self._n_faces_count += 1
-        self._n_faces_fill_count += 1
-        self._modification_tick += 1
-        self._is_compressed = False
-        return self._face_at(self._n_faces_fill_count - 1)
-
-    def _new_boundary_loop(mut self) raises -> Face:
-        """A new boundary loop, as its face."""
-        if (
-            self._n_faces_fill_count + self._n_boundary_loops_fill_count
-            >= self._n_faces_capacity_count
-        ):
-            self._expand_face_storage()
-        self._n_boundary_loops_count += 1
-        self._n_boundary_loops_fill_count += 1
-        self._modification_tick += 1
-        self._is_compressed = False
-        return self._face_at(
-            self._n_faces_capacity_count - self._n_boundary_loops_fill_count
-        )
-
-    def _expand_face_storage(mut self) raises:
-        """Doubles the face array, moving the boundary loops (stored from
-        the back) to its new end."""
-        var old = self._n_faces_capacity_count
-        var n = Self._grown(
-            old,
-            self._n_faces_fill_count + self._n_boundary_loops_fill_count + 1,
-        )
-        _grow(self._f_halfedge_arr, n)
-        for i_back in range(self._n_boundary_loops_fill_count):
-            var i_old = old - i_back - 1
-            var i_new = n - i_back - 1
-            self._f_halfedge_arr[i_new] = self._f_halfedge_arr[i_old]
-            self._f_halfedge_arr[i_old] = _Index(INVALID_IND)
-        for i in range(self._n_halfedges_fill_count):
-            if Int(self._he_next_arr[i]) == INVALID_IND:
-                continue
-            if Int(self._he_face_arr[i]) >= self._n_faces_fill_count:
-                self._he_face_arr[i] += _Index(n - old)
-        self._n_faces_capacity_count = n
-        self._modification_tick += 1
-
-    def _delete_edge_bundle(mut self, e: Edge):
-        """Deletes an edge and its two halfedges (reading their faces, so
-        before those are deleted)."""
-        for i in range(2 * e.index(), 2 * e.index() + 2):
-            self._n_halfedges_count -= 1
-            if not self._face_is_boundary_loop(Int(self._he_face_arr[i])):
-                self._n_interior_halfedges_count -= 1
-            self._he_next_arr[i] = _Index(INVALID_IND)
-            self._he_vertex_arr[i] = _Index(INVALID_IND)
-            self._he_face_arr[i] = _Index(INVALID_IND)
-        self._n_edges_count -= 1
-        self._modification_tick += 1
-        self._is_compressed = False
-
-    def _delete_vertex(mut self, v: Vertex):
-        self._v_halfedge_arr[v.index()] = _Index(INVALID_IND)
-        self._n_vertices_count -= 1
-        self._modification_tick += 1
-        self._is_compressed = False
-
-    def _delete_face(mut self, f: Face):
-        self._f_halfedge_arr[f.index()] = _Index(INVALID_IND)
-        self._n_faces_count -= 1
-        self._modification_tick += 1
-        self._is_compressed = False
-
-    def _ensure_edge_has_interior_halfedge(mut self, e: Edge) -> Bool:
-        """Makes `halfedge(e)` interior (by `switch_halfedge_sides`);
-        returns whether it had to."""
-        if not self.is_interior(self.halfedge(e)):
-            _ = self.switch_halfedge_sides(e)
-            self._modification_tick += 1
-            return True
-        return False
-
-    def _ensure_vertex_has_boundary_halfedge(mut self, v: Vertex):
-        """Turns `halfedge(v)` until its twin is exterior (the boundary
-        convention)."""
-        while True:
-            var he_t = self.twin(self.halfedge(v))
-            if not self.is_interior(he_t):
-                break
-            self._set_halfedge(v, self.next(he_t))
-        self._modification_tick += 1
-
-    # ===------------------------------------------------------------------=== #
-    # Validation
-    # ===------------------------------------------------------------------=== #
+    # --- Validation ---
 
     def validate_connectivity(self) raises:
-        """Checks the halfedge structure for consistency (geometry-central's
-        `validateConnectivity`, its implicit-twin checks).
+        """Checks the halfedge structure for consistency
+        (geometry-central's `validate_connectivity`, its implicit-twin
+        checks).
 
         Raises:
-            On the first inconsistency found, describing it.
+            Error: If the connectivity is inconsistent; the message
+                describes the first inconsistency found.
         """
         if (
             self.n_interior_halfedges() + self.n_exterior_halfedges()
             != self.n_halfedges()
         ):
-            raise Error("nInterior + nImaginary != nTotal halfedges")
+            raise Error("n_interior + n_imaginary != n_total halfedges")
         if self._n_halfedges_count > self._n_halfedges_fill_count:
             raise Error("halfedge count > halfedge fill")
         if self._n_halfedges_fill_count > self._n_halfedges_capacity_count:
@@ -3480,7 +3221,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         # == Boundary loops and next
         for b in self.boundary_loops():
             if self.as_boundary_loop(self.as_face(b)) != b:
-                raise Error("b.asFace().asBoundaryLoop() is not fixed point")
+                raise Error("b.as_face().as_boundary_loop() is not fixed point")
             if self.face(self.halfedge(b)) != self.as_face(b):
                 raise Error("bl.halfedge().face() is not bl")
             if not self.is_boundary_loop(self.face(self.halfedge(b))):
@@ -3562,9 +3303,300 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                         " vertex"
                     )
                 if not self.is_boundary(v):
-                    raise Error("computed v.isBoundary is wrong")
+                    raise Error("computed v.is_boundary is wrong")
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    # --- Tags and checks ---
+
+    def _trim_renumberings(mut self):
+        """Drops the oldest renumberings beyond the history kept."""
+        var extra = len(self._renumberings) - self._renumbering_history
+        if extra > 0:
+            var kept = List[_Renumbering]()
+            for i in range(extra, len(self._renumberings)):
+                kept.append(_Renumbering(copy=self._renumberings[i]))
+            self._renumberings = kept^
+
+    @always_inline
+    def _index_size[kind: Int](self) -> Int:
+        """Returns one past the largest valid index of a kind of handle."""
+        comptime if kind == ElementKind.VERTEX:
+            return self._n_vertices_fill_count
+        elif kind == ElementKind.HALFEDGE or kind == ElementKind.CORNER:
+            return self._n_halfedges_fill_count
+        elif kind == ElementKind.EDGE:
+            return self._n_edges_fill_count
+        elif kind == ElementKind.FACE:
+            return self._n_faces_capacity_count
+        else:
+            return self._n_boundary_loops_fill_count
+
+    @always_inline
+    def _check[kind: Int](self, e: ElementHandle[kind]) -> Int:
+        """Returns the handle's index, asserting (in debug builds) that it
+        belongs to this mesh."""
+        comptime if MESH_CHECKS:
+            debug_assert[assert_mode="safe"](
+                e.tag() == 0 or e.tag() == self._tag,
+                "expected a handle with this mesh's tag or none, found one",
+                " from another mesh or from before compress()",
+            )
+            debug_assert[assert_mode="safe"](
+                0 <= e.index() < self._index_size[kind](),
+                "expected an element index below the index size, found one",
+                " out of range",
+            )
+        return e.index()
+
+    @always_inline
+    def _halfedge_at(self, i: Int) -> Halfedge:
+        """Returns the halfedge with index `i`, tagged with this mesh."""
+        return Halfedge(index=i, tag=self._tag)
+
+    @always_inline
+    def _vertex_at(self, i: Int) -> Vertex:
+        """Returns the vertex with index `i`, tagged with this mesh."""
+        return Vertex(index=i, tag=self._tag)
+
+    @always_inline
+    def _face_at(self, i: Int) -> Face:
+        """Returns the face with index `i`, tagged with this mesh."""
+        return Face(index=i, tag=self._tag)
+
+    @always_inline
+    def _face_is_boundary_loop(self, f: Int) -> Bool:
+        """Returns whether face index `f` is a boundary loop's."""
+        return f >= self._n_faces_fill_count
+
+    @always_inline
+    def _element_okay[kind: Int, filter: Int](self, i: Int) -> Bool:
+        """Returns whether index `i` is a live element an `ElementRange`
+        yields."""
+        comptime if kind == ElementKind.VERTEX:
+            return Int(self._v_halfedge_arr[i]) != INVALID_IND
+        elif kind == ElementKind.HALFEDGE:
+            if Int(self._he_next_arr[i]) == INVALID_IND:
+                return False
+            comptime if filter == RangeFilter.INTERIOR:
+                return not self._face_is_boundary_loop(
+                    Int(self._he_face_arr[i])
+                )
+            elif filter == RangeFilter.EXTERIOR:
+                return self._face_is_boundary_loop(Int(self._he_face_arr[i]))
+            else:
+                return True
+        elif kind == ElementKind.CORNER:
+            return Int(
+                self._he_next_arr[i]
+            ) != INVALID_IND and not self._face_is_boundary_loop(
+                Int(self._he_face_arr[i])
+            )
+        elif kind == ElementKind.EDGE:
+            return Int(self._he_next_arr[2 * i]) != INVALID_IND
+        elif kind == ElementKind.FACE:
+            return Int(self._f_halfedge_arr[i]) != INVALID_IND
+        else:
+            return (
+                Int(self._f_halfedge_arr[self._n_faces_capacity_count - 1 - i])
+                != INVALID_IND
+            )
+
+    # --- Mutation ---
+
+    def _collapse_pinches(self, he_a0: Halfedge) -> Bool:
+        """Returns whether collapsing `he_a0`'s edge would pinch the mesh: a
+        path of two edges from its tip back to its tail, other than around a
+        face beside it."""
+        var v_a = self.vertex(he_a0)
+        for he1 in self.outgoing_halfedges(self.tip_vertex(he_a0)):
+            for he2 in self.outgoing_halfedges(self.tip_vertex(he1)):
+                var around_a = self.next(he_a0) == he1 and self.next(he1) == he2
+                var around_b = (
+                    self.twin(self.next(self.twin(he1))) == he_a0
+                    and self.twin(self.next(self.twin(he2))) == he1
+                )
+                if not around_a and not around_b:
+                    if self.tip_vertex(he2) == v_a:
+                        return True
+        return False
+
+    # --- Mutation helpers: element creation and deletion ---
+
+    @always_inline
+    def _set_next(mut self, h: Halfedge, n: Halfedge):
+        """Sets the next halfedge of `h` to `n`."""
+        self._he_next_arr[h.index()] = _Index(n.index())
+
+    @always_inline
+    def _set_vertex(mut self, h: Halfedge, v: Vertex):
+        """Sets the tail vertex of `h` to `v`."""
+        self._he_vertex_arr[h.index()] = _Index(v.index())
+
+    @always_inline
+    def _set_face(mut self, h: Halfedge, f: Face):
+        """Sets the face of `h` to `f`."""
+        self._he_face_arr[h.index()] = _Index(f.index())
+
+    @always_inline
+    def _set_halfedge(mut self, v: Vertex, h: Halfedge):
+        """Sets the outgoing halfedge of `v` to `h`."""
+        self._v_halfedge_arr[v.index()] = _Index(h.index())
+
+    @always_inline
+    def _set_halfedge(mut self, f: Face, h: Halfedge):
+        """Sets the halfedge of `f` to `h`."""
+        self._f_halfedge_arr[f.index()] = _Index(h.index())
+
+    @staticmethod
+    def _grown(capacity: Int, need: Int) raises -> Int:
+        """Returns the doubled capacity (geometry-central's growth), at most
+        what `MESH_INDEX` can index; raises if that is less than `need`."""
+        var n = min(max(2 * capacity, need), _MAX_INDEX + 1)
+        if n < need:
+            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+        return n
+
+    def _new_vertex(mut self) raises -> Vertex:
+        """Adds a new vertex and returns it."""
+        if self._n_vertices_fill_count >= self._n_vertices_capacity_count:
+            var n = Self._grown(
+                self._n_vertices_capacity_count,
+                self._n_vertices_fill_count + 1,
+            )
+            _grow(self._v_halfedge_arr, n)
+            self._n_vertices_capacity_count = n
+        self._n_vertices_fill_count += 1
+        self._n_vertices_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._vertex_at(self._n_vertices_fill_count - 1)
+
+    def _new_edge_triple(mut self, on_boundary: Bool) raises -> Halfedge:
+        """Adds a new edge and its two halfedges, and returns the edge's
+        halfedge; `on_boundary` if one of them will be exterior."""
+        if self._n_halfedges_fill_count + 1 >= self._n_halfedges_capacity_count:
+            var n = Self._grown(
+                self._n_halfedges_capacity_count,
+                self._n_halfedges_fill_count + 2,
+            )
+            _grow(self._he_next_arr, n)
+            _grow(self._he_vertex_arr, n)
+            _grow(self._he_face_arr, n)
+            self._n_halfedges_capacity_count = n
+            self._n_edges_capacity_count = n // 2
+        self._n_halfedges_fill_count += 2
+        self._n_halfedges_count += 2
+        self._n_interior_halfedges_count += 1 if on_boundary else 2
+        self._n_edges_fill_count += 1
+        self._n_edges_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._halfedge_at(self._n_halfedges_fill_count - 2)
+
+    def _new_face(mut self) raises -> Face:
+        """Adds a new face and returns it."""
+        if (
+            self._n_faces_fill_count + self._n_boundary_loops_fill_count
+            >= self._n_faces_capacity_count
+        ):
+            self._expand_face_storage()
+        self._n_faces_count += 1
+        self._n_faces_fill_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._face_at(self._n_faces_fill_count - 1)
+
+    def _new_boundary_loop(mut self) raises -> Face:
+        """Adds a new boundary loop, and returns it as its face."""
+        if (
+            self._n_faces_fill_count + self._n_boundary_loops_fill_count
+            >= self._n_faces_capacity_count
+        ):
+            self._expand_face_storage()
+        self._n_boundary_loops_count += 1
+        self._n_boundary_loops_fill_count += 1
+        self._modification_tick += 1
+        self._is_compressed = False
+        return self._face_at(
+            self._n_faces_capacity_count - self._n_boundary_loops_fill_count
+        )
+
+    def _expand_face_storage(mut self) raises:
+        """Doubles the face array, moving the boundary loops (stored from
+        the back) to its new end."""
+        var old = self._n_faces_capacity_count
+        var n = Self._grown(
+            old,
+            self._n_faces_fill_count + self._n_boundary_loops_fill_count + 1,
+        )
+        _grow(self._f_halfedge_arr, n)
+        for i_back in range(self._n_boundary_loops_fill_count):
+            var i_old = old - i_back - 1
+            var i_new = n - i_back - 1
+            self._f_halfedge_arr[i_new] = self._f_halfedge_arr[i_old]
+            self._f_halfedge_arr[i_old] = _Index(INVALID_IND)
+        for i in range(self._n_halfedges_fill_count):
+            if Int(self._he_next_arr[i]) == INVALID_IND:
+                continue
+            if Int(self._he_face_arr[i]) >= self._n_faces_fill_count:
+                self._he_face_arr[i] += _Index(n - old)
+        self._n_faces_capacity_count = n
+        self._modification_tick += 1
+
+    def _delete_edge_bundle(mut self, e: Edge):
+        """Deletes an edge and its two halfedges (reading their faces, so
+        before those are deleted)."""
+        for i in range(2 * e.index(), 2 * e.index() + 2):
+            self._n_halfedges_count -= 1
+            if not self._face_is_boundary_loop(Int(self._he_face_arr[i])):
+                self._n_interior_halfedges_count -= 1
+            self._he_next_arr[i] = _Index(INVALID_IND)
+            self._he_vertex_arr[i] = _Index(INVALID_IND)
+            self._he_face_arr[i] = _Index(INVALID_IND)
+        self._n_edges_count -= 1
+        self._modification_tick += 1
+        self._is_compressed = False
+
+    def _delete_vertex(mut self, v: Vertex):
+        """Marks a vertex dead."""
+        self._v_halfedge_arr[v.index()] = _Index(INVALID_IND)
+        self._n_vertices_count -= 1
+        self._modification_tick += 1
+        self._is_compressed = False
+
+    def _delete_face(mut self, f: Face):
+        """Marks a face dead."""
+        self._f_halfedge_arr[f.index()] = _Index(INVALID_IND)
+        self._n_faces_count -= 1
+        self._modification_tick += 1
+        self._is_compressed = False
+
+    def _ensure_edge_has_interior_halfedge(mut self, e: Edge) -> Bool:
+        """Makes `halfedge(e)` interior (by `switch_halfedge_sides`);
+        returns whether it had to."""
+        if not self.is_interior(self.halfedge(e)):
+            _ = self.switch_halfedge_sides(e)
+            self._modification_tick += 1
+            return True
+        return False
+
+    def _ensure_vertex_has_boundary_halfedge(mut self, v: Vertex):
+        """Turns `halfedge(v)` until its twin is exterior (the boundary
+        convention)."""
+        while True:
+            var he_t = self.twin(self.halfedge(v))
+            if not self.is_interior(he_t):
+                break
+            self._set_halfedge(v, self.next(he_t))
+        self._modification_tick += 1
+
+    # --- Validation ---
 
     def _validate_vertex(self, i: Int, msg: StaticString) raises:
+        """Raises `msg` if `i` is not a live vertex index."""
         if (
             i < 0
             or i >= self._n_vertices_fill_count
@@ -3573,6 +3605,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             raise Error(msg, " - bad vertex reference")
 
     def _validate_halfedge(self, i: Int, msg: StaticString) raises:
+        """Raises `msg` if `i` is not a live halfedge index."""
         if (
             i < 0
             or i >= self._n_halfedges_fill_count
@@ -3581,6 +3614,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             raise Error(msg, " - bad halfedge reference")
 
     def _validate_edge(self, i: Int, msg: StaticString) raises:
+        """Raises `msg` if `i` is not a live edge index."""
         if (
             i < 0
             or i >= self._n_edges_fill_count
@@ -3589,6 +3623,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             raise Error(msg, " - bad edge reference")
 
     def _validate_face(self, i: Int, msg: StaticString) raises:
+        """Raises `msg` if `i` is not a live face or boundary loop index."""
         if (
             i < 0
             or i >= self._n_faces_capacity_count

@@ -203,8 +203,8 @@ def _constraint(name: String) -> LevelSetConstraint:
 
 
 def _invalid_input(q: Query) -> Bool:
-    """Whether the query is one geometry-central rejects: a point source
-    off the vertices, or an unsigned curve off the edges."""
+    """Returns whether the query is one geometry-central rejects: a point
+    source off the vertices, or an unsigned curve off the edges."""
     for p in q.points:
         if p.kind != "v":
             return True
@@ -312,9 +312,9 @@ def test_signed_heat_matches_geometry_central() raises:
 def _grid(
     n: Int, h: Float64, z: Float64 = 0.0
 ) -> Tuple[List[List[Int]], List[Vector3]]:
-    """An `n x n` grid of squares of side `h` in the plane at height `z`,
-    each cut into two right triangles (alternating diagonals), oriented
-    with the normal up. Vertex `i * n + j` is at `(i h, j h)`."""
+    """Builds an `n x n` grid of squares of side `h` in the plane at height
+    `z`, each cut into two right triangles (alternating diagonals),
+    oriented with the normal up. Vertex `i * n + j` is at `(i h, j h)`."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -341,8 +341,8 @@ def _flat_grid(n: Int) raises -> VertexPositionGeometry:
 
 
 def _line(mesh: ManifoldSurfaceMesh, n: Int, reverse: Bool = False) -> Curve:
-    """The vertices along `x = 1/2` of an `n x n` grid (odd `n`), going
-    up (or down)."""
+    """Returns the vertices along `x = 1/2` of an `n x n` grid (odd `n`),
+    going up (or down)."""
     var nodes = List[SurfacePoint]()
     for k in range(n):
         var j = n - 1 - k if reverse else k
@@ -424,7 +424,9 @@ def test_level_set_constraints_hold() raises:
     for w in mesh.adjacent_vertices(b):
         ring_b.append(SurfacePoint(w))
     ring_b.append(ring_b[0])
-    var phi = solver.compute_distance(geom, [Curve(ring_a.copy())])
+    var phi = solver.compute_distance(
+        geom, [Curve(List[SurfacePoint](copy=ring_a))]
+    )
     for p in ring_a:
         assert_equal(phi[p.vertex], 0.0)
     # through faces: midpoints of the spokes around a
@@ -432,7 +434,9 @@ def test_level_set_constraints_hold() raises:
     for he in mesh.outgoing_halfedges(a):
         mids.append(SurfacePoint(mesh.edge(he), 0.5))
     mids.append(mids[0])
-    var psi = solver.compute_distance(geom, [Curve(mids.copy())])
+    var psi = solver.compute_distance(
+        geom, [Curve(List[SurfacePoint](copy=mids))]
+    )
     for p in mids:
         var at = 0.5 * (
             psi[mesh.first_vertex(p.edge)] + psi[mesh.second_vertex(p.edge)]
@@ -440,10 +444,16 @@ def test_level_set_constraints_hold() raises:
         assert_true(abs(at) < 1e-14, String(at))
     var multi = solver.compute_distance(
         geom,
-        [Curve(ring_a.copy()), Curve(ring_b.copy())],
+        [
+            Curve(List[SurfacePoint](copy=ring_a)),
+            Curve(List[SurfacePoint](copy=ring_b)),
+        ],
         SignedHeatOptions(level_set_constraint=LevelSetConstraint.MULTIPLE),
     )
-    for ring in [ring_a.copy(), ring_b.copy()]:
+    for ring in [
+        List[SurfacePoint](copy=ring_a),
+        List[SurfacePoint](copy=ring_b),
+    ]:
         var v0 = multi[ring[0].vertex]
         for p in ring:
             assert_true(abs(multi[p.vertex] - v0) < 1e-14)
@@ -459,13 +469,13 @@ def test_a_component_without_sources() raises:
     var h = 1.0 / Float64(n - 1)
     var one = _grid(n, h)
     var two = _grid(n, h, 5.0)
-    var faces = one[0].copy()
+    var faces = List[List[Int]](copy=one[0])
     for f in two[0]:
         var g = List[Int]()
         for v in f:
             g.append(v + n * n)
         faces.append(g^)
-    var ps = one[1].copy()
+    var ps = List[Vector3](copy=one[1])
     for p in two[1]:
         ps.append(p)
     var both = make_manifold_surface_mesh_and_geometry(faces, ps)

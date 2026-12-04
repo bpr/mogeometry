@@ -267,16 +267,14 @@ def _surface_points(
 # ===----------------------------------------------------------------------=== #
 
 
-def _segment_length[
-    G: AnyType
-](
+def _segment_length(
     mesh: ManifoldSurfaceMesh,
     lengths: EdgeData[Float64],
     a: SurfacePoint,
     b: SurfacePoint,
 ) raises -> Float64:
-    """The straight distance between two points of one face (raises if
-    they share none)."""
+    """Returns the straight distance between two points of one face
+    (raises if they share none)."""
     var f = shared_face(mesh, a, b)
     if f == type_of(f)():
         raise Error(String("no shared face: ", a, " ", b))
@@ -301,8 +299,9 @@ def _check_path(
     tol: Float64,
     label: String,
 ) raises:
-    """A traced path starts at its point, ends at a source, has each
-    consecutive pair in one face, and is as long as the distance."""
+    """Checks that a traced path starts at its point, ends at a source,
+    has each consecutive pair in one face, and is as long as the
+    distance."""
     assert_true(len(path) >= 1, label)
     assert_true(path[0] == start, label)
     var is_source = False
@@ -311,7 +310,7 @@ def _check_path(
     assert_true(is_source, String(label, " ends at ", path[len(path) - 1]))
     var total = 0.0
     for i in range(len(path) - 1):
-        total += _segment_length[NoneType](mesh, lengths, path[i], path[i + 1])
+        total += _segment_length(mesh, lengths, path[i], path[i + 1])
     assert_true(
         abs(total - length) <= tol,
         String(label, ": path length ", total, ", distance ", length),
@@ -325,7 +324,7 @@ def _polyline_length(
 ) raises -> Float64:
     var total = 0.0
     for i in range(len(path) - 1):
-        total += _segment_length[NoneType](mesh, lengths, path[i], path[i + 1])
+        total += _segment_length(mesh, lengths, path[i], path[i + 1])
     return total
 
 
@@ -375,7 +374,7 @@ def test_matches_geometry_central() raises:
     for ref c in cases:
         var geom = _geometry(c)
         geom.require[Quantity.EDGE_LENGTHS]()
-        var lengths = geom.edge_lengths().copy()
+        var lengths = EdgeData[Float64](copy=geom.edge_lengths())
         var mmp = GeodesicAlgorithmExact(geom)
         for ref q in c.queries:
             n_queries += 1
@@ -442,7 +441,7 @@ def test_matches_geometry_central() raises:
                 )
                 var r = _roundoffs(mine.length, t.length, scale)
                 assert_true(r <= TOLERANCE, tl)
-                var gc_path = t.path.copy()
+                var gc_path = List[Point](copy=t.path)
                 var n = len(gc_path)
                 if (
                     n >= 2
@@ -515,7 +514,7 @@ def test_matches_geometry_central() raises:
                 var n = len(tr.path)
                 var cond = 1.0
                 if n >= 2:
-                    var last = _segment_length[NoneType](
+                    var last = _segment_length(
                         mesh, lengths, tr.path[n - 2], tr.path[n - 1]
                     )
                     cond = max(1.0, tr.length / last)
@@ -538,7 +537,7 @@ def test_matches_geometry_central() raises:
                     continue
                 # the direction is the first segment's
                 var tr = mmp.trace_back(geom, p)
-                var first = _segment_length[NoneType](
+                var first = _segment_length(
                     mesh, lengths, tr.path[0], tr.path[1]
                 )
                 var cond = max(1.0, scale / first)
@@ -583,9 +582,9 @@ def test_matches_geometry_central() raises:
 
 
 def _grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
-    """An `n x n` grid of squares of side `h` in the plane, each cut into
-    two right triangles (alternating diagonals). Vertex `i * n + j` is at
-    `(i h, j h)`."""
+    """Builds an `n x n` grid of squares of side `h` in the plane, each cut
+    into two right triangles (alternating diagonals). Vertex `i * n + j` is
+    at `(i h, j h)`."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -607,7 +606,7 @@ def _grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
 
 
 def _position(geom: VertexPositionGeometry, p: SurfacePoint) raises -> Vector3:
-    """A point's position in space."""
+    """Returns a point's position in space."""
     ref mesh = geom.mesh()
     var f = p.in_some_face(mesh)
     var x = Vector3.zero()
@@ -623,8 +622,8 @@ def _planar(v: Vector3) -> Vector2:
 
 
 def _probes(mesh: ManifoldSurfaceMesh) -> List[SurfacePoint]:
-    """Every vertex, a point on every third edge, one in every third
-    face."""
+    """Returns every vertex, a point on every third edge, and one in every
+    third face."""
     var out = List[SurfacePoint]()
     for v in mesh.vertices():
         out.append(SurfacePoint(v))
@@ -648,7 +647,7 @@ def test_flat_grid() raises:
     var h = 0.25
     var geom = _grid(n, h)
     geom.require[Quantity.EDGE_LENGTHS]()
-    var lengths = geom.edge_lengths().copy()
+    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
     var mmp = GeodesicAlgorithmExact(geom)
     ref mesh = geom.mesh()
     var center = mesh.vertex(4 * n + 4)
@@ -918,7 +917,7 @@ def test_cube() raises:
 
 
 def _periodic(k: Int, n: Int) -> Int:
-    """`k` mod `n`, in `(-n/2, n/2]`."""
+    """Returns `k` mod `n`, in `(-n/2, n/2]`."""
     var m = k % n
     if m < 0:
         m += n
@@ -951,7 +950,7 @@ def test_flat_torus_from_edge_lengths() raises:
         var di = _periodic(w // n - u // n, n)
         var dj = _periodic(w % n - u % n, n)
         lengths[e] = h * sqrt(Float64(di * di + dj * dj))
-    var copy = lengths.copy()
+    var copy = EdgeData[Float64](copy=lengths)
     var geom = EdgeLengthGeometry(mesh^, lengths^)
     ref m = geom.mesh()
     var mmp = GeodesicAlgorithmExact(geom)
@@ -982,7 +981,7 @@ def test_several_sources() raises:
     var h = 0.2
     var geom = _grid(n, h)
     geom.require[Quantity.EDGE_LENGTHS]()
-    var lengths = geom.edge_lengths().copy()
+    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
     ref mesh = geom.mesh()
     var sources: List[SurfacePoint] = [
         SurfacePoint(mesh.vertex(2 * n + 3)),

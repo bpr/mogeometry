@@ -137,10 +137,10 @@ def _check_against_exact(
     tol: Float64,
     what: String,
 ) raises -> Float64:
-    """`near` holds every vertex within `radius` of the center by MMP's
-    `exact` distances (but for those within `tol` of the radius), and
-    nothing farther; each distance is MMP's within `tol`. Returns the
-    worst difference."""
+    """Checks that `near` holds every vertex within `radius` of the center
+    by MMP's `exact` distances (but for those within `tol` of the radius),
+    and nothing farther, and that each distance is MMP's within `tol`.
+    Returns the worst difference."""
     var worst = 0.0
     for entry in near.items():
         var want = exact[entry.key]
@@ -167,7 +167,7 @@ def test_matches_geometry_central() raises:
     var n_vertices = 0
     for c in _cases():
         var geom = _geometry(c)
-        var mesh = geom.mesh().copy()
+        var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
         for q in c.queries:
             var what = String(c.name, " from ", q.center, " r=", q.radius)
             var center = mesh.vertex(q.center)
@@ -229,9 +229,9 @@ def test_matches_geometry_central() raises:
 
 
 def _grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
-    """An `n x n` grid of squares of side `h` in the plane, each cut into
-    two right triangles (alternating diagonals). Vertex `i * n + j` is at
-    `(i h, j h)`."""
+    """Builds an `n x n` grid of squares of side `h` in the plane, each cut
+    into two right triangles (alternating diagonals). Vertex `i * n + j` is
+    at `(i h, j h)`."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -255,7 +255,7 @@ def _grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
 def _check_flat_grid(h: Float64) raises:
     var n = 15
     var geom = _grid(n, h)
-    var mesh = geom.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
     var c = 7 * n + 7
     var radius = 4.5 * h
     var near = vertex_geodesic_distance_within_radius(
@@ -374,7 +374,7 @@ def test_cube() raises:
 
 
 def _periodic(k: Int, n: Int) -> Int:
-    """`k` mod `n`, in `(-n/2, n/2]`."""
+    """Returns `k` mod `n`, in `(-n/2, n/2]`."""
     var m = k % n
     if m < 0:
         m += n
@@ -456,7 +456,7 @@ def test_saddle_and_boundary() raises:
         for ref v in f:
             v = used[v]
     var geom = make_manifold_surface_mesh_and_geometry(faces, qs)
-    var mesh = geom.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
     var center = mesh.vertex(used[7 * n + 1])
     var radius = 9.0
     var near = vertex_geodesic_distance_within_radius(geom, center, radius)

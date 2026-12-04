@@ -5,8 +5,8 @@
 # License, Copyright (c) 2017-2019 Nicholas Sharp and the geometry-central
 # contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""The element-handle experiment (docs/plan.md, Design questions): what
-geometry-central's chained navigation style costs in Mojo.
+"""Measures what geometry-central's chained navigation style costs in
+Mojo: the element-handle experiment (docs/plan.md, Design questions).
 
 A minimal manifold triangle mesh with implicit twins (`twin(h) = h ^ 1`,
 `edge(h) = h / 2`), and the same four kernels written five ways:
@@ -62,18 +62,18 @@ comptime RUNS = 9
 # ===----------------------------------------------------------------------=== #
 
 
-struct Mesh[I: DType](Movable):
+struct Mesh[dtype: DType](Movable):
     """The manifold connectivity arrays of geometry-central, implicit twins.
 
     Parameters:
-        I: The integer type the connectivity arrays store.
+        dtype: The integer type the connectivity arrays store.
     """
 
-    var he_next: List[Scalar[Self.I]]
-    var he_vertex: List[Scalar[Self.I]]  # the halfedge's tail
-    var he_face: List[Scalar[Self.I]]
-    var v_halfedge: List[Scalar[Self.I]]  # an outgoing halfedge
-    var f_halfedge: List[Scalar[Self.I]]
+    var he_next: List[Scalar[Self.dtype]]
+    var he_vertex: List[Scalar[Self.dtype]]  # the halfedge's tail
+    var he_face: List[Scalar[Self.dtype]]
+    var v_halfedge: List[Scalar[Self.dtype]]  # an outgoing halfedge
+    var f_halfedge: List[Scalar[Self.dtype]]
     var positions: List[Vector3]
     var n_vertices: Int
     var n_faces: Int
@@ -90,11 +90,11 @@ struct Mesh[I: DType](Movable):
         self.n_vertices = n_vertices
         self.n_faces = len(triangles) // 3
         var n_he = 3 * self.n_faces
-        self.he_next = List[Scalar[Self.I]](length=n_he, fill=-1)
-        self.he_vertex = List[Scalar[Self.I]](length=n_he, fill=-1)
-        self.he_face = List[Scalar[Self.I]](length=n_he, fill=-1)
-        self.v_halfedge = List[Scalar[Self.I]](length=n_vertices, fill=-1)
-        self.f_halfedge = List[Scalar[Self.I]](length=self.n_faces, fill=-1)
+        self.he_next = List[Scalar[Self.dtype]](length=n_he, fill=-1)
+        self.he_vertex = List[Scalar[Self.dtype]](length=n_he, fill=-1)
+        self.he_face = List[Scalar[Self.dtype]](length=n_he, fill=-1)
+        self.v_halfedge = List[Scalar[Self.dtype]](length=n_vertices, fill=-1)
+        self.f_halfedge = List[Scalar[Self.dtype]](length=self.n_faces, fill=-1)
         self.positions = positions^
         var edge_of = Dict[Int, Int]()
         var n_edges = 0
@@ -113,25 +113,25 @@ struct Mesh[I: DType](Movable):
                     n_edges += 1
                 if self.he_vertex[h] != -1:
                     raise Error("not manifold or not oriented")
-                self.he_vertex[h] = Scalar[Self.I](a)
-                self.he_face[h] = Scalar[Self.I](f)
-                self.v_halfedge[a] = Scalar[Self.I](h)
+                self.he_vertex[h] = Scalar[Self.dtype](a)
+                self.he_face[h] = Scalar[Self.dtype](f)
+                self.v_halfedge[a] = Scalar[Self.dtype](h)
                 hs[k] = Int64(h)
             for k in range(3):
-                self.he_next[Int(hs[k])] = Scalar[Self.I](hs[(k + 1) % 3])
-            self.f_halfedge[f] = Scalar[Self.I](hs[0])
+                self.he_next[Int(hs[k])] = Scalar[Self.dtype](hs[(k + 1) % 3])
+            self.f_halfedge[f] = Scalar[Self.dtype](hs[0])
         self.n_edges = n_edges
         if 2 * n_edges != n_he:
             raise Error("the mesh has boundary")
 
     def __init__(out self, *, narrowing: Mesh[_]):
-        """A copy of `other` whose arrays store `I`."""
-        self.he_next = _narrow[Self.I](narrowing.he_next)
-        self.he_vertex = _narrow[Self.I](narrowing.he_vertex)
-        self.he_face = _narrow[Self.I](narrowing.he_face)
-        self.v_halfedge = _narrow[Self.I](narrowing.v_halfedge)
-        self.f_halfedge = _narrow[Self.I](narrowing.f_halfedge)
-        self.positions = narrowing.positions.copy()
+        """Copies `narrowing` into arrays that store `dtype`."""
+        self.he_next = _narrow[Self.dtype](narrowing.he_next)
+        self.he_vertex = _narrow[Self.dtype](narrowing.he_vertex)
+        self.he_face = _narrow[Self.dtype](narrowing.he_face)
+        self.v_halfedge = _narrow[Self.dtype](narrowing.v_halfedge)
+        self.f_halfedge = _narrow[Self.dtype](narrowing.f_halfedge)
+        self.positions = List[Vector3](copy=narrowing.positions)
         self.n_vertices = narrowing.n_vertices
         self.n_faces = narrowing.n_faces
         self.n_edges = narrowing.n_edges
@@ -141,15 +141,15 @@ comptime Mesh64 = Mesh[DType.int64]
 comptime Mesh32 = Mesh[DType.int32]
 
 
-def _narrow[J: DType](xs: List[Scalar[_]]) -> List[Scalar[J]]:
-    var ys = List[Scalar[J]](capacity=len(xs))
+def _narrow[dtype: DType](xs: List[Scalar[_]]) -> List[Scalar[dtype]]:
+    var ys = List[Scalar[dtype]](capacity=len(xs))
     for x in xs:
-        ys.append(Scalar[J](x))
+        ys.append(Scalar[dtype](x))
     return ys^
 
 
 def torus(n: Int, m: Int, shuffle: Bool) raises -> Mesh64:
-    """An `n x m` torus grid, each quad split in two."""
+    """Builds an `n x m` torus grid, each quad split in two."""
     var nv = n * m
     var perm_v = _permutation(nv, shuffle)
     var pos = List[Vector3](length=nv, fill=Vector3.zero())
@@ -215,17 +215,17 @@ struct Face(Equatable, TrivialRegisterPassable):
     var index: Int
 
 
-struct Outgoing[origin: ImmOrigin, I: DType](Copyable, Iterator):
+struct Outgoing[origin: ImmOrigin, dtype: DType](Copyable, Iterator):
     """The outgoing halfedges of a vertex, counterclockwise."""
 
     comptime Element = Halfedge
-    var mesh: Pointer[Mesh[Self.I], Self.origin]
+    var mesh: Pointer[Mesh[Self.dtype], Self.origin]
     var current: Int
     var start: Int
     var started: Bool
 
     def __init__(
-        out self, mesh: Pointer[Mesh[Self.I], Self.origin], start: Int
+        out self, mesh: Pointer[Mesh[Self.dtype], Self.origin], start: Int
     ):
         self.mesh = mesh
         self.current = start
@@ -233,7 +233,7 @@ struct Outgoing[origin: ImmOrigin, I: DType](Copyable, Iterator):
         self.started = False
 
     def __iter__(ref self) -> Self:
-        return self.copy()
+        return Self(copy=self)
 
     def __next__(mut self) raises StopIteration -> Halfedge:
         if self.started and self.current == self.start:
@@ -245,39 +245,39 @@ struct Outgoing[origin: ImmOrigin, I: DType](Copyable, Iterator):
 
 
 @always_inline
-def nav_next[I: DType](mesh: Mesh[I], h: Halfedge) -> Halfedge:
+def nav_next[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Halfedge:
     return Halfedge(Int(mesh.he_next[h.index]))
 
 
 @always_inline
-def nav_twin[I: DType](mesh: Mesh[I], h: Halfedge) -> Halfedge:
+def nav_twin[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Halfedge:
     return Halfedge(h.index ^ 1)
 
 
 @always_inline
-def nav_vertex[I: DType](mesh: Mesh[I], h: Halfedge) -> Vertex:
+def nav_vertex[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Vertex:
     return Vertex(Int(mesh.he_vertex[h.index]))
 
 
 @always_inline
-def nav_face[I: DType](mesh: Mesh[I], h: Halfedge) -> Face:
+def nav_face[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Face:
     return Face(Int(mesh.he_face[h.index]))
 
 
 @always_inline
-def nav_halfedge[I: DType](mesh: Mesh[I], v: Vertex) -> Halfedge:
+def nav_halfedge[dtype: DType](mesh: Mesh[dtype], v: Vertex) -> Halfedge:
     return Halfedge(Int(mesh.v_halfedge[v.index]))
 
 
 @always_inline
-def nav_halfedge[I: DType](mesh: Mesh[I], f: Face) -> Halfedge:
+def nav_halfedge[dtype: DType](mesh: Mesh[dtype], f: Face) -> Halfedge:
     return Halfedge(Int(mesh.f_halfedge[f.index]))
 
 
 @always_inline
 def outgoing[
-    I: DType
-](ref mesh: Mesh[I], v: Vertex) -> Outgoing[origin_of(mesh), I]:
+    dtype: DType
+](ref mesh: Mesh[dtype], v: Vertex) -> Outgoing[origin_of(mesh), dtype]:
     return Outgoing(Pointer(to=mesh), Int(mesh.v_halfedge[v.index]))
 
 
@@ -352,7 +352,7 @@ struct POutgoing[origin: ImmOrigin](Copyable, Iterator):
         self.started = False
 
     def __iter__(ref self) -> Self:
-        return self.copy()
+        return Self(copy=self)
 
     def __next__(mut self) raises StopIteration -> PHalfedge[Self.origin]:
         if self.started and self.current == self.start:
@@ -383,7 +383,7 @@ def phalfedge(ref mesh: Mesh64, i: Int) -> PHalfedge[origin_of(mesh)]:
 # ===----------------------------------------------------------------------=== #
 
 
-def ring_raw[I: DType](mesh: Mesh[I], mut out: List[Vector3]):
+def ring_raw[dtype: DType](mesh: Mesh[dtype], mut out: List[Vector3]):
     for v in range(mesh.n_vertices):
         var acc = Vector3.zero()
         var start = Int(mesh.v_halfedge[v])
@@ -396,7 +396,7 @@ def ring_raw[I: DType](mesh: Mesh[I], mut out: List[Vector3]):
         out[v] = acc
 
 
-def ring_index[I: DType](mesh: Mesh[I], mut out: List[Vector3]):
+def ring_index[dtype: DType](mesh: Mesh[dtype], mut out: List[Vector3]):
     for i in range(mesh.n_vertices):
         var acc = Vector3.zero()
         var start = nav_halfedge(mesh, Vertex(i))
@@ -409,7 +409,7 @@ def ring_index[I: DType](mesh: Mesh[I], mut out: List[Vector3]):
         out[i] = acc
 
 
-def ring_index_iter[I: DType](mesh: Mesh[I], mut out: List[Vector3]):
+def ring_index_iter[dtype: DType](mesh: Mesh[dtype], mut out: List[Vector3]):
     for i in range(mesh.n_vertices):
         var acc = Vector3.zero()
         for h in outgoing(mesh, Vertex(i)):
@@ -443,7 +443,7 @@ def ring_pointer_iter(mesh: Mesh64, mut out: List[Vector3]):
 # ===----------------------------------------------------------------------=== #
 
 
-def connect_raw[I: DType](mesh: Mesh[I]) -> Int:
+def connect_raw[dtype: DType](mesh: Mesh[dtype]) -> Int:
     var s = 0
     for v in range(mesh.n_vertices):
         var start = Int(mesh.v_halfedge[v])
@@ -456,7 +456,7 @@ def connect_raw[I: DType](mesh: Mesh[I]) -> Int:
     return s
 
 
-def connect_index[I: DType](mesh: Mesh[I]) -> Int:
+def connect_index[dtype: DType](mesh: Mesh[dtype]) -> Int:
     var s = 0
     for i in range(mesh.n_vertices):
         var start = nav_halfedge(mesh, Vertex(i))
@@ -472,7 +472,7 @@ def connect_index[I: DType](mesh: Mesh[I]) -> Int:
     return s
 
 
-def connect_index_iter[I: DType](mesh: Mesh[I]) -> Int:
+def connect_index_iter[dtype: DType](mesh: Mesh[dtype]) -> Int:
     var s = 0
     for i in range(mesh.n_vertices):
         for h in outgoing(mesh, Vertex(i)):
@@ -521,7 +521,7 @@ def _cot(tail: Vector3, tip: Vector3, corner: Vector3) -> Float64:
     return u.dot(v) / u.cross(v).norm()
 
 
-def faces_raw[I: DType](mesh: Mesh[I], mut out: List[Float64]):
+def faces_raw[dtype: DType](mesh: Mesh[dtype], mut out: List[Float64]):
     for f in range(mesh.n_faces):
         var h = Int(mesh.f_halfedge[f])
         var h1 = Int(mesh.he_next[h])
@@ -533,7 +533,7 @@ def faces_raw[I: DType](mesh: Mesh[I], mut out: List[Float64]):
         )
 
 
-def faces_index[I: DType](mesh: Mesh[I], mut out: List[Float64]):
+def faces_index[dtype: DType](mesh: Mesh[dtype], mut out: List[Float64]):
     for i in range(mesh.n_faces):
         var h = nav_halfedge(mesh, Face(i))
         var h1 = nav_next(mesh, h)
@@ -555,7 +555,7 @@ def faces_pointer(mesh: Mesh64, mut out: List[Float64]):
         )
 
 
-def cotan_raw[I: DType](mesh: Mesh[I], mut out: List[Float64]):
+def cotan_raw[dtype: DType](mesh: Mesh[dtype], mut out: List[Float64]):
     for e in range(mesh.n_edges):
         var h = 2 * e
         var t = h + 1
@@ -570,7 +570,7 @@ def cotan_raw[I: DType](mesh: Mesh[I], mut out: List[Float64]):
         out[e] = 0.5 * (_cot(a, b, c) + _cot(b, a, d))
 
 
-def cotan_index[I: DType](mesh: Mesh[I], mut out: List[Float64]):
+def cotan_index[dtype: DType](mesh: Mesh[dtype], mut out: List[Float64]):
     for e in range(mesh.n_edges):
         var h = Halfedge(2 * e)
         var t = nav_twin(mesh, h)
@@ -602,8 +602,8 @@ def cotan_pointer(mesh: Mesh64, mut out: List[Float64]):
 
 
 def surface_mesh(mesh: Mesh64) raises -> ManifoldSurfaceMesh:
-    """The same mesh as a `ManifoldSurfaceMesh`: faces read back in the
-    order they were built, so every index agrees."""
+    """Builds the same mesh as a `ManifoldSurfaceMesh`: faces read back in
+    the order they were built, so every index agrees."""
     var faces = List[List[Int]](capacity=mesh.n_faces)
     for f in range(mesh.n_faces):
         var h = Int(mesh.f_halfedge[f])
@@ -729,71 +729,75 @@ def _row(kernel: String, variant: String, ms: Float64, n: Int, check: String):
 
 
 def bench_ring[
-    I: DType, //, f: def(Mesh[I], mut List[Vector3]) thin -> None
-](mesh: Mesh[I], name: String):
+    dtype: DType,
+    //,
+    kernel_fn: def(Mesh[dtype], mut List[Vector3]) thin -> None,
+](mesh: Mesh[dtype], name: String):
     var out = List[Vector3](length=mesh.n_vertices, fill=Vector3.zero())
     var best = 1e30
     for _ in range(RUNS):
         var t = Int(perf_counter_ns())
-        f(mesh, out)
+        kernel_fn(mesh, out)
         best = min(best, _ms(t))
     _row("ring", name, best, mesh.n_vertices, String(_sum3(out)))
 
 
 def bench_connect[
-    I: DType, //, f: def(Mesh[I]) thin -> Int
-](mesh: Mesh[I], name: String):
+    dtype: DType, //, kernel_fn: def(Mesh[dtype]) thin -> Int
+](mesh: Mesh[dtype], name: String):
     var best = 1e30
     var s = 0
     for _ in range(RUNS):
         var t = Int(perf_counter_ns())
-        s = f(mesh)
+        s = kernel_fn(mesh)
         best = min(best, _ms(t))
     _row("connect", name, best, mesh.n_vertices, String(s))
 
 
 def bench_faces[
-    I: DType, //, f: def(Mesh[I], mut List[Float64]) thin -> None
-](mesh: Mesh[I], name: String, kernel: String, n: Int):
+    dtype: DType,
+    //,
+    kernel_fn: def(Mesh[dtype], mut List[Float64]) thin -> None,
+](mesh: Mesh[dtype], name: String, kernel: String, n: Int):
     var out = List[Float64](length=n, fill=0.0)
     var best = 1e30
     for _ in range(RUNS):
         var t = Int(perf_counter_ns())
-        f(mesh, out)
+        kernel_fn(mesh, out)
         best = min(best, _ms(t))
     _row(kernel, name, best, n, String(_sum(out)))
 
 
 def run(mesh: Mesh64, m32: Mesh32):
-    comptime I64 = DType.int64
-    comptime I32 = DType.int32
-    bench_ring[ring_raw[I64]](mesh, "raw")
-    bench_ring[ring_raw[I32]](m32, "raw32")
-    bench_ring[ring_index[I64]](mesh, "index")
-    bench_ring[ring_index[I32]](m32, "index32")
-    bench_ring[ring_index_iter[I64]](mesh, "index-iter")
-    bench_ring[ring_index_iter[I32]](m32, "index-iter32")
+    comptime i64 = DType.int64
+    comptime i32 = DType.int32
+    bench_ring[ring_raw[i64]](mesh, "raw")
+    bench_ring[ring_raw[i32]](m32, "raw32")
+    bench_ring[ring_index[i64]](mesh, "index")
+    bench_ring[ring_index[i32]](m32, "index32")
+    bench_ring[ring_index_iter[i64]](mesh, "index-iter")
+    bench_ring[ring_index_iter[i32]](m32, "index-iter32")
     bench_ring[ring_pointer](mesh, "pointer")
     bench_ring[ring_pointer_iter](mesh, "pointer-iter")
-    bench_connect[connect_raw[I64]](mesh, "raw")
-    bench_connect[connect_raw[I32]](m32, "raw32")
-    bench_connect[connect_index[I64]](mesh, "index")
-    bench_connect[connect_index[I32]](m32, "index32")
-    bench_connect[connect_index_iter[I64]](mesh, "index-iter")
-    bench_connect[connect_index_iter[I32]](m32, "index-iter32")
+    bench_connect[connect_raw[i64]](mesh, "raw")
+    bench_connect[connect_raw[i32]](m32, "raw32")
+    bench_connect[connect_index[i64]](mesh, "index")
+    bench_connect[connect_index[i32]](m32, "index32")
+    bench_connect[connect_index_iter[i64]](mesh, "index-iter")
+    bench_connect[connect_index_iter[i32]](m32, "index-iter32")
     bench_connect[connect_pointer](mesh, "pointer")
     bench_connect[connect_pointer_iter](mesh, "pointer-iter")
     var nf = mesh.n_faces
     var ne = mesh.n_edges
-    bench_faces[faces_raw[I64]](mesh, "raw", "faces", nf)
-    bench_faces[faces_raw[I32]](m32, "raw32", "faces", nf)
-    bench_faces[faces_index[I64]](mesh, "index", "faces", nf)
-    bench_faces[faces_index[I32]](m32, "index32", "faces", nf)
+    bench_faces[faces_raw[i64]](mesh, "raw", "faces", nf)
+    bench_faces[faces_raw[i32]](m32, "raw32", "faces", nf)
+    bench_faces[faces_index[i64]](mesh, "index", "faces", nf)
+    bench_faces[faces_index[i32]](m32, "index32", "faces", nf)
     bench_faces[faces_pointer](mesh, "pointer", "faces", nf)
-    bench_faces[cotan_raw[I64]](mesh, "raw", "cotan", ne)
-    bench_faces[cotan_raw[I32]](m32, "raw32", "cotan", ne)
-    bench_faces[cotan_index[I64]](mesh, "index", "cotan", ne)
-    bench_faces[cotan_index[I32]](m32, "index32", "cotan", ne)
+    bench_faces[cotan_raw[i64]](mesh, "raw", "cotan", ne)
+    bench_faces[cotan_raw[i32]](m32, "raw32", "cotan", ne)
+    bench_faces[cotan_index[i64]](mesh, "index", "cotan", ne)
+    bench_faces[cotan_index[i32]](m32, "index32", "cotan", ne)
     bench_faces[cotan_pointer](mesh, "pointer", "cotan", ne)
 
 
@@ -826,6 +830,6 @@ def main() raises:
             run(mesh, m32)
             var msm = surface_mesh(mesh)
             var pos = VertexData[Vector3](
-                msm, mesh.positions.copy(), Vector3.zero()
+                msm, List[Vector3](copy=mesh.positions), Vector3.zero()
             )
             bench_mesh(msm, pos)

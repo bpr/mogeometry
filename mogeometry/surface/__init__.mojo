@@ -1,8 +1,11 @@
-"""
-Surfaces (`mogeometry.surface`)
-===============================
-Halfedge meshes, the data stored on their elements, their geometry, and
-the algorithms on them: geometry-central's `surface/`.
+"""Provides halfedge surface meshes, the data stored on their elements,
+their geometry, and the algorithms on them.
+
+This is geometry-central's `surface/` directory, one module per file:
+`ManifoldSurfaceMesh` and its mutations, the cached geometries
+(`VertexPositionGeometry`, `EdgeLengthGeometry`) and the traits they
+conform to, mesh files, and the algorithms that run on a fixed or
+changing mesh.
 """
 
 from mogeometry.surface.barycentric_coordinate_helpers import (
@@ -113,6 +116,8 @@ from mogeometry.surface.exact_geodesics import (
 from mogeometry.surface.exact_polyhedral_geodesics import (
     vertex_geodesic_distance_within_radius,
 )
+from mogeometry.surface.parameterize import parameterize_disk
+from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,
     fmm_distance,

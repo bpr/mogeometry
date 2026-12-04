@@ -7,9 +7,9 @@
 # libstdc++'s std::priority_queue (GPL-3.0 with the GCC Runtime Library
 # Exception), so that ties pop in the same order.
 # ===----------------------------------------------------------------------=== #
-"""
-The fast marching method (`mogeometry.surface.fast_marching_method`)
-====================================================================
+"""Computes geodesic distance on a triangle mesh by the fast marching
+method.
+
 Kimmel and Sethian's fast marching method ("Computing geodesic paths on
 manifolds", 1998) for the geodesic distance on a triangle mesh: a
 front grows from the sources in order of distance, each vertex taking
@@ -18,12 +18,6 @@ the smallest distance a triangle with two settled vertices gives it
 triangle; else along an edge). Unlike the heat method it needs no
 linear solve. Its error shrinks with the mesh size (on a flat grid it
 is an upper bound on the distance, exact along the grid lines).
-
-```mojo
-var d = fmm_distance(geom, [InitialDistance(v)])
-var d2 = fmm_distance(geom, [InitialDistance(a), InitialDistance(b, 0.3)])
-var phi = fmm_distance(geom, [loop], signed=True)  # loop: a closed curve
-```
 
 Sources are surface points (at vertices, on edges, in faces) with
 initial distances (often 0). Unsigned, they are a set of points; signed
@@ -53,14 +47,17 @@ Obtuse triangles get geometry-central's approximation: the smallest of
 the two edge paths and the distance to the opposite edge plus the
 larger of the two settled distances (no unfolding).
 
-Differences from geometry-central: `FMMDistance` is `fmm_distance`; a
-source is an `InitialDistance` (a point and its distance) instead of a
-`std::pair`; `sign` is the keyword `signed`; empty curves are skipped
-(geometry-central's loop over a signed curve's segments underflows).
-Unsigned results are geometry-central's (to rounding: the front is
-libstdc++'s binary heap, so entries of equal priority pop in the same
-order). Signed distance is not, because geometry-central's is wrong
-for most curves (reversing one does not negate the result):
+*Differences from geometry-central:* a source is an `InitialDistance` (a
+point and its distance) instead of a `std::pair`; `sign` is the keyword
+`signed`. Unsigned results are geometry-central's (to rounding: the
+front is libstdc++'s binary heap, so entries of equal priority pop in
+the same order).
+
+*Where geometry-central is wrong:* its loop over a signed curve's
+segments underflows on an empty curve; here empty curves are skipped.
+Its signed distance is wrong for most curves (reversing one does not
+negate the result), so the port's signed distance is not
+geometry-central's:
 
 - Its sides come from the line through each segment (wrong where a
   curve bends inside a face, and swapped at the ends of an edge a
@@ -78,6 +75,14 @@ for most curves (reversing one does not negate the result):
   distance continued across a curve), which where two fronts meet away
   from a curve gives values near zero and wrong signs; here only where
   the update can cross a curve (from a source).
+
+Examples:
+
+```mojo
+var d = fmm_distance(geom, [InitialDistance(v)])
+var d2 = fmm_distance(geom, [InitialDistance(a), InitialDistance(b, 0.3)])
+var phi = fmm_distance(geom, [loop], signed=True)  # loop: a closed curve
+```
 """
 
 from std.math import cos, inf, isfinite, sin, sqrt
@@ -108,7 +113,8 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 struct InitialDistance(ImplicitlyCopyable, Movable):
-    """A source of the fast marching method: a point and its distance."""
+    """Represents a source of the fast marching method: a point and its
+    distance."""
 
     var point: SurfacePoint
     """The point."""
@@ -116,53 +122,49 @@ struct InitialDistance(ImplicitlyCopyable, Movable):
     """The distance there."""
 
     def __init__(out self, point: SurfacePoint, distance: Float64 = 0.0):
-        """A source at a surface point.
+        """Makes a source at a surface point.
 
         Args:
             point: The point.
-            distance: The distance there.
+            distance: The distance there (defaults to 0).
         """
         self.point = point
         self.distance = distance
 
     def __init__(out self, v: Vertex, distance: Float64 = 0.0):
-        """A source at a vertex.
+        """Makes a source at a vertex.
 
         Args:
             v: The vertex.
-            distance: The distance there.
+            distance: The distance there (defaults to 0).
         """
         self.point = SurfacePoint(v)
         self.distance = distance
 
 
-def fmm_distance[
-    G: IntrinsicGeometry
-](
-    mut geom: G,
+def fmm_distance(
+    mut geom: Some[IntrinsicGeometry],
     curves: List[List[InitialDistance]],
     *,
     signed: Bool = False,
 ) raises -> VertexData[Float64]:
-    """The geodesic distance from sources, by the fast marching method.
-
-    Parameters:
-        G: The geometry type.
+    """Returns the geodesic distance from sources, by the fast marching
+    method.
 
     Args:
         geom: The geometry of a triangle mesh.
         curves: The sources, in lists: each a set of points (unsigned)
             or a curve (signed: consecutive points share a face).
         signed: Whether the distance is signed across the curves
-            (positive on their right; closed curves).
+            (positive on their right; closed curves; defaults to False).
 
     Returns:
         The distance at each vertex (infinite where the front does not
         reach: components without a source).
 
     Raises:
-        If a face is not a triangle, or (signed) consecutive points of
-        a curve share no face.
+        Error: If a face is not a triangle, or (signed) consecutive points
+            of a curve share no face.
     """
     comptime Q = Quantity
     geom.require[Q.EDGE_LENGTHS]()
@@ -175,37 +177,32 @@ def fmm_distance[
     return out^
 
 
-def fmm_distance[
-    G: IntrinsicGeometry
-](
-    mut geom: G,
+def fmm_distance(
+    mut geom: Some[IntrinsicGeometry],
     sources: List[InitialDistance],
     *,
     signed: Bool = False,
 ) raises -> VertexData[Float64]:
-    """The geodesic distance from sources, by the fast marching method:
-    one set of points, or one curve.
-
-    Parameters:
-        G: The geometry type.
+    """Returns the geodesic distance from sources, by the fast marching
+    method: one set of points, or one curve.
 
     Args:
         geom: The geometry of a triangle mesh.
         sources: The sources (signed: a curve, consecutive points
             sharing a face).
         signed: Whether the distance is signed across the curve
-            (positive on its right; a closed curve).
+            (positive on its right; a closed curve; defaults to False).
 
     Returns:
         The distance at each vertex (infinite where the front does not
         reach).
 
     Raises:
-        If a face is not a triangle, or (signed) consecutive points
-        share no face.
+        Error: If a face is not a triangle, or (signed) consecutive points
+            share no face.
     """
     var curves = List[List[InitialDistance]]()
-    curves.append(sources.copy())
+    curves.append(List[InitialDistance](copy=sources))
     return fmm_distance(geom, curves, signed=signed)
 
 
@@ -215,13 +212,14 @@ def fmm_distance[
 
 
 def _min(x: Float64, y: Float64) -> Float64:
-    """`std::min`: `x` unless `y` is less (so NaN in `y` loses)."""
+    """Returns `x` unless `y` is less, as `std::min` (so NaN in `y`
+    loses)."""
     return y if y < x else x
 
 
 def _nearest(x: Float64, y: Float64, sign: Int) -> Float64:
-    """The one nearer the curve: `std::min` on the positive side (as
-    geometry-central), the larger on the negative side."""
+    """Returns the one nearer the curve: `std::min` on the positive side
+    (as geometry-central), the larger on the negative side."""
     if sign < 0:
         return -_min(-x, -y)
     return _min(x, y)
@@ -235,15 +233,17 @@ def _eikonal_distance(
     d_b: Float64,
     sign: Int,
 ) -> Float64:
-    """The distance at a triangle's third vertex `C` from settled
-    vertices `A` (at `d_a`) and `B` (at `d_b`): `a = |BC|`, `b = |AC|`,
-    `theta` the angle at `C` (geometry-central's
-    `eikonalDistanceSubroutine`, with its names). On the negative side
-    (`sign` -1) values fall away from the curve, so the wave arrives
-    from inside the triangle if `-u < -t`, and the nearest of the
-    fallbacks is the largest; geometry-central tests `u < -t` and takes
-    the smallest there, so its negative side was not the mirror of its
-    positive side. Here `f(-dA, -dB, -1) = -f(dA, dB, 1)`."""
+    """Returns the distance at a triangle's third vertex `C` from settled
+    vertices `A` (at `d_a`) and `B` (at `d_b`).
+
+    `a = |BC|`, `b = |AC|`, and `theta` is the angle at `C`
+    (geometry-central's `eikonal_distance_subroutine`, with its names).
+    On the negative side (`sign` -1) values fall away from the curve, so
+    the wave arrives from inside the triangle if `-u < -t`, and the
+    nearest of the fallbacks is the largest; geometry-central tests
+    `u < -t` and takes the smallest there, so its negative side was not
+    the mirror of its positive side. Here
+    `f(-d_a, -d_b, -1) = -f(d_a, d_b, 1)`."""
     var s = Float64(sign)
     if theta <= PI / 2.0:
         var u = d_b - d_a
@@ -264,7 +264,7 @@ def _eikonal_distance(
         if su < s * t and a * c_theta < y and y < a / c_theta:
             return d_a + t
         return _nearest(b * s + d_a, a * s + d_b, sign)
-    # obtuse at C: every point of AB is within max(dA, dB), so C is within
+    # obtuse at C: every point of AB is within max(d_a, d_b), so C is within
     # that plus its altitude over AB
     var max_dist = max(s * d_a, s * d_b)
     var c = sqrt(a * a + b * b - 2 * a * b * cos(theta))
@@ -283,14 +283,20 @@ def _eikonal_distance(
 
 @fieldwise_init
 struct _Entry(ImplicitlyCopyable, Movable):
+    """Holds an entry of the front."""
+
     var dist: Float64
+    """The vertex's distance when the entry was pushed."""
     var v: Vertex
+    """The vertex."""
     var label: Int
+    """The label of the source it was reached from."""
 
 
 def _below(left: _Entry, right: _Entry, signs: VertexData[Int]) -> Bool:
-    """Whether `left` pops after `right`: by distance from the sources
-    (the signed distance times its sign), on ties positive first.
+    """Returns whether `left` pops after `right`: by distance from the
+    sources (the signed distance times its sign), on ties positive first.
+
     geometry-central pops every positive entry before any negative one
     (it expects signs to differ only across an edge of the curve), which
     settles one side wholesale before the other, out of order (wrong
@@ -308,33 +314,42 @@ def _below(left: _Entry, right: _Entry, signs: VertexData[Int]) -> Bool:
 
 
 struct _Front(Movable, Sized):
-    """`std::priority_queue<Entry, std::vector<Entry>, cmp>`: the same
-    sift-up and sift-down as libstdc++'s `push_heap` and `pop_heap`."""
+    """Represents the front as libstdc++'s
+    `std::priority_queue<Entry, std::vector<Entry>, cmp>`.
+
+    It has the same sift-up and sift-down as libstdc++'s `push_heap` and
+    `pop_heap`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var heap: List[_Entry]
+    """The binary heap."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
 
     def __init__(out self):
+        """Makes an empty front."""
         self.heap = List[_Entry]()
 
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
+
     def __len__(self) -> Int:
+        """Returns the number of entries."""
         return len(self.heap)
 
-    def _sift_up(
-        mut self,
-        var hole: Int,
-        top: Int,
-        value: _Entry,
-        signs: VertexData[Int],
-    ):
-        """libstdc++'s `__push_heap`."""
-        var parent = (hole - 1) // 2
-        while hole > top and _below(self.heap[parent], value, signs):
-            self.heap[hole] = self.heap[parent]
-            hole = parent
-            parent = (hole - 1) // 2
-        self.heap[hole] = value
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
 
     def push(mut self, e: _Entry, signs: VertexData[Int]):
+        """Pushes an entry."""
         self.heap.append(e)
         self._sift_up(len(self.heap) - 1, 0, e, signs)
 
@@ -364,6 +379,25 @@ struct _Front(Movable, Sized):
         _ = self.heap.pop()
         return top
 
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _sift_up(
+        mut self,
+        var hole: Int,
+        top: Int,
+        value: _Entry,
+        signs: VertexData[Int],
+    ):
+        """Moves `value` up from `hole`, as libstdc++'s `__push_heap`."""
+        var parent = (hole - 1) // 2
+        while hole > top and _below(self.heap[parent], value, signs):
+            self.heap[hole] = self.heap[parent]
+            hole = parent
+            parent = (hole - 1) // 2
+        self.heap[hole] = value
+
 
 # ===----------------------------------------------------------------------=== #
 # The method
@@ -371,16 +405,35 @@ struct _Front(Movable, Sized):
 
 
 struct _State(Movable):
+    """Holds the state of the method."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
     var distances: VertexData[Float64]
+    """The distance found so far at each vertex."""
     var signs: VertexData[Int]
+    """The side of each vertex: -1, 0 (not yet known), or 1."""
     var finalized: VertexData[Bool]
+    """Whether each vertex is settled."""
     var is_source: VertexData[Bool]
+    """Whether each vertex is a vertex of a source's element."""
     var source_labels: VertexData[Int]
+    """The label each vertex's distance came from."""
     var is_source_base_edge: EdgeData[Bool]
+    """Whether each edge is an edge of a source's element or of a curve."""
     var source_base_labels: EdgeData[Int]
+    """The first label of each such edge."""
     var front: _Front
+    """The front."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
 
     def __init__(out self, mesh: ManifoldSurfaceMesh):
+        """Makes the state: every distance infinite, every sign 1."""
         self.distances = VertexData[Float64](mesh, inf[DType.float64]())
         self.signs = VertexData[Int](mesh, 1)
         self.finalized = VertexData[Bool](mesh, False)
@@ -390,12 +443,18 @@ struct _State(Movable):
         self.source_base_labels = EdgeData[Int](mesh, -1)
         self.front = _Front()
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def into_distances(deinit self) -> VertexData[Float64]:
+        """Returns the distances, consuming the state."""
         return self.distances^
 
     def same_side(self, u: Vertex, v: Vertex) -> Bool:
-        """Whether an update may pass from `u` to `v`: they are on the
-        same side, or `u` is a source (on the curves or next to them).
+        """Returns whether an update may pass from `u` to `v`: they are on
+        the same side, or `u` is a source (on the curves or next to them).
+
         Away from the curves vertices of opposite signs are where the two
         fronts meet (around a curve that does not separate the surface),
         and geometry-central's update across a curve (`d_u - l`, the
@@ -406,6 +465,8 @@ struct _State(Movable):
         return self.signs[u] == self.signs[v] or self.is_source[u]
 
     def improves(self, v: Vertex, candidate: Float64) -> Bool:
+        """Returns whether `candidate` is nearer the sources than `v`'s
+        distance so far."""
         if not isfinite(candidate):
             return False
         var d = self.distances[v]
@@ -417,6 +478,7 @@ struct _State(Movable):
         return Float64(s) * candidate < Float64(s) * d
 
     def add_candidate(mut self, v: Vertex, candidate: Float64, label: Int):
+        """Records and pushes `candidate` if it improves `v`'s distance."""
         if not self.improves(v, candidate):
             return
         self.distances[v] = candidate
@@ -424,6 +486,7 @@ struct _State(Movable):
         self.front.push(_Entry(candidate, v, label), self.signs)
 
     def mark_source_base_edge(mut self, e: Edge, label: Int):
+        """Marks an edge as a source's, keeping its first label."""
         self.is_source_base_edge[e] = True
         if self.source_base_labels[e] == -1:
             self.source_base_labels[e] = label
@@ -436,20 +499,24 @@ struct _State(Movable):
 
 @fieldwise_init
 struct _SegmentFaces(ImplicitlyCopyable, Movable):
-    """The faces a segment of a curve lies in: one for a segment through
-    a face, those beside its edge (one on the boundary) for a segment
-    along an edge."""
+    """Holds the faces a segment of a curve lies in: one for a segment
+    through a face, those beside its edge (one on the boundary) for a
+    segment along an edge."""
 
     var f0: Face
+    """The first face."""
     var f1: Face
+    """The second face, or the null face."""
 
     def has(self, f: Face) -> Bool:
+        """Returns whether the segment lies in `f`."""
         return f == self.f0 or f == self.f1
 
 
 def _segment_faces(
     mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
 ) raises -> _SegmentFaces:
+    """Returns the faces the segment from `a` to `b` lies in."""
     var e = shared_edge(mesh, a, b)
     if e != Edge():
         var f0 = Face()
@@ -470,18 +537,18 @@ def _segment_faces(
 
 
 def _in_sweep(a: Float64, b: Float64, x: Float64) -> Bool:
-    """Whether `x` is strictly inside the counterclockwise sweep from `a`
-    to `b` (positions around a circle, or along a fan that does not
-    close: then a sweep with `a > b` is the two ends)."""
+    """Returns whether `x` is strictly inside the counterclockwise sweep
+    from `a` to `b` (positions around a circle, or along a fan that does
+    not close: then a sweep with `a > b` is the two ends)."""
     if a < b:
         return a < x and x < b
     return x > a or x < b
 
 
 def _perimeter(c: Vector3) -> Float64:
-    """Where a point of a triangle is on its boundary, going around from
-    its first vertex (at 0) through the second (1) and the third (2); -1
-    inside."""
+    """Returns where a point of a triangle is on its boundary, going around
+    from its first vertex (at 0) through the second (1) and the third
+    (2); -1 inside."""
     if c.z == 0:
         return c.y
     if c.x == 0:
@@ -492,17 +559,19 @@ def _perimeter(c: Vector3) -> Float64:
 
 
 def _cross(a: Vector3, b: Vector3, p: Vector3) -> Float64:
-    """Positive if `p` is left of the line from `a` to `b` (barycentric
-    coordinates in one triangle: an affine map that keeps orientation
-    takes them to the plane, so the sign is the layout's)."""
+    """Returns a value positive if `p` is left of the line from `a` to `b`
+    (barycentric coordinates in one triangle: an affine map that keeps
+    orientation takes them to the plane, so the sign is the layout's)."""
     return (b.y - a.y) * (p.z - a.z) - (b.z - a.z) * (p.y - a.y)
 
 
 def _set_side(mut st: _State, v: Vertex, left: Bool):
+    """Sets a vertex's sign: -1 on the left, 1 on the right."""
     st.signs[v] = -1 if left else 1
 
 
 def _corner_vertices(mesh: ManifoldSurfaceMesh, f: Face) -> List[Vertex]:
+    """Returns a face's vertices, from its halfedge's tail."""
     var out = List[Vertex]()
     for he in mesh.adjacent_halfedges(f):
         out.append(mesh.vertex(he))
@@ -516,7 +585,7 @@ def _face_sides(
     closed: Bool,
     mut st: _State,
 ) raises:
-    """In each face the curve passes through, the side of each of its
+    """Sets, in each face the curve passes through, the side of each of its
     vertices off the curve, from each piece of the curve in the face (a
     run of consecutive segments in it). A piece from boundary point `E`
     to boundary point `X` cuts the face in two: the vertices met going
@@ -588,7 +657,7 @@ def _face_sides(
 
 
 def _fan(mesh: ManifoldSurfaceMesh, v: Vertex) -> List[Halfedge]:
-    """The halfedges out of `v` counterclockwise; at a boundary vertex
+    """Returns the halfedges out of `v` counterclockwise; at a boundary vertex
     from the boundary edge with the face on its left to the other one
     (its last halfedge is outside the mesh)."""
     var start = mesh.halfedge(v)
@@ -615,7 +684,7 @@ def _direction(
     p: SurfacePoint,
     seg: _SegmentFaces,
 ) raises -> Float64:
-    """The direction from the fan's vertex to `p` (along a segment in
+    """Returns the direction from the fan's vertex to `p` (along a segment in
     `seg`'s faces) as a position in the fan: `k` along its `k`-th
     halfedge, `k + t` between the `k`-th and the next (the order of rays
     in a corner is affine, so barycentric coordinates give it); -1 if
@@ -645,8 +714,8 @@ def _fan_sides(
     closed: Bool,
     mut st: _State,
 ) raises:
-    """Around each vertex of the curve (not an open curve's ends), the
-    side of each neighbor: left if it is in the counterclockwise sweep
+    """Sets, around each vertex of the curve (not an open curve's ends),
+    the side of each neighbor: left if it is in the counterclockwise sweep
     from the curve's way out to its way back in."""
     var n = len(nodes)
     for i in range(n):
@@ -676,7 +745,7 @@ def _init_signs(
     mut st: _State,
     mut next_label: Int,
 ) raises:
-    """The side of every vertex next to the curves (in a face a curve
+    """Sets the side of every vertex next to the curves (in a face a curve
     passes through, or a neighbor of a curve's vertex): -1 on the left,
     +1 on the right; the curves' own vertices +1. The front carries the
     sides on from there, never across a curve, since a vertex it reaches
@@ -722,8 +791,8 @@ def _init_distances(
     mut st: _State,
     mut next_label: Int,
 ):
-    """Each source's distances to the vertices of its element, under one
-    new label per source."""
+    """Adds each source's distances to the vertices of its element, under
+    one new label per source."""
     for curve in curves:
         for x in curve:
             ref p = x.point
@@ -820,7 +889,7 @@ def _update_across(
     corner_he: Halfedge,
     label: Int,
 ):
-    """The eikonal update of a triangle's third vertex (the tail of
+    """Makes the eikonal update of a triangle's third vertex (the tail of
     `corner_he`) from `curr_v` and its settled neighbor `neigh`."""
     var new_vert = mesh.vertex(corner_he)
     if st.finalized[new_vert] or st.is_source[new_vert]:
@@ -854,6 +923,7 @@ def _fmm(
     curves: List[List[InitialDistance]],
     signed: Bool,
 ) raises -> VertexData[Float64]:
+    """Runs the method on a mesh's edge lengths and corner angles."""
     if not mesh.is_triangular():
         raise Error("fmm_distance: the mesh must be a triangle mesh")
     var st = _State(mesh)

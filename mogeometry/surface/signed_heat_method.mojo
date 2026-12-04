@@ -5,21 +5,16 @@
 # 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-The signed heat method (`mogeometry.surface.signed_heat_method`)
-================================================================
-Feng and Crane's signed heat method ("A Heat Method for Generalized
-Signed Distance", 2024): the signed distance to curves on a surface
-(positive on their left, negative on their right), and the unsigned
-distance to curves and points, by diffusing the curves' normals as
-tangent vectors for a short time, normalizing them, and integrating.
+"""Computes the signed and unsigned geodesic distance to curves and
+points by the signed heat method.
 
-```mojo
-var solver = SignedHeatSolver(geom)
-var loop: List[SurfacePoint] = [SurfacePoint(a), SurfacePoint(b), ...]
-var phi = solver.compute_distance(geom, [Curve(loop^)])
-var d = solver.compute_distance(geom, [SurfacePoint(v)])  # unsigned
-```
+The method is Feng and Crane's ("A Heat Method for Generalized Signed
+Distance", 2024): the signed distance to curves on a surface (positive
+on their left, negative on their right), and the unsigned distance to
+curves and points, by diffusing the curves' normals as tangent vectors
+for a short time, normalizing them, and integrating. A
+`SignedHeatSolver` answers the queries; `SignedHeatOptions` says how it
+integrates, and `Curve` holds a source curve.
 
 The normals live on edges (Crouzeix-Raviart vectors, one complex number
 per edge midpoint) and diffuse under `M + t L` for the Crouzeix-Raviart
@@ -48,20 +43,29 @@ faces; consecutive nodes in one face); a curve whose consecutive nodes
 share no face is split there. Unsigned curves run along edges (vertex
 nodes); point sources are vertices.
 
-Differences from geometry-central: queries take the geometry the solver
-was built from (as the other solvers'; AGENTS.md, Architecture). Where
-geometry-central's systems are singular (the Laplacian's constant
+*Differences from geometry-central:* queries take the geometry the
+solver was built from (as the other solvers'; AGENTS.md, Architecture).
+Where geometry-central's systems are singular (the Laplacian's constant
 null space: the plain Poisson solve, the level-set solves, a component
 with no source vertex), it hands them to a factorization whose last
 pivot is roundoff; here one vertex per component (per group of
 components the constraints tie together) is held at zero after the
 right-hand side is projected onto the range, which changes only a
-constant that the final shift removes. Raises instead of undefined
-behavior: no sources, a curve of fewer than two nodes, consecutive
-nodes that coincide, an unsigned curve's nodes not joined by edges or
-its endpoint on the boundary (or an edge of it on the boundary: its
-boundary side is skipped), point sources on edges or in faces (as
-geometry-central), and curves with no segment in a face.
+constant that the final shift removes. These raise instead of giving
+undefined behavior: no sources, a curve of fewer than two nodes,
+consecutive nodes that coincide, an unsigned curve's nodes not joined
+by edges or its endpoint on the boundary (or an edge of it on the
+boundary: its boundary side is skipped), point sources on edges or in
+faces (as geometry-central), and curves with no segment in a face.
+
+Examples:
+
+```mojo
+var solver = SignedHeatSolver(geom)
+var loop: List[SurfacePoint] = [SurfacePoint(a), SurfacePoint(b), ...]
+var phi = solver.compute_distance(geom, [Curve(loop^)])  # signed
+var d = solver.compute_distance(geom, [SurfacePoint(v)])  # unsigned
+```
 """
 
 from std.math import hypot
@@ -111,9 +115,11 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 struct LevelSetConstraint(Equatable, ImplicitlyCopyable, Writable):
-    """Which level sets of the distance the sources are held to."""
+    """Selects the level sets of the distance the sources are held to."""
 
-    var _code: UInt8
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
 
     comptime NONE = LevelSetConstraint(0)
     """No constraint: a plain Poisson solve."""
@@ -122,16 +128,32 @@ struct LevelSetConstraint(Equatable, ImplicitlyCopyable, Writable):
     comptime MULTIPLE = LevelSetConstraint(2)
     """Each curve on a level set of its own."""
 
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _code: UInt8
+    """The constraint's code: 0, 1, or 2."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, code: UInt8):
-        """A constraint from its code; use the named members instead.
+        """Creates a constraint from its code; use the named members
+        instead.
 
         Args:
             code: 0, 1, or 2.
         """
         self._code = code
 
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
     def __eq__(self, other: Self) -> Bool:
-        """Whether two constraints are the same.
+        """Returns whether two constraints are the same.
 
         Args:
             other: The other constraint.
@@ -140,6 +162,10 @@ struct LevelSetConstraint(Equatable, ImplicitlyCopyable, Writable):
             True if they are equal.
         """
         return self._code == other._code
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the constraint's name.
@@ -156,11 +182,12 @@ struct LevelSetConstraint(Equatable, ImplicitlyCopyable, Writable):
 
 
 struct SignedHeatOptions(ImplicitlyCopyable, Movable):
-    """How `SignedHeatSolver.compute_distance` integrates (geometry-central's
-    `SignedHeatOptions`)."""
+    """Holds how `SignedHeatSolver.compute_distance()` integrates
+    (geometry-central's `SignedHeatOptions`)."""
 
     var preserve_source_normals: Bool
-    """Constrain the diffused field to stay normal to the curves."""
+    """Whether to constrain the diffused field to stay normal to the
+    curves."""
     var level_set_constraint: LevelSetConstraint
     """Which level sets the sources are held to."""
     var soft_level_set_weight: Float64
@@ -174,14 +201,15 @@ struct SignedHeatOptions(ImplicitlyCopyable, Movable):
         level_set_constraint: LevelSetConstraint = LevelSetConstraint.ZERO_SET,
         soft_level_set_weight: Float64 = -1.0,
     ):
-        """The options (geometry-central's defaults by default).
+        """Creates the options (geometry-central's defaults by default).
 
         Args:
-            preserve_source_normals: Keep the field normal to the curves.
+            preserve_source_normals: Whether to keep the field normal to
+                the curves (defaults to False).
             level_set_constraint: Which level sets the sources are held
-                to.
+                to (defaults to `ZERO_SET`).
             soft_level_set_weight: A penalty weight for the constraints,
-                or negative for exact constraints.
+                or negative for exact constraints (defaults to -1).
         """
         self.preserve_source_normals = preserve_source_normals
         self.level_set_constraint = level_set_constraint
@@ -189,8 +217,11 @@ struct SignedHeatOptions(ImplicitlyCopyable, Movable):
 
 
 struct Curve(Copyable, Movable):
-    """A curve on the surface: a polyline of points (geometry-central's
-    `Curve`). Closed if its last node is its first."""
+    """Represents a curve on the surface: a polyline of points
+    (geometry-central's `Curve`).
+
+    The curve is closed if its last node is its first.
+    """
 
     var nodes: List[SurfacePoint]
     """The nodes; consecutive nodes share a face (signed curves) or an
@@ -202,11 +233,12 @@ struct Curve(Copyable, Movable):
     def __init__(
         out self, var nodes: List[SurfacePoint], is_signed: Bool = True
     ):
-        """A curve.
+        """Creates a curve.
 
         Args:
             nodes: The nodes.
-            is_signed: Whether the distance is signed across it.
+            is_signed: Whether the distance is signed across it (defaults
+                to True).
         """
         self.nodes = nodes^
         self.is_signed = is_signed
@@ -220,7 +252,8 @@ struct Curve(Copyable, Movable):
 def _halfedge_between(
     mesh: ManifoldSurfaceMesh, a: Vertex, b: Vertex
 ) raises -> Halfedge:
-    """The halfedge from `a` to `b`."""
+    """Returns the halfedge from `a` to `b`, raising if there is
+    none."""
     for he in mesh.outgoing_halfedges(a):
         if mesh.tip_vertex(he) == b:
             return he
@@ -238,6 +271,7 @@ def _halfedge_between(
 def _segment(
     mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
 ) raises -> BarycentricVector:
+    """Returns the vector from `a` to `b`, raising if they coincide."""
     if a == b:
         raise Error(
             String("SignedHeatSolver: consecutive nodes coincide at ", a)
@@ -248,7 +282,8 @@ def _segment(
 def _mid_segment_point(
     mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
 ) raises -> SurfacePoint:
-    """The midpoint of a segment, as a point in a face it lies in."""
+    """Returns the midpoint of a segment, as a point in a face it lies
+    in."""
     var f = shared_face(mesh, a, b)
     var ca = a.in_face(mesh, f).face_coords
     var cb = b.in_face(mesh, f).face_coords
@@ -258,9 +293,9 @@ def _mid_segment_point(
 def _scalar_crouzeix_raviart(
     mesh: ManifoldSurfaceMesh, p: SurfacePoint, e: Edge
 ) raises -> Float64:
-    """The value at `p` of the Crouzeix-Raviart basis function of `e` (1
-    at its midpoint, -1 at the opposite vertex), or 0 if `p` is not in a
-    face of `e`."""
+    """Returns the value at `p` of the Crouzeix-Raviart basis function of
+    `e` (1 at its midpoint, -1 at the opposite vertex), or 0 if `p` is not
+    in a face of `e`."""
     comptime T = SurfacePointType
     if p.type == T.VERTEX:
         var found = False
@@ -318,20 +353,24 @@ def _put(
     j: Int,
     v: Float64,
 ):
+    """Appends the entry `v` at `(i, j)` to triplet lists."""
     rows.append(i)
     cols.append(j)
     vals.append(v)
 
 
 def _sign(b: Bool) -> Float64:
+    """Returns 1 for true, -1 for false."""
     return 1.0 if b else -1.0
 
 
 def _add(mut x: List[Vector2], i: Int, z: Vector2):
+    """Adds `z` to `x[i]`."""
     x[i] = x[i] + z
 
 
 comptime _IM = Vector2(0.0, 1.0)
+"""The imaginary unit, as a complex number."""
 
 
 # ===----------------------------------------------------------------------=== #
@@ -340,21 +379,39 @@ comptime _IM = Vector2(0.0, 1.0)
 
 
 struct _Constraints(Movable):
-    """The rows of a sparse constraint matrix `A` (`A phi = 0`), as
+    """Holds the rows of a sparse constraint matrix `A` (`A phi = 0`), as
     triplets, by dense vertex index."""
 
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
     var rows: List[Int]
+    """The row of each entry."""
     var cols: List[Int]
+    """The column (a dense vertex index) of each entry."""
     var vals: List[Float64]
+    """The value of each entry."""
     var m: Int
+    """The number of rows."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
 
     def __init__(out self):
+        """Creates an empty constraint matrix."""
         self.rows = List[Int]()
         self.cols = List[Int]()
         self.vals = List[Float64]()
         self.m = 0
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def add(mut self, r: Int, c: Int, v: Float64):
+        """Appends the entry `v` at row `r`, column `c`."""
         self.rows.append(r)
         self.cols.append(c)
         self.vals.append(v)
@@ -363,8 +420,8 @@ struct _Constraints(Movable):
 def _groups(
     mesh: ManifoldSurfaceMesh, index: VertexData[Int], a: _Constraints
 ) raises -> List[Int]:
-    """The group of each vertex: the connected components, merged where a
-    constraint ties them together."""
+    """Returns the group of each vertex: the connected components,
+    merged where a constraint ties them together."""
     var n = mesh.n_vertices()
     var sets = DisjointSets(n)
     for e in mesh.edges():
@@ -392,9 +449,9 @@ def _groups(
 def _ground(
     group: List[Int], b: RealArray
 ) raises -> Tuple[List[Bool], RealArray]:
-    """The grounded vertex of each group (its first) and `b` projected
-    onto the Laplacian's range (its mean removed per group), zero at the
-    grounded vertices."""
+    """Returns the grounded vertex of each group (its first) and `b`
+    projected onto the Laplacian's range (its mean removed per group),
+    zero at the grounded vertices."""
     var n = len(group)
     var n_groups = 0
     for g in group:
@@ -425,9 +482,9 @@ def _solve_with_constraints(
     a: _Constraints,
     soft_weight: Float64,
 ) raises -> RealArray:
-    """`L phi = rhs` with `A phi = 0` (a saddle system, `SparseLU`) or,
-    for `soft_weight >= 0`, `(L + w A^T A) phi = rhs` (Cholesky), with one
-    vertex per group grounded."""
+    """Solves `L phi = rhs` with `A phi = 0` (a saddle system,
+    `SparseLU`) or, for `soft_weight >= 0`, `(L + w A^T A) phi = rhs`
+    (Cholesky), with one vertex per group grounded."""
     var n = mesh.n_vertices()
     var group = _groups(mesh, index, a)
     var gb = _ground(group, rhs)
@@ -497,8 +554,8 @@ def _node_entries(
     mut a: _Constraints,
     r: Int,
 ):
-    """`scale` times the interpolation weights of `p` at its vertices,
-    in row `r`."""
+    """Adds `scale` times the interpolation weights of `p` at its
+    vertices, in row `r`."""
     if p.type == SurfacePointType.VERTEX:
         a.add(r, index[p.vertex], scale)
     elif p.type == SurfacePointType.EDGE:
@@ -516,8 +573,9 @@ def _level_set_constraints(
     index: VertexData[Int],
     curves: List[Curve],
 ) -> _Constraints:
-    """One row per node after each curve's first (its last too, if the
-    curve is closed): the distance there equals the distance at the
+    """Returns the level-set constraints of curves: one row per node
+    after each curve's first (and, if the curve is closed, before its
+    last), saying that the distance there equals the distance at the
     first node."""
     var a = _Constraints()
     for curve in curves:
@@ -539,9 +597,15 @@ def _level_set_constraints(
 
 
 struct SignedHeatSolver(Movable):
-    """Signed and unsigned distance to curves and points by the signed
-    heat method, with its systems factored on first use and kept for
-    repeated queries: geometry-central's `SignedHeatSolver`."""
+    """Computes the signed and unsigned distance to curves and points by
+    the signed heat method (geometry-central's `SignedHeatSolver`).
+
+    Its systems are factored on first use and kept for repeated queries.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var short_time: Float64
     """The time heat flows for: the time coefficient times the square of
@@ -549,7 +613,9 @@ struct SignedHeatSolver(Movable):
     var mean_node_distance: Float64
     """Half the mean edge length."""
     var _n_vertices: Int
+    """The mesh's vertex count, to check the geometry given."""
     var _n_edges: Int
+    """The mesh's edge count, to check the geometry given."""
     var _mass: CSRMatrix
     """The Crouzeix-Raviart mass matrix."""
     var _double_mass: List[Float64]
@@ -560,26 +626,32 @@ struct SignedHeatSolver(Movable):
     layout (parallel parts, then perpendicular), for
     `preserve_source_normals`."""
     var _vector_heat: Optional[CholeskyOrLU]
+    """The vector heat system `M + t L`, factored on first use."""
     var _poisson: Optional[_Poisson]
+    """The grounded cotan Laplacian, factored on first use, for
+    `LevelSetConstraint.NONE`."""
     var _halfedge_vectors_in_vertex: Optional[HalfedgeData[Vector2]]
+    """Each halfedge in its tail vertex's tangent basis, computed on first
+    use, for unsigned curves."""
 
-    def __init__[
-        G: IntrinsicGeometry
-    ](out self, mut geom: G, t_coef: Float64 = 1.0) raises:
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(
+        out self, mut geom: Some[IntrinsicGeometry], t_coef: Float64 = 1.0
+    ) raises:
         """Prepares the solver; the systems are built when first needed.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry of a triangle mesh (its quantities are
                 required and unrequired; the solver keeps no reference).
             t_coef: The time step, as a multiple of the squared mean
                 distance between edge midpoints (half the mean edge
-                length).
+                length; defaults to 1).
 
         Raises:
-            If a face is not a triangle.
+            Error: If a face is not a triangle.
         """
         comptime Q = Quantity
         geom.require[Q.EDGE_LENGTHS]()
@@ -597,7 +669,7 @@ struct SignedHeatSolver(Movable):
         )
         self._n_vertices = mesh.n_vertices()
         self._n_edges = mesh.n_edges()
-        self._mass = geom.crouzeix_raviart_mass_matrix().copy()
+        self._mass = CSRMatrix(copy=geom.crouzeix_raviart_mass_matrix())
         self._double_mass = List[Float64](length=self._n_edges, fill=0.0)
         for e in mesh.edges():
             var area = 0.0
@@ -613,50 +685,46 @@ struct SignedHeatSolver(Movable):
         geom.unrequire[Q.EDGE_INDICES]()
         geom.unrequire[Q.FACE_AREAS]()
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def set_diffusion_time_coefficient(mut self, t_coef: Float64 = 1.0):
         """Changes the time step; the vector heat system is refactored on
         the next query.
 
         Args:
             t_coef: The time step, as a multiple of the squared mean
-                distance between edge midpoints.
+                distance between edge midpoints (defaults to 1).
         """
         self.short_time = (
             t_coef * self.mean_node_distance * self.mean_node_distance
         )
         self._vector_heat = None
 
-    # ===------------------------------------------------------------------=== #
-    # Queries
-    # ===------------------------------------------------------------------=== #
-
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](
+    def compute_distance(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         curves: List[Curve],
         points: List[SurfacePoint],
         options: SignedHeatOptions = SignedHeatOptions(),
     ) raises -> VertexData[Float64]:
-        """The distance to curves and points: signed across the signed
-        curves (positive on their left), unsigned elsewhere.
-
-        Parameters:
-            G: The geometry type.
+        """Returns the distance to curves and points: signed across the
+        signed curves (positive on their left), unsigned elsewhere.
 
         Args:
             geom: The geometry the solver was built from.
             curves: The curves.
             points: The point sources (vertices).
-            options: How to integrate.
+            options: How to integrate (defaults to geometry-central's
+                defaults).
 
         Returns:
             The distance at each vertex, shifted to mean zero along the
             curves (with no curves: minimum zero).
 
         Raises:
-            If there are no sources, the geometry has another number of
+            Error: If there are no sources, the geometry has another number of
             vertices or edges, or a source is malformed (see the module
             doc string).
         """
@@ -671,66 +739,60 @@ struct SignedHeatSolver(Movable):
             geom, xt, processed, points, options
         )
 
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](
+    def compute_distance(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         curves: List[Curve],
         options: SignedHeatOptions = SignedHeatOptions(),
     ) raises -> VertexData[Float64]:
-        """The distance to curves.
-
-        Parameters:
-            G: The geometry type.
+        """Returns the distance to curves.
 
         Args:
             geom: The geometry the solver was built from.
             curves: The curves.
-            options: How to integrate.
+            options: How to integrate (defaults to geometry-central's
+                defaults).
 
         Returns:
             The distance at each vertex, shifted to mean zero along the
             curves.
 
         Raises:
-            As the general `compute_distance`.
+            Error: In the cases the general `compute_distance()` raises.
         """
         return self.compute_distance(
             geom, curves, List[SurfacePoint](), options
         )
 
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](
+    def compute_distance(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         points: List[SurfacePoint],
         options: SignedHeatOptions = SignedHeatOptions(),
     ) raises -> VertexData[Float64]:
-        """The unsigned distance to points.
-
-        Parameters:
-            G: The geometry type.
+        """Returns the unsigned distance to points.
 
         Args:
             geom: The geometry the solver was built from.
             points: The point sources (vertices).
-            options: How to integrate.
+            options: How to integrate (defaults to geometry-central's
+                defaults).
 
         Returns:
             The distance at each vertex, shifted to minimum zero.
 
         Raises:
-            As the general `compute_distance`.
+            Error: In the cases the general `compute_distance()` raises.
         """
         return self.compute_distance(geom, List[Curve](), points, options)
 
     # ===------------------------------------------------------------------=== #
-    # Steps
+    # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check[G: IntrinsicGeometry](self, mut geom: G) raises:
+    def _check(self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Raises unless `geom` has the vertex and edge counts of the
+        geometry the solver was built from."""
         ref mesh = geom.mesh()
         if (
             mesh.n_vertices() != self._n_vertices
@@ -752,7 +814,8 @@ struct SignedHeatSolver(Movable):
     def _preprocess_curves(
         self, mesh: ManifoldSurfaceMesh, curves: List[Curve]
     ) raises -> List[Curve]:
-        """The curves split wherever consecutive nodes share no face."""
+        """Returns the curves split wherever consecutive nodes share no
+        face."""
         var out = List[Curve]()
         for curve in curves:
             var n = len(curve.nodes)
@@ -775,7 +838,9 @@ struct SignedHeatSolver(Movable):
             out.append(Curve(nodes^, curve.is_signed))
         return out^
 
-    def _ensure_vector_heat[G: IntrinsicGeometry](mut self, mut geom: G) raises:
+    def _ensure_vector_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Builds and factors the vector heat system, unless it is
+        already."""
         if self._vector_heat:
             return
         comptime Q = Quantity
@@ -793,11 +858,16 @@ struct SignedHeatSolver(Movable):
         geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
         self._vector_heat = CholeskyOrLU(op, try_cholesky=is_delaunay)
 
-    def _ensure_double_laplacian[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G) raises:
-        """geometry-central's `crouzeixRaviartDoubleConnectionLaplacian`
-        (Stein et al. 2020): parallel parts first, then perpendicular."""
+    def _ensure_double_laplacian(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises:
+        """Builds the Crouzeix-Raviart connection Laplacian in the
+        two-block layout, unless it is already.
+
+        This is geometry-central's
+        `crouzeix_raviart_double_connection_laplacian` (Stein et al.
+        2020): parallel parts first, then perpendicular.
+        """
         if self._double_laplacian:
             return
         comptime Q = Quantity
@@ -853,13 +923,17 @@ struct SignedHeatSolver(Movable):
         geom.unrequire[Q.HALFEDGE_COTAN_WEIGHTS]()
         geom.unrequire[Q.FACE_AREAS]()
 
-    def _ensure_halfedge_vectors_in_vertex[
-        G: IntrinsicGeometry
-    ](mut self, mut geom: G) raises:
-        """geometry-central's solver-local `halfedgeVectorsInVertex`: each
-        outgoing halfedge at the angle of the scaled corner angles before
-        it, counterclockwise from the vertex's halfedge, times its
-        length."""
+    def _ensure_halfedge_vectors_in_vertex(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises:
+        """Computes the halfedge vectors in their tail vertices' bases,
+        unless they are already.
+
+        These are geometry-central's solver-local
+        `halfedge_vectors_in_vertex`: each outgoing halfedge at the angle
+        of the scaled corner angles before it, counterclockwise from the
+        vertex's halfedge, times its length.
+        """
         if self._halfedge_vectors_in_vertex:
             return
         comptime Q = Quantity
@@ -886,17 +960,15 @@ struct SignedHeatSolver(Movable):
         geom.unrequire[Q.EDGE_LENGTHS]()
         geom.unrequire[Q.CORNER_SCALED_ANGLES]()
 
-    def _integrate_vector_heat_flow[
-        G: IntrinsicGeometry
-    ](
+    def _integrate_vector_heat_flow(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         curves: List[Curve],
         points: List[SurfacePoint],
         options: SignedHeatOptions,
     ) raises -> List[Vector2]:
-        """The source normals diffused for the short time, one complex
-        number per edge (by edge index)."""
+        """Returns the source normals diffused for the short time, one
+        complex number per edge (by edge index)."""
         comptime Q = Quantity
         self._ensure_vector_heat(geom)
         for curve in curves:
@@ -959,8 +1031,9 @@ struct SignedHeatSolver(Movable):
         curves: List[Curve],
         x0: List[Vector2],
     ) raises -> List[Vector2]:
-        """The diffusion with each curve segment's tangential component
-        held at zero: a saddle system in the two-block layout."""
+        """Returns the diffusion with each curve segment's tangential
+        component held at zero: a saddle system in the two-block
+        layout."""
         var ne = self._n_edges
         ref lap = self._double_laplacian.value()
         var rows = List[Int]()
@@ -1029,18 +1102,16 @@ struct SignedHeatSolver(Movable):
             xt.append(Vector2(soln.unsafe_get(i), soln.unsafe_get(ne + i)))
         return xt^
 
-    def _integrate_vector_field[
-        G: IntrinsicGeometry
-    ](
+    def _integrate_vector_field(
         mut self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         xt: List[Vector2],
         curves: List[Curve],
         points: List[SurfacePoint],
         options: SignedHeatOptions,
     ) raises -> VertexData[Float64]:
-        """The distance whose gradient best matches the normalized field:
-        its divergence, then a Poisson solve under the level-set
+        """Returns the distance whose gradient best matches the normalized
+        field: its divergence, then a Poisson solve under the level-set
         constraints, negated and shifted."""
         comptime Q = Quantity
         var y = _sample_at_face_barycenters(geom, xt)
@@ -1098,7 +1169,9 @@ struct SignedHeatSolver(Movable):
         geom.unrequire[Q.EDGE_LENGTHS]()
         return out^
 
-    def _ensure_poisson[G: IntrinsicGeometry](mut self, mut geom: G) raises:
+    def _ensure_poisson(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Builds and factors the grounded cotan Laplacian, unless it is
+        already."""
         if self._poisson:
             return
         comptime Q = Quantity
@@ -1122,8 +1195,8 @@ def _projected_normal(
     b: SurfacePoint,
     e: Edge,
 ) raises -> Vector2:
-    """The normal of the segment `ab` (in a face) as a complex number in
-    the basis of edge `e`, of the segment's length."""
+    """Returns the normal of the segment `ab` (in a face) as a complex
+    number in the basis of edge `e`, of the segment's length."""
     var segment = _segment(mesh, a, b)
     var normal = segment.rotate90(mesh, lengths)
     var f = segment.face
@@ -1154,8 +1227,8 @@ def _signed_curve_source(
     curve: Curve,
     mut x0: List[Vector2],
 ) raises:
-    """Each segment's normal, times its length: on its edge, or on the
-    edges of its face, each in the edge's basis."""
+    """Adds each segment's normal, times its length, to `x0`: on its
+    edge, or on the edges of its face, each in the edge's basis."""
     var n = len(curve.nodes)
     for i in range(n - 1):
         var a = curve.nodes[i]
@@ -1184,9 +1257,9 @@ def _tangent_halfedge(
     v: Vertex,
     vec: Vector2,
 ) raises -> Halfedge:
-    """geometry-central's `vertexTangentVectorHalfedge`: the first
-    outgoing halfedge, counterclockwise from the vertex's, at which the
-    scaled angle sum reaches `arg(vec) + pi`."""
+    """Returns the first outgoing halfedge, counterclockwise from the
+    vertex's, at which the scaled angle sum reaches `arg(vec) + pi`
+    (geometry-central's `vertex_tangent_vector_halfedge`)."""
     var theta = vec.arg() + PI
     var angle = 0.0
     var start = mesh.halfedge(v)
@@ -1244,8 +1317,8 @@ def _point_source(
     p: SurfacePoint,
     mut x0: List[Vector2],
 ) raises:
-    """A vertex source: the outward radial field around it, integrated
-    over each corner's arc."""
+    """Adds a vertex source to `x0`: the outward radial field around it,
+    integrated over each corner's arc."""
     if p.type == SurfacePointType.EDGE:
         raise Error(
             "SignedHeatSolver: point sources within edges are not supported"
@@ -1275,9 +1348,10 @@ def _unsigned_curve_source(
     curve: Curve,
     mut x0: List[Vector2],
 ) raises:
-    """Each edge's normals on both sides, spread to its faces' other
-    edges (so they do not cancel), and at the two ends the radial field
-    over the half disk beyond the curve."""
+    """Adds an unsigned curve's source to `x0`: each edge's normals on
+    both sides, spread to its faces' other edges (so they do not cancel),
+    and at the two ends the radial field over the half disk beyond the
+    curve."""
     var n = len(curve.nodes)
     if n < 2:
         raise Error(
@@ -1434,11 +1508,11 @@ def _unsigned_curve_source(
 # ===----------------------------------------------------------------------=== #
 
 
-def _sample_at_face_barycenters[
-    G: IntrinsicGeometry
-](mut geom: G, xt: List[Vector2]) raises -> FaceData[BarycentricVector]:
-    """The diffused field at each face's barycenter (the Crouzeix-Raviart
-    interpolation of its edges' vectors), normalized."""
+def _sample_at_face_barycenters(
+    mut geom: Some[IntrinsicGeometry], xt: List[Vector2]
+) raises -> FaceData[BarycentricVector]:
+    """Returns the diffused field at each face's barycenter (the
+    Crouzeix-Raviart interpolation of its edges' vectors), normalized."""
     comptime Q = Quantity
     geom.require[Q.EDGE_INDICES]()
     geom.require[Q.EDGE_LENGTHS]()
@@ -1469,6 +1543,7 @@ def _sample_at_face_barycenters[
 
 
 def _all_vertices(curves: List[Curve], points: List[SurfacePoint]) -> Bool:
+    """Returns whether every curve node and point is a vertex."""
     for curve in curves:
         for p in curve.nodes:
             if p.type != SurfacePointType.VERTEX:
@@ -1479,19 +1554,17 @@ def _all_vertices(curves: List[Curve], points: List[SurfacePoint]) -> Bool:
     return True
 
 
-def _integrate_with_zero_set[
-    G: IntrinsicGeometry
-](
-    mut geom: G,
+def _integrate_with_zero_set(
+    mut geom: Some[IntrinsicGeometry],
     rhs: RealArray,
     curves: List[Curve],
     points: List[SurfacePoint],
     options: SignedHeatOptions,
 ) raises -> RealArray:
-    """The Poisson solve with all the sources on one level set: zero at
-    the source vertices if every source is a vertex (and the constraint
-    is exact), else the level-set solve with all the sources as one
-    curve."""
+    """Solves the Poisson problem with all the sources on one level set:
+    zero at the source vertices if every source is a vertex (and the
+    constraint is exact), else the level-set solve with all the sources
+    as one curve."""
     if not (
         _all_vertices(curves, points) and options.soft_level_set_weight < 0
     ):
@@ -1582,16 +1655,14 @@ def _integrate_with_zero_set[
     return phi^
 
 
-def _integrate_with_level_sets[
-    G: IntrinsicGeometry
-](
-    mut geom: G,
+def _integrate_with_level_sets(
+    mut geom: Some[IntrinsicGeometry],
     rhs: RealArray,
     curves: List[Curve],
     options: SignedHeatOptions,
 ) raises -> RealArray:
-    """The Poisson solve with each curve on a level set (exactly, or as a
-    penalty)."""
+    """Solves the Poisson problem with each curve on a level set (exactly,
+    or as a penalty)."""
     comptime Q = Quantity
     geom.require[Q.COTAN_LAPLACIAN]()
     geom.require[Q.VERTEX_INDICES]()
@@ -1618,8 +1689,8 @@ def _average_on_source(
     phi: RealArray,
     curves: List[Curve],
 ) raises -> Float64:
-    """The mean of `phi` along the curves (midpoint rule per segment,
-    exact for the piecewise linear `phi`)."""
+    """Returns the mean of `phi` along the curves (midpoint rule per
+    segment, exact for the piecewise linear `phi`)."""
     var shift = 0.0
     var normalization = 0.0
     for curve in curves:

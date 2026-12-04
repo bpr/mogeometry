@@ -205,7 +205,7 @@ def _compute(
 
 
 def _phase(got: List[Vector2], expected: Field) -> Vector2:
-    """The global rotation `c` best taking the reference to `got`
+    """Returns the global rotation `c` best taking the reference to `got`
     (`got ~ c ref`): the normalized sum of `got conj(ref)`."""
     var s = Vector2.zero()
     var j = 0
@@ -238,8 +238,8 @@ def _tolerance(kind: String) -> Float64:
 
 
 def _is_degenerate(mesh_name: String, fd: Field) -> Bool:
-    """The one field whose smallest eigenvalue is double (see
-    reference.cpp): any field of the eigenspace is smoothest."""
+    """Returns whether `fd` is the one field whose smallest eigenvalue is
+    double (see reference.cpp): any field of the eigenspace is smoothest."""
     return (
         mesh_name == "regular_torus"
         and fd.kind == "smoothest_face"
@@ -305,14 +305,14 @@ def test_direction_fields_match_geometry_central() raises:
 
 
 def _periodic(d: Int, n: Int) -> Int:
-    """`d` modulo `n`, in `[-n/2, n/2)`."""
+    """Returns `d` modulo `n`, in `[-n/2, n/2)`."""
     return (d + n + n // 2) % n - n // 2
 
 
 def _flat_torus(n: Int, h: Float64) raises -> EdgeLengthGeometry:
-    """A flat torus: an `n x n` periodic grid of squares of side `h`, each
-    cut into two right triangles, by its edge lengths. Its connection has
-    no holonomy, and every vertex has the same dual area."""
+    """Builds a flat torus: an `n x n` periodic grid of squares of side
+    `h`, each cut into two right triangles, by its edge lengths. Its
+    connection has no holonomy, and every vertex has the same dual area."""
     var faces = List[List[Int]]()
     for i in range(n):
         for j in range(n):

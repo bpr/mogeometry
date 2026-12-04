@@ -4,10 +4,9 @@
 # element.ipp (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas
 # Sharp and the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Element handles (`mogeometry.utilities.element`)
-================================================
-`ElementHandle[kind]`, the handle type behind `Vertex`, `Halfedge`,
+"""Defines the element handles, the typed indices of a mesh's elements.
+
+`ElementHandle[kind]` is the handle type behind `Vertex`, `Halfedge`,
 `Corner`, `Edge`, `Face`, and `BoundaryLoop`: the index of an element in
 its mesh, as a distinct type per kind of element. The mesh navigates
 (`mesh.next(h)`, `mesh.vertex(h)`); a handle holds no reference to it.
@@ -20,18 +19,27 @@ program with an assertion. `index()` masks the tag off. A handle made
 from a plain integer (`Vertex(5)`) has no tag and is not checked. Built
 with `-D ASSERT=none`, handles are plain indices and nothing is checked.
 
-Also here: the traits `MeshElement` (what `MeshData` needs of a handle)
-and `ElementMesh` (what it needs of a mesh), and `MESH_INDEX`, the
-integer type meshes store their connectivity in.
+The module also holds the traits `MeshElement` (what `MeshData` needs of
+a handle) and `ElementMesh` (what it needs of a mesh), and `MESH_INDEX`,
+the integer type meshes store their connectivity in.
 
-Differences from geometry-central:
+*Differences from geometry-central:*
 
 - A handle is an index only; geometry-central's `Element` also holds a
   pointer to its mesh, and navigates itself (`he.twin().vertex()`). See
   AGENTS.md (Architecture) for why.
-- `getIndex()` is `index()`; the null handle `Vertex()` has index
+- `get_index()` is `index()`; the null handle `Vertex()` has index
   `INVALID_IND`, which is -1 (geometry-central's is the largest
   `size_t`), and prints as `v_-1`.
+
+Examples:
+
+```mojo
+var v = Vertex(5)
+print(v)  # v_5
+print(v.index())  # 5
+print(Vertex().is_valid())  # False
+```
 """
 
 from std.hash import Hasher
@@ -65,7 +73,7 @@ comptime ID_BITS = 63 - INDEX_BITS - GENERATION_BITS
 
 
 struct ElementKind:
-    """The kinds of mesh element, as `ElementHandle`'s parameter."""
+    """Enumerates the kinds of mesh element, as `ElementHandle`'s parameter."""
 
     comptime VERTEX = 0
     """A vertex (`Vertex`)."""
@@ -82,7 +90,8 @@ struct ElementKind:
 
     @staticmethod
     def short_name(kind: Int) -> StaticString:
-        """The prefix a handle of this kind prints with (`v` for `v_12`).
+        """Returns the prefix a handle of a kind prints with (`v` for
+        `v_12`).
 
         Args:
             kind: An `ElementKind` value.
@@ -104,8 +113,8 @@ struct ElementKind:
 
 
 struct MeshTag:
-    """Tags: a mesh's id and generation, as debug builds store them above
-    a handle's index.
+    """Packs a mesh's id and generation into a tag, as debug builds store
+    them above a handle's index.
 
     A tag is `id | generation << ID_BITS`, nonzero for every mesh (ids
     start at 1), and 0 on a handle made from a plain integer. A mesh's id
@@ -116,7 +125,7 @@ struct MeshTag:
 
     @staticmethod
     def make(id: Int, generation: Int) -> Int:
-        """The tag of a mesh.
+        """Returns the tag of a mesh.
 
         Args:
             id: The mesh's id, in `1 .. 2^ID_BITS - 1`.
@@ -129,7 +138,7 @@ struct MeshTag:
 
     @staticmethod
     def id_of(tag: Int) -> Int:
-        """The id part of a tag.
+        """Returns the id part of a tag.
 
         Args:
             tag: A tag (`make`).
@@ -141,7 +150,7 @@ struct MeshTag:
 
     @staticmethod
     def id_from_hash(hash: UInt64) -> Int:
-        """A mesh id from a hash of its input.
+        """Returns a mesh id made from a hash of its input.
 
         Args:
             hash: Any 64-bit hash.
@@ -153,14 +162,14 @@ struct MeshTag:
 
 
 trait MeshElement(Equatable, TrivialRegisterPassable):
-    """A handle that `MeshData` can index by: an element's index, its kind,
-    and the tag of the mesh it came from."""
+    """Describes a handle that `MeshData` can index by: an element's index,
+    its kind, and the tag of the mesh it came from."""
 
     comptime KIND: Int
     """The `ElementKind` of the handle."""
 
     def index(self) -> Int:
-        """The element's index in its mesh.
+        """Returns the element's index in its mesh.
 
         Returns:
             The index, or `INVALID_IND`.
@@ -168,7 +177,7 @@ trait MeshElement(Equatable, TrivialRegisterPassable):
         ...
 
     def tag(self) -> Int:
-        """The tag of the mesh the handle came from.
+        """Returns the tag of the mesh the handle came from.
 
         Returns:
             The tag, or 0 if the handle is untagged (made from an integer,
@@ -178,23 +187,23 @@ trait MeshElement(Equatable, TrivialRegisterPassable):
 
 
 trait ElementMesh:
-    """A mesh that `MeshData` can be built on: how many elements of each
-    kind it has room for, and its tag."""
+    """Describes a mesh that `MeshData` can be built on: how many elements
+    of each kind it has room for, and its tag."""
 
     def element_capacity(self, kind: Int) -> Int:
-        """The number of elements of a kind a container must hold.
+        """Returns the number of elements of a kind a container must hold.
 
         Args:
             kind: An `ElementKind` value.
 
         Returns:
-            The capacity (geometry-central's `elementCapacity<E>`).
+            The capacity (geometry-central's `element_capacity<E>`).
         """
         ...
 
     def mesh_tag(self) -> Int:
-        """The mesh's tag (`MeshTag`), which its handles carry in debug
-        builds.
+        """Returns the mesh's tag (`MeshTag`), which its handles carry in
+        debug builds.
 
         Returns:
             The tag.
@@ -202,7 +211,7 @@ trait ElementMesh:
         ...
 
     def mesh_generation(self) -> Int:
-        """How many times the mesh has been compressed (renumbered).
+        """Returns how many times the mesh has been compressed (renumbered).
 
         Returns:
             The generation, 0 for a mesh never compressed.
@@ -210,8 +219,8 @@ trait ElementMesh:
         ...
 
     def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
-        """How the compression that started a generation renumbered the
-        elements of a kind.
+        """Returns how the compression that started a generation renumbered
+        the elements of a kind.
 
         Args:
             kind: An `ElementKind` value.
@@ -222,7 +231,7 @@ trait ElementMesh:
             For each new index, the old index of its element.
 
         Raises:
-            If the mesh no longer keeps that renumbering.
+            Error: If the mesh no longer keeps that renumbering.
         """
         ...
 
@@ -230,8 +239,8 @@ trait ElementMesh:
 struct ElementHandle[kind: Int](
     Comparable, Hashable, MeshElement, TrivialRegisterPassable, Writable
 ):
-    """The handle of a mesh element: its index, with the mesh's tag above
-    it in debug builds.
+    """Represents a mesh element by its index, with the mesh's tag above it
+    in debug builds.
 
     Use the aliases `Vertex`, `Halfedge`, `Corner`, `Edge`, `Face`, and
     `BoundaryLoop` (`mogeometry.surface`). Handles compare, order, and
@@ -242,21 +251,33 @@ struct ElementHandle[kind: Int](
         kind: The `ElementKind` of the element.
     """
 
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
+
     comptime KIND = Self.kind
     """The `ElementKind` of the handle."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _raw: Int
     """The index, with the mesh tag above `INDEX_BITS` in debug builds;
     negative for the null handle."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     @always_inline
     def __init__(out self):
-        """The null handle, which refers to no element."""
+        """Creates the null handle, which refers to no element."""
         self._raw = INVALID_IND
 
     @always_inline
     def __init__(out self, index: Int):
-        """An untagged handle to the element with this index.
+        """Creates an untagged handle to the element with an index.
 
         Args:
             index: The element's index in its mesh.
@@ -265,8 +286,8 @@ struct ElementHandle[kind: Int](
 
     @always_inline
     def __init__(out self, *, index: Int, tag: Int):
-        """A handle carrying a mesh tag (in debug builds; the tag is
-        dropped in builds with `-D ASSERT=none`).
+        """Creates a handle carrying a mesh tag (in debug builds; the tag
+        is dropped in builds with `-D ASSERT=none`).
 
         Args:
             index: The element's index, or `INVALID_IND`.
@@ -277,43 +298,13 @@ struct ElementHandle[kind: Int](
         else:
             self._raw = index
 
-    @always_inline
-    def index(self) -> Int:
-        """The element's index in its mesh.
-
-        Returns:
-            The index, or `INVALID_IND` for the null handle.
-        """
-        comptime if MESH_CHECKS:
-            return self._raw & INDEX_MASK if self._raw >= 0 else self._raw
-        else:
-            return self._raw
-
-    @always_inline
-    def tag(self) -> Int:
-        """The tag of the mesh the handle came from.
-
-        Returns:
-            The tag, or 0 if the handle is untagged.
-        """
-        comptime if MESH_CHECKS:
-            return self._raw >> INDEX_BITS if self._raw >= 0 else 0
-        else:
-            return 0
-
-    @always_inline
-    def is_valid(self) -> Bool:
-        """Whether the handle refers to an element (is not the null
-        handle).
-
-        Returns:
-            True unless the index is `INVALID_IND`.
-        """
-        return self._raw >= 0
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
 
     @always_inline
     def __eq__(self, other: Self) -> Bool:
-        """Equal indices.
+        """Returns whether two handles have equal indices.
 
         Args:
             other: The handle to compare with.
@@ -325,7 +316,7 @@ struct ElementHandle[kind: Int](
 
     @always_inline
     def __ne__(self, other: Self) -> Bool:
-        """Different indices.
+        """Returns whether two handles have different indices.
 
         Args:
             other: The handle to compare with.
@@ -337,7 +328,7 @@ struct ElementHandle[kind: Int](
 
     @always_inline
     def __lt__(self, other: Self) -> Bool:
-        """Orders by index.
+        """Returns whether this handle comes before another, by index.
 
         Args:
             other: The handle to compare with.
@@ -349,7 +340,8 @@ struct ElementHandle[kind: Int](
 
     @always_inline
     def __le__(self, other: Self) -> Bool:
-        """Orders by index.
+        """Returns whether this handle comes before another or equals it,
+        by index.
 
         Args:
             other: The handle to compare with.
@@ -361,7 +353,7 @@ struct ElementHandle[kind: Int](
 
     @always_inline
     def __gt__(self, other: Self) -> Bool:
-        """Orders by index.
+        """Returns whether this handle comes after another, by index.
 
         Args:
             other: The handle to compare with.
@@ -373,7 +365,8 @@ struct ElementHandle[kind: Int](
 
     @always_inline
     def __ge__(self, other: Self) -> Bool:
-        """Orders by index.
+        """Returns whether this handle comes after another or equals it, by
+        index.
 
         Args:
             other: The handle to compare with.
@@ -383,11 +376,12 @@ struct ElementHandle[kind: Int](
         """
         return self.index() >= other.index()
 
-    def __hash__[H: Hasher](self, mut hasher: H):
-        """Hashes the index.
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
-        Parameters:
-            H: The hasher type.
+    def __hash__(self, mut hasher: Some[Hasher]):
+        """Hashes the index.
 
         Args:
             hasher: The hasher to update.
@@ -402,3 +396,41 @@ struct ElementHandle[kind: Int](
             writer: The writer to write to.
         """
         writer.write(ElementKind.short_name(Self.kind), "_", self.index())
+
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    @always_inline
+    def index(self) -> Int:
+        """Returns the element's index in its mesh.
+
+        Returns:
+            The index, or `INVALID_IND` for the null handle.
+        """
+        comptime if MESH_CHECKS:
+            return self._raw & INDEX_MASK if self._raw >= 0 else self._raw
+        else:
+            return self._raw
+
+    @always_inline
+    def tag(self) -> Int:
+        """Returns the tag of the mesh the handle came from.
+
+        Returns:
+            The tag, or 0 if the handle is untagged.
+        """
+        comptime if MESH_CHECKS:
+            return self._raw >> INDEX_BITS if self._raw >= 0 else 0
+        else:
+            return 0
+
+    @always_inline
+    def is_valid(self) -> Bool:
+        """Returns whether the handle refers to an element (is not the null
+        handle).
+
+        Returns:
+            True unless the index is `INVALID_IND`.
+        """
+        return self._raw >= 0

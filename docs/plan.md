@@ -101,10 +101,11 @@ library is about 40,000 lines of C++.
    within a radius by unfolding (`vertex_geodesic_distance_within_radius`;
    its line-side tolerance made scale invariant), and boundary first
    flattening (`BFF`, `parameterize_bff*`; its Dirichlet-to-Neumann
-   sign and the 1e-12 shift of its blocks fixed).
-   *Next:* uniformization (`uniformizeDisk`, on the hyperbolic Delaunay
-   flips of `simple_idt`) and `parameterizeDisk`, then the rest of
-   layer 4.
+   sign and the 1e-12 shift of its blocks fixed), and uniformization
+   and disk parameterization (`uniformize_disk`, `parameterize_disk`;
+   geometry-central's throw on every disk, at its flips' first boundary
+   edge).
+   *Next:* the rest of layer 4.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer
@@ -186,7 +187,7 @@ measure and where; the result and the decision go in AGENTS.md
     route), deciding later costs little; if it needs call sites to
     change, decide before layer 3 grows.
   - *Measured (2026-12-01, i7-10875H; `pixi run bench-vector3`,
-    `benchmarks/vector3_layout.mojo`).* The swap stays inside
+    `benchmarks/bench_vector3_layout.mojo`).* The swap stays inside
     `vector3.mojo`: `__getattr__(self, name: StringLiteral)` and
     `__setattr__(mut self, name: StringLiteral, value)` (runtime-name
     forms; the `[name: StringLiteral]` parameter forms are not used for
@@ -223,7 +224,7 @@ measure and where; the result and the decision go in AGENTS.md
 
 - **Element handles.** *Decided: bare typed indices, navigation on the
   mesh* (AGENTS.md, Architecture, has the reasons and the numbers from
-  `benchmarks/handles.mojo`). geometry-central's `Vertex`, `Halfedge`,
+  `benchmarks/bench_handles.mojo`). geometry-central's `Vertex`, `Halfedge`,
   ... carry a pointer to their mesh, so `v.halfedge().twin().vertex()`
   works. Measured in Mojo, that style is no faster, doubles the size of
   a stored handle, and puts an origin parameter on every type that

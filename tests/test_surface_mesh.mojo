@@ -59,7 +59,7 @@ struct MeshRecord(Copyable, Movable):
         self.arrays = Dict[String, List[Int]]()
 
     def array(self, name: String) raises -> List[Int]:
-        return self.arrays[name].copy()
+        return List[Int](copy=self.arrays[name])
 
 
 def _records() raises -> List[MeshRecord]:
@@ -106,7 +106,7 @@ def _meshes() raises -> List[MeshRecord]:
     var out = List[MeshRecord]()
     for r in _records():
         if r.valid:
-            out.append(r.copy())
+            out.append(MeshRecord(copy=r))
     if len(out) == 0:
         raise Error("no meshes in " + REFERENCE)
     return out^
@@ -457,7 +457,7 @@ def test_face_navigators() raises:
 
 
 def test_face_vertices_are_the_input() raises:
-    # getFaceVertexList gives back the faces the mesh was built from
+    # get_face_vertex_list gives back the faces the mesh was built from
     for rec in _meshes():
         var mesh = ManifoldSurfaceMesh(rec.faces)
         var faces = mesh.get_face_vertex_list()
@@ -665,7 +665,7 @@ def test_container_sync() raises:
     var data = VertexData[Int](mesh, 7)
     data.sync(mesh)
     assert_equal(len(data), mesh.n_vertices())
-    var copy = mesh.copy()
+    var copy = ManifoldSurfaceMesh(copy=mesh)
     data.sync(copy)
     var other = _mesh("annulus")
     with assert_raises(contains="not the mesh"):
@@ -709,7 +709,7 @@ def test_owns() raises:
     else:
         assert_true(tet.owns(far))
     # a copy has the same elements, and the same tag
-    var copy = tet.copy()
+    var copy = ManifoldSurfaceMesh(copy=tet)
     assert_equal(copy.mesh_tag(), tet.mesh_tag())
     assert_true(copy.owns(tet.vertex(3)))
     assert_true(copy.next(tet.halfedge(5)) == tet.next(tet.halfedge(5)))

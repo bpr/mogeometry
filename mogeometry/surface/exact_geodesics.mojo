@@ -8,55 +8,45 @@
 # library (https://code.google.com/p/geodesic/, MIT License, Copyright (C)
 # 2008 Danil Kirsanov); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Exact geodesic distance (`mogeometry.surface.exact_geodesics`)
-==============================================================
-The exact polyhedral geodesic distance on a triangle mesh, by the
-algorithm of Mitchell, Mount, and Papadimitriou ("The discrete geodesic
-problem", 1987), as Surazhsky et al. implement it ("Fast exact and
-approximate geodesics on meshes", 2005): each edge carries a list of
-intervals ("windows"), each a stretch of the edge over which the
-distance is that from one pseudo-source (a source, or a saddle or
-boundary vertex a shortest path bends around) seen through a sequence
+"""Computes the exact polyhedral geodesic distance on a triangle mesh, by
+the MMP algorithm.
+
+The algorithm is that of Mitchell, Mount, and Papadimitriou ("The
+discrete geodesic problem", 1987), as Surazhsky et al. implement it
+("Fast exact and approximate geodesics on meshes", 2005): each edge
+carries a list of intervals (*windows*), each a stretch of the edge over
+which the distance is that from one pseudo-source (a source, or a saddle
+or boundary vertex a shortest path bends around) seen through a sequence
 of unfolded faces. Windows are propagated across faces in order of
 their smallest distance, and where two cover the same stretch, the
 nearer one wins. The distance is then exact (up to rounding) at every
 point of the surface, not only at vertices, and shortest paths can be
 traced back from any point.
 
-```mojo
-var d = exact_geodesic_distance(geom, v)          # from one vertex
-
-var mmp = GeodesicAlgorithmExact(geom)
-mmp.propagate(geom, [SurfacePoint(v), SurfacePoint(f, bary)])
-var dist = mmp.distance_function(geom)            # at every vertex
-var x = mmp.distance(geom, p)                     # at any point
-var path = mmp.trace_back(geom, p).path           # p, ..., its source
-var log = mmp.log(geom, p)                        # in the source's frame
-```
-
-The solver keeps the windows of its last `propagate`; every query
-reads them. A propagation may stop early, after a distance
+`GeodesicAlgorithmExact` keeps the windows of its last `propagate()`;
+every query reads them. A propagation may stop early, after a distance
 (`max_propagation_distance`) or once given points are covered
 (`stop_points`); points beyond where it stopped are unreached. Unreached
 points (beyond the stop, or in another component) have distance
-infinity and no path.
+infinity and no path. `exact_geodesic_distance()` gives the distance
+from one vertex to every vertex in one call.
 
-Differences from geometry-central: `GeodesicAlgorithmExact` takes the
-geometry in every method instead of holding references; `getDistance`,
-`getDistanceFunction`, `getDistanceGradient`, `getLog`, and
-`getEdgeIntervals` are `distance`, `distance_function`,
-`distance_gradient`, `log`, and `edge_intervals` (the last returns
-`EdgeInterval`s, copies); `traceBack` returns a `TraceBackResult` (the
-path and its length) instead of filling a reference; `closestSource`
-returns a `ClosestSource` (index -1 if unreached); unreached points have
-distance `inf` instead of `GEODESIC_INF` (1e100); a mesh that is not
-triangular raises. geometry-central's handling of non-manifold vertices
-is left out, since the mesh is manifold. Its `print_statistics` is
+*Differences from geometry-central:* `GeodesicAlgorithmExact` takes the
+geometry in every method instead of holding references;
+`get_distance`, `get_distance_function`, `get_distance_gradient`,
+`get_log`, and `get_edge_intervals` are `distance()`,
+`distance_function()`, `distance_gradient()`, `log()`, and
+`edge_intervals()` (the last returns `EdgeInterval`s, copies);
+`trace_back` returns a `TraceBackResult` (the path and its length)
+instead of filling a reference; `closest_source` returns a
+`ClosestSource` (index -1 if unreached); unreached points have distance
+`inf` instead of `GEODESIC_INF` (1e100); a mesh that is not triangular
+raises. geometry-central's handling of non-manifold vertices is left
+out, since the mesh is manifold. Its `print_statistics` is
 `statistics()`. The windows' priority queue is a binary heap with lazy
 deletion instead of a `std::set`; it pops in the same order.
 
-Where geometry-central is wrong, the port is not:
+*Where geometry-central is wrong:*
 
 - `max_propagation_distance` alone never stops geometry-central's
   propagation (its check returns early when there are no stop points);
@@ -76,6 +66,19 @@ Where geometry-central is wrong, the port is not:
   Heron's formula) instead of `sqrt(d0^2 - x^2)` from its distances to
   the edge's ends, which loses half the digits near the edge.
 - The gradient at a source is zero instead of NaN (0 / 0).
+
+Examples:
+
+```mojo
+var d = exact_geodesic_distance(geom, v)  # from one vertex
+
+var mmp = GeodesicAlgorithmExact(geom)
+mmp.propagate(geom, [SurfacePoint(v), SurfacePoint(f, bary)])
+var dist = mmp.distance_function(geom)  # at every vertex
+var x = mmp.distance(geom, p)  # at any point
+var path = mmp.trace_back(geom, p).path  # p, ..., its source
+var log = mmp.log(geom, p)  # in the source's frame
+```
 """
 
 from std.math import cos, inf, isfinite, nan, sin, sqrt
@@ -112,9 +115,13 @@ comptime SMALLEST_INTERVAL_RATIO: Float64 = 1e-6
 positions this close to an edge's end are taken as the end."""
 
 comptime _FROM_HALFEDGE = 0
+"""The direction of an interval propagated across a face."""
 comptime _FROM_SOURCE = 1
+"""The direction of an interval seen directly from a source."""
 comptime _UNDEFINED = 2
+"""The direction of an interval no source reaches."""
 comptime _NONE = -1
+"""No interval: a null pool index."""
 
 
 # ===----------------------------------------------------------------------=== #
@@ -124,7 +131,8 @@ comptime _NONE = -1
 
 @fieldwise_init
 struct TraceBackResult(Copyable, Movable):
-    """A shortest path traced back from a point to its nearest source."""
+    """Holds a shortest path traced back from a point to its nearest
+    source."""
 
     var path: List[SurfacePoint]
     """The path's points: the start, the points where it crosses edges
@@ -137,7 +145,7 @@ struct TraceBackResult(Copyable, Movable):
 
 @fieldwise_init
 struct ClosestSource(ImplicitlyCopyable, Movable):
-    """The source nearest a point, and how far it is."""
+    """Holds the source nearest a point, and how far it is."""
 
     var index: Int
     """The source's index in the list given to `propagate` (-1 if the
@@ -148,10 +156,17 @@ struct ClosestSource(ImplicitlyCopyable, Movable):
 
 @fieldwise_init
 struct EdgeInterval(ImplicitlyCopyable, Movable, Writable):
-    """One interval (window) of an edge: a stretch of the edge whose
-    distance is that from a pseudo-source, laid out in the edge's frame
-    (its first halfedge's tail at the origin, its tip at `(length, 0)`,
-    the pseudo-source below the axis)."""
+    """Holds one interval (window) of an edge: a stretch of the edge
+    whose distance is that from a pseudo-source.
+
+    The interval is laid out in the edge's frame (its first halfedge's
+    tail at the origin, its tip at `(length, 0)`, the pseudo-source below
+    the axis).
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var start: Float64
     """Where the interval starts, as a distance from the edge's tail."""
@@ -171,23 +186,9 @@ struct EdgeInterval(ImplicitlyCopyable, Movable, Writable):
     var from_source: Bool
     """Whether the pseudo-source is the source itself, seen directly."""
 
-    def distance(self, x: Float64) -> Float64:
-        """The distance at a point of the interval.
-
-        Args:
-            x: The point, as a distance from the edge's tail.
-
-        Returns:
-            The distance there.
-        """
-        if not isfinite(self.pseudo_source_distance):
-            return inf[DType.float64]()
-        var dx = x - self.pseudo_x
-        if self.pseudo_y == 0.0:
-            return self.pseudo_source_distance + abs(dx)
-        return self.pseudo_source_distance + sqrt(
-            dx * dx + self.pseudo_y * self.pseudo_y
-        )
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the interval.
@@ -211,10 +212,36 @@ struct EdgeInterval(ImplicitlyCopyable, Movable, Writable):
             ")",
         )
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def distance(self, x: Float64) -> Float64:
+        """Returns the distance at a point of the interval.
+
+        Args:
+            x: The point, as a distance from the edge's tail.
+
+        Returns:
+            The distance there.
+        """
+        if not isfinite(self.pseudo_source_distance):
+            return inf[DType.float64]()
+        var dx = x - self.pseudo_x
+        if self.pseudo_y == 0.0:
+            return self.pseudo_source_distance + abs(dx)
+        return self.pseudo_source_distance + sqrt(
+            dx * dx + self.pseudo_y * self.pseudo_y
+        )
+
 
 @fieldwise_init
 struct ExactGeodesicStatistics(ImplicitlyCopyable, Movable, Writable):
-    """What the last propagation did."""
+    """Holds what the last propagation did."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var intervals: Int
     """The intervals on all edges."""
@@ -227,6 +254,10 @@ struct ExactGeodesicStatistics(ImplicitlyCopyable, Movable, Writable):
     var stopped_at: Float64
     """The distance at which the propagation stopped (`inf` if it ran to
     the end)."""
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the statistics.
@@ -253,27 +284,53 @@ struct ExactGeodesicStatistics(ImplicitlyCopyable, Movable, Writable):
 
 @fieldwise_init
 struct _Interval(ImplicitlyCopyable, Movable):
-    """geometry-central's `Interval` and `IntervalWithStop` in one: `stop`
-    is used only by candidates (a stored interval stops where the next
-    one starts); `next` is a pool index or `_NONE`."""
+    """Holds an interval of an edge as the propagation stores it
+    (geometry-central's `Interval` and `IntervalWithStop` in one).
+
+    `stop` is used only by candidates (a stored interval stops where the
+    next one starts); `next` is a pool index or `_NONE`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var start: Float64
+    """Where the interval starts, as a distance from the edge's tail."""
     var stop: Float64
+    """Where a candidate stops."""
     var d: Float64
+    """The distance at the pseudo-source (`GEODESIC_INF` if no source
+    reaches the interval)."""
     var pseudo_x: Float64
+    """The pseudo-source's x coordinate in the edge's frame."""
     var pseudo_y: Float64
+    """Its y coordinate (at most 0)."""
     var min: Float64
+    """The smallest distance over the interval."""
     var next: Int
+    """The pool index of the edge's next interval, or `_NONE`."""
     var edge: Edge
+    """The edge."""
     var halfedge: Halfedge
+    """The halfedge of `edge` in the face the interval came through (the
+    null halfedge for a source's interval or an empty one)."""
     var edge_length: Float64
+    """The edge's length."""
     var source_index: Int
+    """The source the distance comes from."""
     var direction: Int
+    """Where the interval comes from: `_FROM_HALFEDGE`, `_FROM_SOURCE`,
+    or `_UNDEFINED`."""
+
+    # ===------------------------------------------------------------------=== #
+    # Factory methods
+    # ===------------------------------------------------------------------=== #
 
     @staticmethod
     def empty(edge: Edge, edge_length: Float64) -> Self:
-        """A stretch of an edge no source reaches (`Interval::initialize`
-        without a source)."""
+        """Returns a stretch of an edge no source reaches
+        (`Interval::initialize` without a source)."""
         return Self(
             0.0,
             edge_length,
@@ -289,7 +346,13 @@ struct _Interval(ImplicitlyCopyable, Movable):
             _UNDEFINED,
         )
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def signal(self, x: Float64) -> Float64:
+        """Returns the distance at a point of the edge through the
+        interval's pseudo-source."""
         if self.d == GEODESIC_INF:
             return GEODESIC_INF
         var dx = x - self.pseudo_x
@@ -298,6 +361,8 @@ struct _Interval(ImplicitlyCopyable, Movable):
         return self.d + sqrt(dx * dx + self.pseudo_y * self.pseudo_y)
 
     def compute_min_distance(mut self, stop: Float64):
+        """Sets `min` to the smallest distance over the interval, which
+        stops at `stop`."""
         if self.d == GEODESIC_INF:
             self.min = GEODESIC_INF
         elif self.start > self.pseudo_x:
@@ -310,9 +375,9 @@ struct _Interval(ImplicitlyCopyable, Movable):
     def find_closest_point(
         self, end: Float64, rs: Float64, hs: Float64
     ) -> _Closest:
-        """The point of the interval (ending at `end`) through which the
-        path from its pseudo-source to the point `(rs, hs)` above the edge
-        is shortest, and that path's length."""
+        """Returns the point of the interval (ending at `end`) through
+        which the path from its pseudo-source to the point `(rs, hs)` above
+        the edge is shortest, and that path's length."""
         if self.d == GEODESIC_INF:
             return _Closest(GEODESIC_INF, GEODESIC_INF)
         var hc = -self.pseudo_y
@@ -339,47 +404,69 @@ struct _Interval(ImplicitlyCopyable, Movable):
 
 @fieldwise_init
 struct _Closest(ImplicitlyCopyable, Movable):
+    """Holds the point of an interval through which a path is shortest,
+    and the path's length."""
+
     var offset: Float64
+    """The point, as a distance from the edge's tail."""
     var distance: Float64
+    """The path's length."""
 
 
 @fieldwise_init
 struct _Best(ImplicitlyCopyable, Movable):
-    """The interval through which a point is nearest a source: its pool
-    index (`_NONE` if the point sees a face source directly), the
-    distance, the position along the interval's edge, and the source."""
+    """Holds the interval through which a point is nearest a source."""
 
     var interval: Int
+    """The interval's pool index (`_NONE` if the point sees a source
+    directly)."""
     var distance: Float64
+    """The distance."""
     var position: Float64
+    """The position along the interval's edge."""
     var source: Int
+    """The source's index."""
 
 
 @fieldwise_init
 struct _Intersection(ImplicitlyCopyable, Movable):
-    """How two intervals split an edge: `n` pieces, each from `start`,
-    taken from the new interval where `new` is set, else the old."""
+    """Holds how two intervals split an edge: `n` pieces, each from
+    `start`, taken from the new interval where `new` is set, else the
+    old."""
 
     var n: Int
+    """The number of pieces."""
     var start: SIMD[DType.float64, 8]
+    """Where each piece starts."""
     var new: SIMD[DType.bool, 8]
+    """Whether each piece is taken from the new interval."""
 
 
 @fieldwise_init
 struct _Key(ImplicitlyCopyable, Movable):
-    """A queue entry: the interval's key when it was queued, its pool
-    index, and the stamp it had (stale if the interval was taken off the
-    queue since)."""
+    """Holds a queue entry: the interval's key when it was queued, its
+    pool index, and the stamp it had (stale if the interval was taken off
+    the queue since)."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var min: Float64
+    """The interval's smallest distance, the first part of the key."""
     var start: Float64
+    """Its start, the second part of the key."""
     var edge: Int
+    """Its edge's index, the third part of the key."""
     var slot: Int
+    """Its pool index."""
     var stamp: Int
+    """Its stamp when it was queued."""
 
 
 def _before(a: _Key, b: _Key) -> Bool:
-    """The order of geometry-central's queue (`Interval::operator()`)."""
+    """Returns whether `a` comes before `b` in geometry-central's queue
+    order (`Interval::operator()`)."""
     if a.min != b.min:
         return a.min < b.min
     if a.start != b.start:
@@ -389,17 +476,22 @@ def _before(a: _Key, b: _Key) -> Bool:
 
 @fieldwise_init
 struct _StopVertex(ImplicitlyCopyable, Movable):
+    """Holds the vertex nearest a stop point."""
+
     var vertex: Vertex
+    """The vertex."""
     var distance: Float64
+    """Its distance from the stop point."""
 
 
 def _hypot(a: Float64, b: Float64) -> Float64:
+    """Returns `sqrt(a * a + b * b)`."""
     return sqrt(a * a + b * b)
 
 
 def _height(base: Float64, b: Float64, c: Float64) -> Float64:
-    """The height over the side `base` of the triangle with sides `base`,
-    `b`, `c`: twice its area (Kahan's form of Heron's formula, accurate
+    """Returns the height over the side `base` of the triangle with sides
+    `base`, `b`, `c`: twice its area (Kahan's form of Heron's formula, accurate
     for needle-like triangles) over the base; 0 if the sides violate the
     triangle inequality."""
     var x = base
@@ -419,6 +511,8 @@ def _height(base: Float64, b: Float64, c: Float64) -> Float64:
 
 
 def _to_inf(x: Float64) -> Float64:
+    """Returns `x`, or `inf` if it is `GEODESIC_INF` (at least half of
+    it)."""
     if x >= GEODESIC_INF / 2.0:
         return inf[DType.float64]()
     return x
@@ -430,47 +524,75 @@ def _to_inf(x: Float64) -> Float64:
 
 
 struct GeodesicAlgorithmExact(Movable):
-    """The exact geodesic distance from a set of sources (MMP), with
-    shortest paths, the gradient, and the log map at any point.
+    """Computes the exact geodesic distance from a set of sources (MMP),
+    with shortest paths, the gradient, and the log map at any point.
 
     Build it from a geometry (`GeodesicAlgorithmExact(geom)`), then
-    `propagate` from sources; the queries read the last propagation.
-    Every method takes the geometry it was built from."""
+    `propagate()` from sources; the queries read the last propagation.
+    Every method takes the geometry it was built from.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _n_vertices: Int
+    """The mesh's vertex count, to check the geometry given."""
     var _n_edges: Int
+    """The mesh's edge count, to check the geometry given."""
     var _n_faces: Int
+    """The mesh's face count, to check the geometry given."""
     var _lengths: EdgeData[Float64]
+    """The edge lengths."""
     var _angles: CornerData[Float64]
+    """The corner angles."""
     var _turn: VertexData[Bool]
     """Whether shortest paths may bend at a vertex: a saddle (negative
     Gaussian curvature) or a boundary vertex."""
     var _first: EdgeData[Int]
     """The first interval of each edge (`_NONE` before it is reached)."""
     var _pool: List[_Interval]
+    """The intervals of all edges, each edge's linked by `next`."""
     var _free: List[Int]
+    """The pool indices free for reuse."""
     var _queued: List[Bool]
+    """Whether each pool interval is in the queue."""
     var _stamp: List[Int]
+    """Each pool interval's stamp, bumped when it is queued or taken off
+    the queue, so that its older heap entries are stale."""
     var _heap: List[_Key]
+    """The queue: a binary heap of keys, stale entries left in until they
+    reach the top."""
     var _n_queued: Int
+    """The number of intervals in the queue (stale entries not
+    counted)."""
     var _sources: List[SurfacePoint]
+    """The sources of the last propagation."""
     var _max_distance: Float64
+    """The distance at which the propagation stops."""
     var _stop_vertices: List[_StopVertex]
+    """The vertices nearest the stop points."""
     var _stopped_at: Float64
+    """The distance at which the last propagation stopped
+    (`GEODESIC_INF` if it ran to the end)."""
     var _iterations: Int
+    """The intervals the last propagation propagated."""
     var _max_queue_size: Int
+    """The most intervals the last propagation queued at once."""
 
-    def __init__[G: IntrinsicGeometry](out self, mut geom: G) raises:
-        """A solver for a geometry; call `propagate` before any query.
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
 
-        Parameters:
-            G: The geometry type.
+    def __init__(out self, mut geom: Some[IntrinsicGeometry]) raises:
+        """Creates a solver for a geometry; call `propagate()` before any
+        query.
 
         Args:
             geom: The geometry (a triangle mesh).
 
         Raises:
-            If a face is not a triangle.
+            Error: If a face is not a triangle.
         """
         if not geom.mesh().is_triangular():
             raise Error("GeodesicAlgorithmExact: the mesh must be triangular")
@@ -481,8 +603,8 @@ struct GeodesicAlgorithmExact(Movable):
         self._n_vertices = mesh.n_vertices()
         self._n_edges = mesh.n_edges()
         self._n_faces = mesh.n_faces()
-        self._lengths = geom.edge_lengths().copy()
-        self._angles = geom.corner_angles().copy()
+        self._lengths = EdgeData[Float64](copy=geom.edge_lengths())
+        self._angles = CornerData[Float64](copy=geom.corner_angles())
         self._turn = VertexData[Bool](mesh, False)
         for v in mesh.vertices():
             self._turn[v] = geom.vertex_gaussian_curvatures()[
@@ -505,36 +627,19 @@ struct GeodesicAlgorithmExact(Movable):
         geom.unrequire[Quantity.CORNER_ANGLES]()
         geom.unrequire[Quantity.EDGE_LENGTHS]()
 
-    def _check[G: IntrinsicGeometry](self, geom: G) raises:
-        ref mesh = geom.mesh()
-        if (
-            mesh.n_vertices() != self._n_vertices
-            or mesh.n_edges() != self._n_edges
-            or mesh.n_faces() != self._n_faces
-        ):
-            raise Error(
-                "GeodesicAlgorithmExact: given another geometry than the one"
-                " it was built from"
-            )
-
     # ===------------------------------------------------------------------=== #
-    # Propagation
+    # Methods
     # ===------------------------------------------------------------------=== #
 
-    def propagate[
-        G: IntrinsicGeometry
-    ](
+    def propagate(
         mut self,
-        geom: G,
+        geom: Some[IntrinsicGeometry],
         sources: List[SurfacePoint],
         max_propagation_distance: Float64 = inf[DType.float64](),
         stop_points: List[SurfacePoint] = List[SurfacePoint](),
     ) raises:
         """Computes the distance from the sources, replacing the last
         propagation's.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry the solver was built from.
@@ -545,7 +650,7 @@ struct GeodesicAlgorithmExact(Movable):
                 distance above, whichever comes first).
 
         Raises:
-            If the geometry is not the solver's, or a point is invalid.
+            Error: If the geometry is not the solver's, or a point is invalid.
         """
         self._check(geom)
         ref mesh = geom.mesh()
@@ -554,7 +659,7 @@ struct GeodesicAlgorithmExact(Movable):
         for s in stop_points:
             s.validate()
         self._set_stop_conditions(mesh, stop_points, max_propagation_distance)
-        self._sources = sources.copy()
+        self._sources = List[SurfacePoint](copy=sources)
         self._initialize_propagation_data(mesh)
         self._iterations = 0
         self._max_queue_size = 0
@@ -584,7 +689,7 @@ struct GeodesicAlgorithmExact(Movable):
             for neighboring_halfedge in mesh.adjacent_halfedges(edge):
                 if not mesh.is_interior(neighboring_halfedge):
                     continue
-                # just in case, always propagate boundary edges
+                # to be safe, always propagate boundary edges
                 if (
                     not mesh.is_boundary(edge)
                     and mi.halfedge == neighboring_halfedge
@@ -680,19 +785,14 @@ struct GeodesicAlgorithmExact(Movable):
             GEODESIC_INF if self._queue_empty() else self._peek_min()
         )
 
-    def propagate[
-        G: IntrinsicGeometry
-    ](
+    def propagate(
         mut self,
-        geom: G,
+        geom: Some[IntrinsicGeometry],
         sources: List[Vertex],
         max_propagation_distance: Float64 = inf[DType.float64](),
         stop_points: List[Vertex] = List[Vertex](),
     ) raises:
         """Computes the distance from source vertices.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry the solver was built from.
@@ -701,7 +801,7 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: Vertices to stop once covered.
 
         Raises:
-            If the geometry is not the solver's.
+            Error: If the geometry is not the solver's.
         """
         var s = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -711,19 +811,14 @@ struct GeodesicAlgorithmExact(Movable):
             t.append(SurfacePoint(v))
         self.propagate(geom, s, max_propagation_distance, t)
 
-    def propagate[
-        G: IntrinsicGeometry
-    ](
+    def propagate(
         mut self,
-        geom: G,
+        geom: Some[IntrinsicGeometry],
         source: SurfacePoint,
         max_propagation_distance: Float64 = inf[DType.float64](),
         stop_points: List[SurfacePoint] = List[SurfacePoint](),
     ) raises:
         """Computes the distance from one source point.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry the solver was built from.
@@ -732,23 +827,18 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: As for a list of sources.
 
         Raises:
-            If the geometry is not the solver's, or a point is invalid.
+            Error: If the geometry is not the solver's, or a point is invalid.
         """
         self.propagate(geom, [source], max_propagation_distance, stop_points)
 
-    def propagate[
-        G: IntrinsicGeometry
-    ](
+    def propagate(
         mut self,
-        geom: G,
+        geom: Some[IntrinsicGeometry],
         source: Vertex,
         max_propagation_distance: Float64 = inf[DType.float64](),
         stop_points: List[Vertex] = List[Vertex](),
     ) raises:
         """Computes the distance from one source vertex.
-
-        Parameters:
-            G: The geometry type.
 
         Args:
             geom: The geometry the solver was built from.
@@ -757,9 +847,354 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: Vertices to stop once covered.
 
         Raises:
-            If the geometry is not the solver's.
+            Error: If the geometry is not the solver's.
         """
         self.propagate(geom, [source], max_propagation_distance, stop_points)
+
+    def closest_source(
+        self, geom: Some[IntrinsicGeometry], point: SurfacePoint
+    ) raises -> ClosestSource:
+        """Returns the source nearest a point, and its distance.
+
+        Args:
+            geom: The geometry the solver was built from.
+            point: The point.
+
+        Returns:
+            The source's index and the distance (-1 and `inf` if
+            unreached).
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        self._check(geom)
+        var best = self._best_first_interval(geom.mesh(), point)
+        if best.distance >= GEODESIC_INF / 2.0:
+            return ClosestSource(-1, inf[DType.float64]())
+        return ClosestSource(best.source, best.distance)
+
+    def closest_source(
+        self, geom: Some[IntrinsicGeometry], v: Vertex
+    ) raises -> ClosestSource:
+        """Returns the source nearest a vertex, and its distance.
+
+        Args:
+            geom: The geometry the solver was built from.
+            v: The vertex.
+
+        Returns:
+            As for a point.
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        return self.closest_source(geom, SurfacePoint(v))
+
+    def distance(
+        self, geom: Some[IntrinsicGeometry], point: SurfacePoint
+    ) raises -> Float64:
+        """Returns the geodesic distance from the nearest source to a
+        point.
+
+        Args:
+            geom: The geometry the solver was built from.
+            point: The point.
+
+        Returns:
+            The distance (`inf` if unreached).
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        return self.closest_source(geom, point).distance
+
+    def distance(
+        self, geom: Some[IntrinsicGeometry], v: Vertex
+    ) raises -> Float64:
+        """Returns the geodesic distance from the nearest source to a
+        vertex.
+
+        Args:
+            geom: The geometry the solver was built from.
+            v: The vertex.
+
+        Returns:
+            The distance (`inf` if unreached).
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        return self.closest_source(geom, SurfacePoint(v)).distance
+
+    def distance_function(
+        self, geom: Some[IntrinsicGeometry]
+    ) raises -> VertexData[Float64]:
+        """Returns the geodesic distance at every vertex.
+
+        Args:
+            geom: The geometry the solver was built from.
+
+        Returns:
+            The distance at each vertex (`inf` where unreached).
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        self._check(geom)
+        ref mesh = geom.mesh()
+        var out = VertexData[Float64](mesh, 0.0)
+        for v in mesh.vertices():
+            out[v] = _to_inf(
+                self._best_first_interval(mesh, SurfacePoint(v)).distance
+            )
+        return out^
+
+    def trace_back(
+        self, geom: Some[IntrinsicGeometry], point: SurfacePoint
+    ) raises -> TraceBackResult:
+        """Returns the shortest path from a point back to its nearest
+        source.
+
+        Args:
+            geom: The geometry the solver was built from.
+            point: The start.
+
+        Returns:
+            The path (from `point` to the source, each consecutive pair
+            in one face) and its length; an empty path if unreached.
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        self._check(geom)
+        ref mesh = geom.mesh()
+        var best = self._best_first_interval(mesh, point)
+        if best.distance >= GEODESIC_INF / 2.0:
+            return TraceBackResult(List[SurfacePoint](), inf[DType.float64]())
+        var path: List[SurfacePoint] = [point]
+        var source: Int
+        var limit = 4 * self._n_edges + 16
+        while True:
+            var step = self._step(mesh, path[len(path) - 1])
+            if step.interval == _NONE:
+                source = step.source
+                break
+            source = self._pool[step.interval].source_index
+            path.append(self._point_on(mesh, step.interval, step.position))
+            if self._pool[step.interval].direction == _FROM_SOURCE:
+                break
+            if len(path) > limit:
+                raise Error(
+                    "GeodesicAlgorithmExact: lost the path to the source"
+                )
+        var s = self._sources[source]
+        var back = path[len(path) - 1]
+        if back != s:
+            var d = self._surface_distance(mesh, back, s)
+            var f = shared_face(mesh, back, s)
+            var scale = 0.0
+            for e in mesh.adjacent_edges(f):
+                scale = max(scale, self._lengths[e])
+            if len(path) > 1 and d <= SMALLEST_INTERVAL_RATIO * scale:
+                # the trace already ended at the source, to rounding
+                path[len(path) - 1] = s
+            elif d > 0.0:
+                path.append(s)
+        return TraceBackResult(path^, best.distance)
+
+    def trace_back(
+        self, geom: Some[IntrinsicGeometry], v: Vertex
+    ) raises -> TraceBackResult:
+        """Returns the shortest path from a vertex back to its nearest
+        source.
+
+        Args:
+            geom: The geometry the solver was built from.
+            v: The start.
+
+        Returns:
+            As for a point.
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        return self.trace_back(geom, SurfacePoint(v))
+
+    def distance_gradient(
+        self, mut geom: Some[IntrinsicGeometry], point: SurfacePoint
+    ) raises -> Vector2:
+        """Returns the gradient of the distance at a point: the unit
+        vector along the shortest path, pointing away from the source, in
+        the point's tangent basis (its vertex's, edge's, or face's).
+
+        Args:
+            geom: The geometry the solver was built from.
+            point: The point.
+
+        Returns:
+            The gradient (zero at a source; NaN if unreached).
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        self._check(geom)
+        var best = self._best_first_interval(geom.mesh(), point)
+        if best.distance >= GEODESIC_INF / 2.0:
+            return Vector2.undefined()
+        var step = self._step(geom.mesh(), point)
+        var closest = self._sources[step.source]
+        if step.interval != _NONE:
+            closest = self._point_on(geom.mesh(), step.interval, step.position)
+        var f = shared_face(geom.mesh(), point, closest)
+        var disp = (
+            point.in_face(geom.mesh(), f).face_coords
+            - closest.in_face(geom.mesh(), f).face_coords
+        )
+        if disp == Vector3.zero():
+            return Vector2.zero()
+        _require_frames(geom)
+        var g = _to_point_frame(
+            geom, _face_vector(geom, f, disp), f, point
+        ).normalize()
+        _unrequire_frames(geom)
+        return g
+
+    def distance_gradient(
+        self, mut geom: Some[IntrinsicGeometry], v: Vertex
+    ) raises -> Vector2:
+        """Returns the gradient of the distance at a vertex, in its
+        tangent basis.
+
+        Args:
+            geom: The geometry the solver was built from.
+            v: The vertex.
+
+        Returns:
+            As for a point.
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        return self.distance_gradient(geom, SurfacePoint(v))
+
+    def log(
+        self, mut geom: Some[IntrinsicGeometry], point: SurfacePoint
+    ) raises -> Vector2:
+        """Returns the logarithmic map at the nearest source: the vector in
+        the source's tangent basis (its vertex's, edge's, or face's) along
+        the shortest path to the point, as long as the path.
+
+        Args:
+            geom: The geometry the solver was built from.
+            point: The point.
+
+        Returns:
+            The log map (zero at a source or if unreached).
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        var trace = self.trace_back(geom, point)
+        var n = len(trace.path) - 1
+        if n <= 0:
+            return Vector2.zero()
+        ref mesh = geom.mesh()
+        var source = trace.path[n]
+        var f = shared_face(mesh, source, trace.path[n - 1])
+        var disp = (
+            trace.path[n - 1].in_face(mesh, f).face_coords
+            - source.in_face(mesh, f).face_coords
+        )
+        _require_frames(geom)
+        var dir = _to_point_frame(geom, _face_vector(geom, f, disp), f, source)
+        _unrequire_frames(geom)
+        return dir.normalize() * trace.length
+
+    def log(
+        self, mut geom: Some[IntrinsicGeometry], v: Vertex
+    ) raises -> Vector2:
+        """Returns the logarithmic map at the nearest source, of a
+        vertex.
+
+        Args:
+            geom: The geometry the solver was built from.
+            v: The vertex.
+
+        Returns:
+            As for a point.
+
+        Raises:
+            Error: If the geometry is not the solver's.
+        """
+        return self.log(geom, SurfacePoint(v))
+
+    def edge_intervals(self, e: Edge) -> List[EdgeInterval]:
+        """Returns the intervals of an edge after the last propagation, in
+        order along it.
+
+        Args:
+            e: The edge.
+
+        Returns:
+            Its intervals (none before it is reached).
+        """
+        var out = List[EdgeInterval]()
+        var p = self._first[e]
+        while p != _NONE:
+            ref iv = self._pool[p]
+            out.append(
+                EdgeInterval(
+                    iv.start,
+                    self._stop(p),
+                    _to_inf(iv.d),
+                    iv.pseudo_x,
+                    iv.pseudo_y,
+                    _to_inf(iv.min),
+                    iv.source_index,
+                    iv.direction == _FROM_SOURCE,
+                )
+            )
+            p = iv.next
+        return out^
+
+    def statistics(self) -> ExactGeodesicStatistics:
+        """Returns what the last propagation did.
+
+        Returns:
+            Its interval count, queue size, iterations, and where it
+            stopped.
+        """
+        var n = 0
+        for i in range(self._n_edges):
+            var p = self._first[Edge(i)]
+            while p != _NONE:
+                n += 1
+                p = self._pool[p].next
+        return ExactGeodesicStatistics(
+            n,
+            self._n_edges,
+            self._max_queue_size,
+            self._iterations,
+            _to_inf(self._stopped_at),
+        )
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _check(self, geom: Some[IntrinsicGeometry]) raises:
+        """Raises unless `geom` has the element counts of the geometry the
+        solver was built from."""
+        ref mesh = geom.mesh()
+        if (
+            mesh.n_vertices() != self._n_vertices
+            or mesh.n_edges() != self._n_edges
+            or mesh.n_faces() != self._n_faces
+        ):
+            raise Error(
+                "GeodesicAlgorithmExact: given another geometry than the one"
+                " it was built from"
+            )
 
     def _set_stop_conditions(
         mut self,
@@ -767,6 +1202,8 @@ struct GeodesicAlgorithmExact(Movable):
         stop_points: List[SurfacePoint],
         max_distance: Float64,
     ) raises:
+        """Records the maximum distance and the vertex nearest each stop
+        point."""
         self._max_distance = max_distance
         self._stop_vertices = List[_StopVertex]()
         for point in stop_points:
@@ -782,10 +1219,13 @@ struct GeodesicAlgorithmExact(Movable):
     def _check_stop_conditions(
         mut self, mesh: ManifoldSurfaceMesh, mut index: Int
     ) -> Bool:
-        """Whether the propagation can stop: the nearest queued interval is
-        at least the maximum distance away, or beyond every stop point.
-        (geometry-central ignores the distance when there are no stop
-        points, and requires both when there are.)"""
+        """Returns whether the propagation can stop: the nearest queued
+        interval is at least the maximum distance away, or beyond every
+        stop point.
+
+        geometry-central ignores the distance when there are no stop
+        points, and requires both when there are.
+        """
         var queue_distance = self._peek_min()
         if queue_distance >= self._max_distance:
             return True
@@ -805,6 +1245,8 @@ struct GeodesicAlgorithmExact(Movable):
     def _initialize_propagation_data(
         mut self, mesh: ManifoldSurfaceMesh
     ) raises:
+        """Clears the intervals and queues the sources' intervals on the
+        edges they see."""
         self._pool = List[_Interval]()
         self._free = List[Int]()
         self._queued = List[Bool]()
@@ -1042,8 +1484,9 @@ struct GeodesicAlgorithmExact(Movable):
                 self._insert(previous)
 
     def _intersect_intervals(self, zero: Int, one: _Interval) -> _Intersection:
-        """Splits the overlap of a stored interval and a candidate into at
-        most five pieces, each taken from the nearer of the two."""
+        """Returns the overlap of a stored interval and a candidate split
+        into at most five pieces, each taken from the nearer of the
+        two."""
         var z = self._pool[zero]
         var z_stop = self._stop(zero)
         var local_epsilon = SMALLEST_INTERVAL_RATIO * one.edge_length
@@ -1154,11 +1597,8 @@ struct GeodesicAlgorithmExact(Movable):
         start[0] = z.start
         return _Intersection(n, start, new)
 
-    # ===------------------------------------------------------------------=== #
-    # Interval storage and the queue
-    # ===------------------------------------------------------------------=== #
-
     def _alloc(mut self) -> Int:
+        """Returns a free pool index, growing the pool if none is free."""
         if len(self._free) > 0:
             return self._free.pop()
         self._pool.append(_Interval.empty(Edge(), 0.0))
@@ -1179,12 +1619,16 @@ struct GeodesicAlgorithmExact(Movable):
         return p
 
     def _stop(self, p: Int) -> Float64:
+        """Returns where a stored interval stops: where the next one
+        starts, or at the edge's end."""
         var nxt = self._pool[p].next
         if nxt != _NONE:
             return self._pool[nxt].start
         return self._pool[p].edge_length
 
     def _insert(mut self, p: Int):
+        """Queues an interval (again, if it is queued: its older entry goes
+        stale)."""
         if self._queued[p]:
             self._n_queued -= 1
         self._stamp[p] += 1
@@ -1204,7 +1648,8 @@ struct GeodesicAlgorithmExact(Movable):
             i = parent
 
     def _erase(mut self, p: Int) -> Bool:
-        """Takes an interval off the queue; whether it was on it."""
+        """Takes an interval off the queue; returns whether it was on
+        it."""
         if self._pool[p].min < GEODESIC_INF / 10.0 and self._queued[p]:
             self._queued[p] = False
             self._stamp[p] += 1
@@ -1213,6 +1658,7 @@ struct GeodesicAlgorithmExact(Movable):
         return False
 
     def _pop_heap(mut self):
+        """Removes the heap's top entry."""
         var last = self._heap.pop()
         if len(self._heap) == 0:
             return
@@ -1240,14 +1686,18 @@ struct GeodesicAlgorithmExact(Movable):
             self._pop_heap()
 
     def _queue_empty(mut self) -> Bool:
+        """Returns whether no interval is queued."""
         self._clean_top()
         return len(self._heap) == 0
 
     def _peek_min(mut self) -> Float64:
+        """Returns the smallest distance in the queue."""
         self._clean_top()
         return self._heap[0].min
 
     def _pop(mut self) -> Int:
+        """Takes the nearest interval off the queue and returns its pool
+        index."""
         self._clean_top()
         var p = self._heap[0].slot
         self._pop_heap()
@@ -1255,23 +1705,23 @@ struct GeodesicAlgorithmExact(Movable):
         self._n_queued -= 1
         return p
 
-    # ===------------------------------------------------------------------=== #
-    # Reading the intervals
-    # ===------------------------------------------------------------------=== #
-
     def _covering_interval(self, e: Edge, offset: Float64) -> Int:
+        """Returns the interval of an edge that covers a position (the
+        first that stops at or after it), or `_NONE`."""
         var p = self._first[e]
         while p != _NONE and self._stop(p) < offset:
             p = self._pool[p].next
         return p
 
     def _signal(self, e: Edge, x: Float64) -> Float64:
+        """Returns the distance at a position along an edge
+        (`GEODESIC_INF` if no interval covers it)."""
         var p = self._covering_interval(e, x)
         return self._pool[p].signal(x) if p != _NONE else GEODESIC_INF
 
     def _edge_frame(self, mesh: ManifoldSurfaceMesh, hf: Halfedge) -> Vector2:
-        """Where the third vertex of `hf`'s face lies in the frame with
-        `hf`'s tail at the origin and its tip at `(length, 0)`."""
+        """Returns where the third vertex of `hf`'s face lies in the frame
+        with `hf`'s tail at the origin and its tip at `(length, 0)`."""
         var l = self._lengths[mesh.edge(hf)]
         var b = self._lengths[mesh.edge(mesh.next(hf))]
         var c = self._lengths[mesh.edge(mesh.next(mesh.next(hf)))]
@@ -1281,9 +1731,9 @@ struct GeodesicAlgorithmExact(Movable):
     def _local_coordinates(
         self, mesh: ManifoldSurfaceMesh, e: Edge, point: SurfacePoint
     ) raises -> Vector2:
-        """A point's coordinates in an edge's frame (its first halfedge's
-        tail at the origin, its tip at `(length, 0)`), above the axis: the
-        point must share a face with the edge."""
+        """Returns a point's coordinates in an edge's frame (its first
+        halfedge's tail at the origin, its tip at `(length, 0)`), above the
+        axis; the point must share a face with the edge."""
         var f = shared_face(mesh, point, SurfacePoint(e, 0.5))
         if f == Face():
             raise Error(
@@ -1319,7 +1769,8 @@ struct GeodesicAlgorithmExact(Movable):
     def _surface_distance(
         self, mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
     ) raises -> Float64:
-        """The straight distance between two points of one face."""
+        """Returns the straight distance between two points of one
+        face."""
         var f = shared_face(mesh, a, b)
         if f == Face():
             raise Error(
@@ -1342,8 +1793,9 @@ struct GeodesicAlgorithmExact(Movable):
     def _find_closest_point(
         self, mesh: ManifoldSurfaceMesh, e: Edge, point: SurfacePoint
     ) raises -> _Best:
-        """The interval of an edge through which a point (sharing a face
-        with it) is nearest a source (`IntervalList::find_closest_point`)."""
+        """Returns the interval of an edge through which a point (sharing
+        a face with it) is nearest a source
+        (`IntervalList::find_closest_point`)."""
         var xy = self._local_coordinates(mesh, e, point)
         var best = _Best(_NONE, GEODESIC_INF, 0.0, -1)
         var p = self._first[e]
@@ -1362,8 +1814,8 @@ struct GeodesicAlgorithmExact(Movable):
     def _best_point_on_edges(
         self, mesh: ManifoldSurfaceMesh, point: SurfacePoint
     ) raises -> _Best:
-        """The nearest-source interval among the edges a shortest path to
-        `point` can last cross (`possible_traceback_edges` and
+        """Returns the nearest-source interval among the edges a shortest
+        path to `point` can last cross (`possible_traceback_edges` and
         `best_point_on_the_edge_set`)."""
         var best = _Best(_NONE, GEODESIC_INF, 0.0, -1)
         for e in _traceback_edges(mesh, point):
@@ -1375,7 +1827,7 @@ struct GeodesicAlgorithmExact(Movable):
     def _best_first_interval(
         self, mesh: ManifoldSurfaceMesh, point: SurfacePoint
     ) raises -> _Best:
-        """The interval that gives a point its distance."""
+        """Returns the interval that gives a point its distance."""
         var best = _Best(_NONE, GEODESIC_INF, 0.0, -1)
         if point.type == SurfacePointType.VERTEX:
             for he in mesh.outgoing_halfedges(point.vertex):
@@ -1419,8 +1871,9 @@ struct GeodesicAlgorithmExact(Movable):
     def _point_on(
         self, mesh: ManifoldSurfaceMesh, interval: Int, position: Float64
     ) -> SurfacePoint:
-        """The point at a position along an interval's edge, snapped to the
-        edge's ends within `SMALLEST_INTERVAL_RATIO` of its length."""
+        """Returns the point at a position along an interval's edge,
+        snapped to the edge's ends within `SMALLEST_INTERVAL_RATIO` of its
+        length."""
         var e = self._pool[interval].edge
         var he = mesh.halfedge(e)
         var length = self._lengths[e]
@@ -1434,10 +1887,10 @@ struct GeodesicAlgorithmExact(Movable):
     def _step(
         self, mesh: ManifoldSurfaceMesh, point: SurfacePoint
     ) raises -> _Best:
-        """The last stretch of the shortest path to a point: the interval
-        (and the position along its edge) through which it last crosses an
-        edge, or `_NONE` and the source if it comes straight from a source
-        sharing a face with the point."""
+        """Returns the last stretch of the shortest path to a point: the
+        interval (and the position along its edge) through which it last
+        crosses an edge, or `_NONE` and the source if it comes straight
+        from a source sharing a face with the point."""
         var via = self._best_point_on_edges(mesh, point)
         var direct = _Best(_NONE, GEODESIC_INF, 0.0, -1)
         for i in range(len(self._sources)):
@@ -1457,364 +1910,6 @@ struct GeodesicAlgorithmExact(Movable):
             raise Error("GeodesicAlgorithmExact: lost the path to the source")
         return via
 
-    # ===------------------------------------------------------------------=== #
-    # Queries
-    # ===------------------------------------------------------------------=== #
-
-    def closest_source[
-        G: IntrinsicGeometry
-    ](self, geom: G, point: SurfacePoint) raises -> ClosestSource:
-        """The source nearest a point, and its distance.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            point: The point.
-
-        Returns:
-            The source's index and the distance (-1 and `inf` if
-            unreached).
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        self._check(geom)
-        var best = self._best_first_interval(geom.mesh(), point)
-        if best.distance >= GEODESIC_INF / 2.0:
-            return ClosestSource(-1, inf[DType.float64]())
-        return ClosestSource(best.source, best.distance)
-
-    def closest_source[
-        G: IntrinsicGeometry
-    ](self, geom: G, v: Vertex) raises -> ClosestSource:
-        """The source nearest a vertex, and its distance.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            v: The vertex.
-
-        Returns:
-            As for a point.
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        return self.closest_source(geom, SurfacePoint(v))
-
-    def distance[
-        G: IntrinsicGeometry
-    ](self, geom: G, point: SurfacePoint) raises -> Float64:
-        """The geodesic distance from the nearest source to a point.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            point: The point.
-
-        Returns:
-            The distance (`inf` if unreached).
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        return self.closest_source(geom, point).distance
-
-    def distance[
-        G: IntrinsicGeometry
-    ](self, geom: G, v: Vertex) raises -> Float64:
-        """The geodesic distance from the nearest source to a vertex.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            v: The vertex.
-
-        Returns:
-            The distance (`inf` if unreached).
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        return self.closest_source(geom, SurfacePoint(v)).distance
-
-    def distance_function[
-        G: IntrinsicGeometry
-    ](self, geom: G) raises -> VertexData[Float64]:
-        """The geodesic distance at every vertex.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-
-        Returns:
-            The distance at each vertex (`inf` where unreached).
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        self._check(geom)
-        ref mesh = geom.mesh()
-        var out = VertexData[Float64](mesh, 0.0)
-        for v in mesh.vertices():
-            out[v] = _to_inf(
-                self._best_first_interval(mesh, SurfacePoint(v)).distance
-            )
-        return out^
-
-    def trace_back[
-        G: IntrinsicGeometry
-    ](self, geom: G, point: SurfacePoint) raises -> TraceBackResult:
-        """The shortest path from a point back to its nearest source.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            point: The start.
-
-        Returns:
-            The path (from `point` to the source, each consecutive pair
-            in one face) and its length; an empty path if unreached.
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        self._check(geom)
-        ref mesh = geom.mesh()
-        var best = self._best_first_interval(mesh, point)
-        if best.distance >= GEODESIC_INF / 2.0:
-            return TraceBackResult(List[SurfacePoint](), inf[DType.float64]())
-        var path: List[SurfacePoint] = [point]
-        var source: Int
-        var limit = 4 * self._n_edges + 16
-        while True:
-            var step = self._step(mesh, path[len(path) - 1])
-            if step.interval == _NONE:
-                source = step.source
-                break
-            source = self._pool[step.interval].source_index
-            path.append(self._point_on(mesh, step.interval, step.position))
-            if self._pool[step.interval].direction == _FROM_SOURCE:
-                break
-            if len(path) > limit:
-                raise Error(
-                    "GeodesicAlgorithmExact: lost the path to the source"
-                )
-        var s = self._sources[source]
-        var back = path[len(path) - 1]
-        if back != s:
-            var d = self._surface_distance(mesh, back, s)
-            var f = shared_face(mesh, back, s)
-            var scale = 0.0
-            for e in mesh.adjacent_edges(f):
-                scale = max(scale, self._lengths[e])
-            if len(path) > 1 and d <= SMALLEST_INTERVAL_RATIO * scale:
-                # the trace already ended at the source, to rounding
-                path[len(path) - 1] = s
-            elif d > 0.0:
-                path.append(s)
-        return TraceBackResult(path^, best.distance)
-
-    def trace_back[
-        G: IntrinsicGeometry
-    ](self, geom: G, v: Vertex) raises -> TraceBackResult:
-        """The shortest path from a vertex back to its nearest source.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            v: The start.
-
-        Returns:
-            As for a point.
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        return self.trace_back(geom, SurfacePoint(v))
-
-    def distance_gradient[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, point: SurfacePoint) raises -> Vector2:
-        """The gradient of the distance at a point: the unit vector along
-        the shortest path, pointing away from the source, in the point's
-        tangent basis (its vertex's, edge's, or face's).
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            point: The point.
-
-        Returns:
-            The gradient (zero at a source; NaN if unreached).
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        self._check(geom)
-        var best = self._best_first_interval(geom.mesh(), point)
-        if best.distance >= GEODESIC_INF / 2.0:
-            return Vector2.undefined()
-        var step = self._step(geom.mesh(), point)
-        var closest = self._sources[step.source]
-        if step.interval != _NONE:
-            closest = self._point_on(geom.mesh(), step.interval, step.position)
-        var f = shared_face(geom.mesh(), point, closest)
-        var disp = (
-            point.in_face(geom.mesh(), f).face_coords
-            - closest.in_face(geom.mesh(), f).face_coords
-        )
-        if disp == Vector3.zero():
-            return Vector2.zero()
-        _require_frames(geom)
-        var g = _to_point_frame(
-            geom, _face_vector(geom, f, disp), f, point
-        ).normalize()
-        _unrequire_frames(geom)
-        return g
-
-    def distance_gradient[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, v: Vertex) raises -> Vector2:
-        """The gradient of the distance at a vertex, in its tangent basis.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            v: The vertex.
-
-        Returns:
-            As for a point.
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        return self.distance_gradient(geom, SurfacePoint(v))
-
-    def log[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, point: SurfacePoint) raises -> Vector2:
-        """The logarithmic map at the nearest source: the vector in the
-        source's tangent basis (its vertex's, edge's, or face's) along the
-        shortest path to the point, as long as the path.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            point: The point.
-
-        Returns:
-            The log map (zero at a source or if unreached).
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        var trace = self.trace_back(geom, point)
-        var n = len(trace.path) - 1
-        if n <= 0:
-            return Vector2.zero()
-        ref mesh = geom.mesh()
-        var source = trace.path[n]
-        var f = shared_face(mesh, source, trace.path[n - 1])
-        var disp = (
-            trace.path[n - 1].in_face(mesh, f).face_coords
-            - source.in_face(mesh, f).face_coords
-        )
-        _require_frames(geom)
-        var dir = _to_point_frame(geom, _face_vector(geom, f, disp), f, source)
-        _unrequire_frames(geom)
-        return dir.normalize() * trace.length
-
-    def log[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, v: Vertex) raises -> Vector2:
-        """The logarithmic map at the nearest source, of a vertex.
-
-        Parameters:
-            G: The geometry type.
-
-        Args:
-            geom: The geometry the solver was built from.
-            v: The vertex.
-
-        Returns:
-            As for a point.
-
-        Raises:
-            If the geometry is not the solver's.
-        """
-        return self.log(geom, SurfacePoint(v))
-
-    def edge_intervals(self, e: Edge) -> List[EdgeInterval]:
-        """The intervals of an edge after the last propagation, in order
-        along it.
-
-        Args:
-            e: The edge.
-
-        Returns:
-            Its intervals (none before it is reached).
-        """
-        var out = List[EdgeInterval]()
-        var p = self._first[e]
-        while p != _NONE:
-            ref iv = self._pool[p]
-            out.append(
-                EdgeInterval(
-                    iv.start,
-                    self._stop(p),
-                    _to_inf(iv.d),
-                    iv.pseudo_x,
-                    iv.pseudo_y,
-                    _to_inf(iv.min),
-                    iv.source_index,
-                    iv.direction == _FROM_SOURCE,
-                )
-            )
-            p = iv.next
-        return out^
-
-    def statistics(self) -> ExactGeodesicStatistics:
-        """What the last propagation did.
-
-        Returns:
-            Its interval count, queue size, iterations, and where it
-            stopped.
-        """
-        var n = 0
-        for i in range(self._n_edges):
-            var p = self._first[Edge(i)]
-            while p != _NONE:
-                n += 1
-                p = self._pool[p].next
-        return ExactGeodesicStatistics(
-            n,
-            self._n_edges,
-            self._max_queue_size,
-            self._iterations,
-            _to_inf(self._stopped_at),
-        )
-
 
 # ===----------------------------------------------------------------------=== #
 # Helpers
@@ -1828,6 +1923,10 @@ def _compute_positive_intersection(
     sin_alpha: Float64,
     cos_alpha: Float64,
 ) -> Float64:
+    """Returns where the line from the pseudo-source through `start` meets
+    the next edge, rotated by the corner angle `alpha`: a distance along
+    the next edge, 0 if it passes through the corner, or -1 if it misses
+    the edge."""
     var denominator = sin_alpha * (pseudo_x - start) - cos_alpha * pseudo_y
     if denominator < 0.0:
         return -1.0
@@ -1853,10 +1952,10 @@ def _compute_propagated_parameters(
     turn_right: Bool,
     mut candidates: List[_Interval],
 ) -> Int:
-    """The windows an interval casts on the next edge of a face (whose
-    corner with the interval's edge has angle `alpha`), in that edge's
-    frame: none, one, or two (the second from the interval's end vertex,
-    if paths may bend there). Returns how many."""
+    """Computes the windows an interval casts on the next edge of a face
+    (whose corner with the interval's edge has angle `alpha`), in that
+    edge's frame: none, one, or two (the second from the interval's end
+    vertex, if paths may bend there). Returns how many."""
     # the pseudo-source is on the edge
     if abs(pseudo_y) <= 1e-30:
         if first_interval and pseudo_x <= 0.0:
@@ -1933,6 +2032,8 @@ def _compute_propagated_parameters(
 def _edges_visible_from_source(
     mesh: ManifoldSurfaceMesh, source: SurfacePoint
 ) -> List[Edge]:
+    """Returns the edges a source sees directly: a vertex's edges, an edge
+    point's edge, a face point's face's edges."""
     var out = List[Edge]()
     if source.type == SurfacePointType.VERTEX:
         for e in mesh.adjacent_edges(source.vertex):
@@ -1948,8 +2049,9 @@ def _edges_visible_from_source(
 def _traceback_edges(
     mesh: ManifoldSurfaceMesh, point: SurfacePoint
 ) -> List[Edge]:
-    """The edges a shortest path to a point can last cross: those opposite
-    a vertex, the other edges of an edge's faces, a face's edges."""
+    """Returns the edges a shortest path to a point can last cross: those
+    opposite a vertex, the other edges of an edge's faces, a face's
+    edges."""
     var out = List[Edge]()
     if point.type == SurfacePointType.VERTEX:
         for he in mesh.outgoing_halfedges(point.vertex):
@@ -1970,9 +2072,9 @@ def _traceback_edges(
 def _closest_vertices(
     mesh: ManifoldSurfaceMesh, point: SurfacePoint
 ) -> List[Vertex]:
-    """The vertices sharing a face with a point (all of them for a vertex
-    or face point; for an edge point, its ends and the opposite
-    vertices)."""
+    """Returns the vertices nearest a point: the vertex itself, an edge
+    point's ends and opposite vertices, or a face point's face's
+    vertices."""
     var out = List[Vertex]()
     if point.type == SurfacePointType.VERTEX:
         out.append(point.vertex)
@@ -1991,11 +2093,11 @@ def _closest_vertices(
     return out^
 
 
-def _face_vector[
-    G: IntrinsicGeometry
-](geom: G, f: Face, disp: Vector3) -> Vector2:
-    """A barycentric displacement in face `f` as a vector in the face's
-    tangent basis (`HALFEDGE_VECTORS_IN_FACE` must be required)."""
+def _face_vector(
+    geom: Some[IntrinsicGeometry], f: Face, disp: Vector3
+) -> Vector2:
+    """Returns a barycentric displacement in face `f` as a vector in the
+    face's tangent basis (`HALFEDGE_VECTORS_IN_FACE` must be required)."""
     ref mesh = geom.mesh()
     ref hv = geom.halfedge_vectors_in_face()
     var h = mesh.halfedge(f)
@@ -2004,13 +2106,14 @@ def _face_vector[
     )
 
 
-def _to_point_frame[
-    G: IntrinsicGeometry
-](geom: G, v: Vector2, f: Face, p: SurfacePoint) raises -> Vector2:
-    """A vector in face `f`'s tangent basis in the basis of a point of the
-    face: its vertex's, its edge's (along the edge's first halfedge), or
-    the face's (`transformToCoordinateSystem`; `HALFEDGE_VECTORS_IN_FACE`
-    and `HALFEDGE_VECTORS_IN_VERTEX` must be required)."""
+def _to_point_frame(
+    geom: Some[IntrinsicGeometry], v: Vector2, f: Face, p: SurfacePoint
+) raises -> Vector2:
+    """Returns a vector in face `f`'s tangent basis in the basis of a
+    point of the face: its vertex's, its edge's (along the edge's first
+    halfedge), or the face's (`transform_to_coordinate_system`;
+    `HALFEDGE_VECTORS_IN_FACE` and `HALFEDGE_VECTORS_IN_VERTEX` must be
+    required)."""
     ref mesh = geom.mesh()
     if p.type == SurfacePointType.VERTEX:
         for h in mesh.adjacent_halfedges(f):
@@ -2032,24 +2135,23 @@ def _to_point_frame[
     return v
 
 
-def _require_frames[G: IntrinsicGeometry](mut geom: G) raises:
+def _require_frames(mut geom: Some[IntrinsicGeometry]) raises:
+    """Requires the halfedge vectors in faces and in vertices."""
     geom.require[Quantity.HALFEDGE_VECTORS_IN_FACE]()
     geom.require[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
 
 
-def _unrequire_frames[G: IntrinsicGeometry](mut geom: G) raises:
+def _unrequire_frames(mut geom: Some[IntrinsicGeometry]) raises:
+    """Unrequires the halfedge vectors in vertices and in faces."""
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_FACE]()
 
 
-def exact_geodesic_distance[
-    G: IntrinsicGeometry
-](mut geom: G, v: Vertex) raises -> VertexData[Float64]:
-    """The exact geodesic distance from a vertex to every vertex
-    (geometry-central's `exactGeodesicDistance`).
-
-    Parameters:
-        G: The geometry type.
+def exact_geodesic_distance(
+    mut geom: Some[IntrinsicGeometry], v: Vertex
+) raises -> VertexData[Float64]:
+    """Returns the exact geodesic distance from a vertex to every
+    vertex.
 
     Args:
         geom: The geometry (a triangle mesh).
@@ -2059,7 +2161,7 @@ def exact_geodesic_distance[
         The distance at each vertex (`inf` where unreached).
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var mmp = GeodesicAlgorithmExact(geom)
     mmp.propagate(geom, v)

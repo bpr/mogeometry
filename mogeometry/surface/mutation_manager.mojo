@@ -5,9 +5,9 @@
 # 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Mesh mutation with constraints and callbacks (`mogeometry.surface.mutation_manager`)
-====================================================================================
+"""Mutates a triangle mesh subject to constraints, calling a policy before
+and after each mutation.
+
 `MutationManager` performs the low-level mutations of a triangle mesh
 (flip, split and collapse an edge, split a face, move a vertex) on a
 `VertexPositionGeometry`, placing new vertices, or on a bare
@@ -18,28 +18,10 @@ that data the caller keeps on the mesh can follow it. geometry-central's
 remeshing, subdivision, and simplification take one (to be ported with
 them), so that their callers can constrain them and track their changes.
 
-```mojo
-var mm = MutationManager()
-var he = mm.split_edge(geom, e, 0.5)          # new vertex at the midpoint
-var v = mm.collapse_edge(geom, e2, Vector3(0, 0, 1))
-var flipped = mm.flip_edge(geom, e3)
-```
-
-A policy is a struct implementing `MutationPolicy`, whose methods do
+A policy is a struct conforming to `MutationPolicy`, whose methods do
 nothing unless overridden; it keeps whatever state it needs, including
 what a `before_*` method hands to the matching `after_*` one, and is
 read back as `mm.policy`. `MutationPolicyPair` combines two.
-
-```mojo
-struct CountSplits(MutationPolicy):
-    var n: Int
-    def __init__(out self): self.n = 0
-    def after_edge_split(mut self, mesh: ManifoldSurfaceMesh, he1: Halfedge,
-                         he2: Halfedge, t: Float64) raises:
-        self.n += 1
-
-var mm = MutationManager(CountSplits())
-```
 
 The constraints are optional containers (`set_splittable_edges(data,
 default)` ...); unset, everything is allowed. Elements a mutation adds
@@ -49,14 +31,14 @@ callbacks): whether it could be split, flipped, and collapsed, the last
 including its vertices' (an edge with an end that may not move gives
 halves that may not be collapsed).
 
-Differences from geometry-central:
+*Differences from geometry-central:*
 
-- Policies are a type parameter (`MutationManager[P]`), fixed when the
-  manager is made, not objects registered and removed at run time
-  (`registerPolicy`, `removePolicy`, `MutationPolicyHandle`), and the
-  `register*Handlers` lambdas become a policy's methods. The calls are
-  static, so a manager with no policy costs nothing. A policy's methods
-  receive the mesh (handles are bare indices; geometry-central's
+- Policies are a type parameter (`MutationManager[PolicyType]`), fixed
+  when the manager is made, not objects registered and removed at run
+  time (`register_policy`, `remove_policy`, `MutationPolicyHandle`), and
+  the `register_*_handlers` lambdas become a policy's methods. The calls
+  are static, so a manager with no policy costs nothing. A policy's
+  methods receive the mesh (handles are bare indices; geometry-central's
   callbacks reach the mesh through them).
 - The manager holds neither the mesh nor the geometry: each mutation
   takes the one it changes (`mm.split_edge(geom, e, t)`), as
@@ -65,7 +47,7 @@ Differences from geometry-central:
   they do not exist (geometry-central asserts at run time).
 - `collapse_edge(geom, e, position)` passes the policy the parameter of
   the point of `e` nearest `position`; geometry-central's declares a
-  second `tCollapse` inside its `if`, so its callbacks always get -1.
+  second `t_collapse` inside its `if`, so its callbacks always get -1.
 - `split_face(geom, f, bary)` raises if `bary` does not have one weight
   per vertex of `f`. There is no `split_face(geom, f, position)`
   (geometry-central's throws "not implemented yet").
@@ -79,6 +61,36 @@ Differences from geometry-central:
 - As in geometry-central, `before_edge_collapse` is called before the
   mesh decides whether the collapse is possible; when it is not, no
   `after_edge_collapse` follows.
+
+Examples:
+
+```mojo
+var mm = MutationManager()
+var he = mm.split_edge(geom, e, 0.5)  # new vertex at the midpoint
+var v = mm.collapse_edge(geom, e2, Vector3(0, 0, 1))
+var flipped = mm.flip_edge(geom, e3)
+```
+
+A policy that counts splits:
+
+```mojo
+struct CountSplits(MutationPolicy):
+    var n: Int
+
+    def __init__(out self):
+        self.n = 0
+
+    def after_edge_split(
+        mut self,
+        mesh: ManifoldSurfaceMesh,
+        he1: Halfedge,
+        he2: Halfedge,
+        t: Float64,
+    ) raises:
+        self.n += 1
+
+var mm = MutationManager(CountSplits())
+```
 """
 
 from std.collections import Optional
@@ -97,26 +109,28 @@ from mogeometry.surface.vertex_position_geometry import VertexPositionGeometry
 from mogeometry.utilities.elementary_geometry import (
     point_line_segment_nearest_location,
 )
-from mogeometry.utilities.mesh_data import MeshData
 from mogeometry.utilities.vector3 import Vector3
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # Policies
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 trait MutationPolicy(Deinitable, Movable):
-    """Methods `MutationManager` calls before and after each mutation
-    (geometry-central's `VertexRepositionPolicy`, `EdgeFlipPolicy`,
-    `EdgeSplitPolicy`, `EdgeCollapsePolicy`, and `FaceSplitPolicy` in
-    one). Each does nothing unless a policy overrides it.
+    """Defines the methods `MutationManager` calls before and after each
+    mutation.
+
+    The trait combines geometry-central's `VertexRepositionPolicy`,
+    `EdgeFlipPolicy`, `EdgeSplitPolicy`, `EdgeCollapsePolicy`, and
+    `FaceSplitPolicy` in one. Each method does nothing unless a policy
+    overrides it.
     """
 
     def before_vertex_reposition(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, offset: Vector3
     ) raises:
-        """Before `v` moves by `offset`.
+        """Runs before `v` moves by `offset`.
 
         Args:
             mesh: The mesh.
@@ -124,24 +138,24 @@ trait MutationPolicy(Deinitable, Movable):
             offset: How far it moves.
 
         Raises:
-            If the policy does; the vertex then does not move.
+            Error: If the policy does; the vertex then does not move.
         """
         pass
 
     def before_edge_flip(mut self, mesh: ManifoldSurfaceMesh, e: Edge) raises:
-        """Before `e` is flipped (once the manager knows it can be).
+        """Runs before `e` is flipped (once the manager knows it can be).
 
         Args:
             mesh: The mesh.
             e: The edge.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
     def after_edge_flip(mut self, mesh: ManifoldSurfaceMesh, e: Edge) raises:
-        """After `e` was flipped.
+        """Runs after `e` was flipped.
 
         Args:
             mesh: The mesh.
@@ -149,14 +163,14 @@ trait MutationPolicy(Deinitable, Movable):
                 vertices).
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
     def before_edge_split(
         mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
     ) raises:
-        """Before `e` is split at parameter `t`.
+        """Runs before `e` is split at parameter `t`.
 
         Args:
             mesh: The mesh.
@@ -164,7 +178,7 @@ trait MutationPolicy(Deinitable, Movable):
             t: Where along `e` (0 at its halfedge's tail).
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
@@ -175,7 +189,7 @@ trait MutationPolicy(Deinitable, Movable):
         he2: Halfedge,
         t: Float64,
     ) raises:
-        """After an edge was split.
+        """Runs after an edge was split.
 
         Args:
             mesh: The mesh.
@@ -185,15 +199,15 @@ trait MutationPolicy(Deinitable, Movable):
             t: Where the edge was split.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
     def before_edge_collapse(
         mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
     ) raises:
-        """Before `e` is collapsed to its point at parameter `t` (called
-        even if the mesh then refuses the collapse).
+        """Runs before `e` is collapsed to its point at parameter `t`
+        (called even if the mesh then refuses the collapse).
 
         Args:
             mesh: The mesh.
@@ -201,14 +215,14 @@ trait MutationPolicy(Deinitable, Movable):
             t: Where along `e` the new vertex goes.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
     def after_edge_collapse(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, t: Float64
     ) raises:
-        """After an edge was collapsed to `v`.
+        """Runs after an edge was collapsed to `v`.
 
         Args:
             mesh: The mesh.
@@ -216,14 +230,14 @@ trait MutationPolicy(Deinitable, Movable):
             t: Where along the edge it went.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
     def before_face_split(
         mut self, mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
     ) raises:
-        """Before a vertex is inserted in `f`.
+        """Runs before a vertex is inserted in `f`.
 
         Args:
             mesh: The mesh.
@@ -231,14 +245,14 @@ trait MutationPolicy(Deinitable, Movable):
             bary: The new vertex's weights, one per vertex of `f`.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
     def after_face_split(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, bary: List[Float64]
     ) raises:
-        """After vertex `v` was inserted in a face.
+        """Runs after vertex `v` was inserted in a face.
 
         Args:
             mesh: The mesh.
@@ -246,33 +260,47 @@ trait MutationPolicy(Deinitable, Movable):
             bary: Its weights in the face it split.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         pass
 
 
 struct NoMutationPolicy(MutationPolicy):
-    """The policy that does nothing."""
+    """Represents the policy that does nothing."""
 
     def __init__(out self):
-        """The policy."""
+        """Creates the policy."""
         pass
 
 
-struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
-    """Two policies, called in order (`first`, then `second`).
+struct MutationPolicyPair[
+    FirstPolicyType: MutationPolicy, SecondPolicyType: MutationPolicy
+](MutationPolicy):
+    """Combines two policies, called in order (`first`, then `second`).
 
     Parameters:
-        A: The first policy's type.
-        B: The second policy's type.
+        FirstPolicyType: The first policy's type.
+        SecondPolicyType: The second policy's type.
     """
 
-    var first: Self.A
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var first: Self.FirstPolicyType
     """The policy called first."""
-    var second: Self.B
+    var second: Self.SecondPolicyType
     """The policy called second."""
 
-    def __init__(out self, var first: Self.A, var second: Self.B):
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(
+        out self,
+        var first: Self.FirstPolicyType,
+        var second: Self.SecondPolicyType,
+    ):
         """Combines two policies.
 
         Args:
@@ -281,6 +309,10 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
         """
         self.first = first^
         self.second = second^
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def before_vertex_reposition(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, offset: Vector3
@@ -293,7 +325,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             offset: How far it moves.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.before_vertex_reposition(mesh, v, offset)
         self.second.before_vertex_reposition(mesh, v, offset)
@@ -306,7 +338,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             e: The edge.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.before_edge_flip(mesh, e)
         self.second.before_edge_flip(mesh, e)
@@ -319,7 +351,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             e: The edge.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.after_edge_flip(mesh, e)
         self.second.after_edge_flip(mesh, e)
@@ -335,7 +367,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             t: Where along it.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.before_edge_split(mesh, e, t)
         self.second.before_edge_split(mesh, e, t)
@@ -356,7 +388,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             t: Where the edge was split.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.after_edge_split(mesh, he1, he2, t)
         self.second.after_edge_split(mesh, he1, he2, t)
@@ -372,7 +404,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             t: Where along it.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.before_edge_collapse(mesh, e, t)
         self.second.before_edge_collapse(mesh, e, t)
@@ -388,7 +420,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             t: Where along the edge it went.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.after_edge_collapse(mesh, v, t)
         self.second.after_edge_collapse(mesh, v, t)
@@ -404,7 +436,7 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             bary: The new vertex's weights.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.before_face_split(mesh, f, bary)
         self.second.before_face_split(mesh, f, bary)
@@ -420,26 +452,30 @@ struct MutationPolicyPair[A: MutationPolicy, B: MutationPolicy](MutationPolicy):
             bary: Its weights.
 
         Raises:
-            If either does.
+            Error: If either does.
         """
         self.first.after_face_split(mesh, v, bary)
         self.second.after_face_split(mesh, v, bary)
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The manager
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
-struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
-    """Mutations of a triangle mesh (and its positions), subject to
-    constraints, with a policy called around each.
+struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
+    """Mutates a triangle mesh (and its positions), subject to constraints,
+    with a policy called around each mutation.
 
     Parameters:
-        P: The policy's type.
+        PolicyType: The policy's type.
     """
 
-    var policy: Self.P
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var policy: Self.PolicyType
     """The policy."""
     var repositionable_vertices: Optional[VertexData[Bool]]
     """Which vertices may move (and so be collapsed away); `None`: all."""
@@ -452,12 +488,16 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
     var splittable_faces: Optional[FaceData[Bool]]
     """Which faces may be split; `None`: all."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self: MutationManager[NoMutationPolicy]):
-        """A manager with no policy and no constraints."""
+        """Creates a manager with no policy and no constraints."""
         self = MutationManager[NoMutationPolicy](NoMutationPolicy())
 
-    def __init__(out self, var policy: Self.P):
-        """A manager with a policy and no constraints.
+    def __init__(out self, var policy: Self.PolicyType):
+        """Creates a manager with a policy and no constraints.
 
         Args:
             policy: The policy.
@@ -469,7 +509,11 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.flippable_edges = None
         self.splittable_faces = None
 
-    # === Constraints
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    # Constraints
 
     def set_repositionable_vertices(
         mut self, var data: VertexData[Bool], default: Bool = True
@@ -490,7 +534,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.repositionable_vertices = None
 
     def may_reposition_vertex(self, v: Vertex) -> Bool:
-        """Whether `v` may move.
+        """Returns whether `v` may move.
 
         Args:
             v: A vertex.
@@ -523,7 +567,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.splittable_edges = None
 
     def may_split_edge(self, e: Edge) -> Bool:
-        """Whether `e` may be split.
+        """Returns whether `e` may be split.
 
         Args:
             e: An edge.
@@ -552,8 +596,8 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.collapsible_edges = None
 
     def may_collapse_edge(self, mesh: ManifoldSurfaceMesh, e: Edge) -> Bool:
-        """Whether `e` may be collapsed: the constraint allows it and both
-        its vertices may move.
+        """Returns whether `e` may be collapsed: the constraint allows it and
+        both its vertices may move.
 
         Args:
             mesh: The mesh (for `e`'s vertices).
@@ -590,7 +634,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.flippable_edges = None
 
     def may_flip_edge(self, e: Edge) -> Bool:
-        """Whether `e` may be flipped.
+        """Returns whether `e` may be flipped.
 
         Args:
             e: An edge.
@@ -617,7 +661,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.splittable_faces = None
 
     def may_split_face(self, f: Face) -> Bool:
-        """Whether `f` may be split.
+        """Returns whether `f` may be split.
 
         Args:
             f: A face.
@@ -633,16 +677,17 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         return d[f]
 
     def sync(mut self, mesh: ManifoldSurfaceMesh) raises:
-        """Syncs the constraint containers to the mesh (`MeshData.sync`).
+        """Syncs the constraint containers to the mesh (`MeshData.sync()`).
+
         The mutations do this themselves; call it after changing the mesh
-        otherwise (a `compress()`, say).
+        otherwise (a `compress()`, for example).
 
         Args:
             mesh: The mesh.
 
         Raises:
-            If `MeshData.sync` does (another mesh, too many compressions
-            since the last sync).
+            Error: If `MeshData.sync()` does (another mesh, too many
+                compressions since the last sync).
         """
         if self.repositionable_vertices:
             self.repositionable_vertices.value().sync(mesh)
@@ -655,7 +700,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         if self.splittable_faces:
             self.splittable_faces.value().sync(mesh)
 
-    # === Moving a vertex
+    # Moving a vertex
 
     def reposition_vertex(
         mut self, mut geom: VertexPositionGeometry, v: Vertex, offset: Vector3
@@ -671,7 +716,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             Whether it moved (false if it may not).
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         if not self.may_reposition_vertex(v):
             return False
@@ -679,12 +724,14 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         geom.vertex_positions_mut()[v] += offset
         return True
 
-    # === Flipping an edge
+    # Flipping an edge
 
     def flip_edge(
         mut self, mut mesh: ManifoldSurfaceMesh, e: Edge
     ) raises -> Bool:
-        """Flips an edge (three flips, as geometry-central does: see the
+        """Flips an edge.
+
+        The edge is flipped three times, as geometry-central does (see the
         module's doc string).
 
         Args:
@@ -696,7 +743,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             cannot flip it).
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         if not self.may_flip_edge(e):
             return False
@@ -721,55 +768,19 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             Whether it was flipped.
 
         Raises:
-            If the policy does.
+            Error: If the policy does.
         """
         return self.flip_edge(geom.mesh_mut(), e)
 
-    # === Splitting an edge
-
-    def _before_split(
-        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
-    ) raises -> _EdgeConstraints:
-        var kept = _EdgeConstraints(
-            self.may_split_edge(e),
-            self.may_collapse_edge(mesh, e),
-            self.may_flip_edge(e),
-        )
-        self.policy.before_edge_split(mesh, e, t)
-        return kept
-
-    def _after_split(
-        mut self,
-        mesh: ManifoldSurfaceMesh,
-        front: Halfedge,
-        t: Float64,
-        kept: _EdgeConstraints,
-    ) raises -> Halfedge:
-        """The constraint updates and the policy after a split; returns
-        the back half."""
-        var back = mesh.twin(
-            mesh.prev_orbit_face(mesh.twin(mesh.prev_orbit_face(front)))
-        )
-        self.sync(mesh)
-        var e1 = mesh.edge(front)
-        var e2 = mesh.edge(back)
-        if self.splittable_edges:
-            self.splittable_edges.value()[e1] = kept.splittable
-            self.splittable_edges.value()[e2] = kept.splittable
-        if self.collapsible_edges:
-            self.collapsible_edges.value()[e1] = kept.collapsible
-            self.collapsible_edges.value()[e2] = kept.collapsible
-        if self.flippable_edges:
-            self.flippable_edges.value()[e1] = kept.flippable
-            self.flippable_edges.value()[e2] = kept.flippable
-        self.policy.after_edge_split(mesh, front, back, t)
-        return back
+    # Splitting an edge
 
     def split_edge(
         mut self, mut mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
     ) raises -> Halfedge:
         """Splits an edge of a bare mesh (connectivity only) at parameter
-        `t`, which only the policy sees.
+        `t`.
+
+        Only the policy sees `t`.
 
         Args:
             mesh: The mesh.
@@ -781,7 +792,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            If the mesh cannot split `e`, or the policy raises.
+            Error: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -805,7 +816,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            If the mesh cannot split `e`, or the policy raises.
+            Error: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -816,8 +827,10 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
     def split_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge, position: Vector3
     ) raises -> Halfedge:
-        """Splits an edge, the new vertex placed at `position`; the policy
-        sees the parameter of the point of `e` nearest it.
+        """Splits an edge, the new vertex placed at `position`.
+
+        The policy sees the parameter of the point of `e` nearest
+        `position`.
 
         Args:
             geom: The geometry.
@@ -829,7 +842,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            If the mesh cannot split `e`, or the policy raises.
+            Error: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -846,8 +859,9 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         t: Float64,
         position: Vector3,
     ) raises -> Halfedge:
-        """Splits an edge, the new vertex placed at `position`; the policy
-        sees `t`.
+        """Splits an edge, the new vertex placed at `position`.
+
+        The policy sees `t`.
 
         Args:
             geom: The geometry.
@@ -860,7 +874,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            If the mesh cannot split `e`, or the policy raises.
+            Error: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -871,13 +885,14 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         _ = self._after_split(geom.mesh(), front, t, kept)
         return front
 
-    # === Collapsing an edge
+    # Collapsing an edge
 
     def collapse_edge(
         mut self, mut mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
     ) raises -> Vertex:
-        """Collapses an edge of a bare mesh (connectivity only); `t`, where
-        the new vertex would go, only the policy sees.
+        """Collapses an edge of a bare mesh (connectivity only).
+
+        Only the policy sees `t`, where the new vertex would go.
 
         Args:
             mesh: The mesh.
@@ -889,7 +904,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses (`collapse_edge_triangular`).
 
         Raises:
-            If a face beside `e` is not a triangle, or the policy raises.
+            Error: If a face beside `e` is not a triangle, or the policy raises.
         """
         if not self.may_collapse_edge(mesh, e):
             return Vertex()
@@ -916,7 +931,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses.
 
         Raises:
-            If a face beside `e` is not a triangle, or the policy raises.
+            Error: If a face beside `e` is not a triangle, or the policy raises.
         """
         if not self.may_collapse_edge(geom.mesh(), e):
             return Vertex()
@@ -927,8 +942,10 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
     def collapse_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge, position: Vector3
     ) raises -> Vertex:
-        """Collapses an edge, the surviving vertex moved to `position`; the
-        policy sees the parameter of the point of `e` nearest it.
+        """Collapses an edge, the surviving vertex moved to `position`.
+
+        The policy sees the parameter of the point of `e` nearest
+        `position`.
 
         Args:
             geom: The geometry.
@@ -940,7 +957,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses.
 
         Raises:
-            If a face beside `e` is not a triangle, or the policy raises.
+            Error: If a face beside `e` is not a triangle, or the policy raises.
         """
         if not self.may_collapse_edge(geom.mesh(), e):
             return Vertex()
@@ -957,8 +974,9 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         t: Float64,
         position: Vector3,
     ) raises -> Vertex:
-        """Collapses an edge, the surviving vertex moved to `position`; the
-        policy sees `t`.
+        """Collapses an edge, the surviving vertex moved to `position`.
+
+        The policy sees `t`.
 
         Args:
             geom: The geometry.
@@ -971,7 +989,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses.
 
         Raises:
-            If a face beside `e` is not a triangle, or the policy raises.
+            Error: If a face beside `e` is not a triangle, or the policy raises.
         """
         if not self.may_collapse_edge(geom.mesh(), e):
             return Vertex()
@@ -984,13 +1002,15 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.policy.after_edge_collapse(geom.mesh(), v, t)
         return v
 
-    # === Splitting a face
+    # Splitting a face
 
     def split_face(
         mut self, mut mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
     ) raises -> Vertex:
         """Inserts a vertex in a face of a bare mesh (connectivity only),
-        joined to each of its vertices; `bary` only the policy sees.
+        joined to each of its vertices.
+
+        Only the policy sees `bary`.
 
         Args:
             mesh: The mesh.
@@ -1001,7 +1021,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             The new vertex; the null `Vertex()` if `f` may not be split.
 
         Raises:
-            If `bary` has the wrong length, or the policy raises.
+            Error: If `bary` has the wrong length, or the policy raises.
         """
         if not self.may_split_face(f):
             return Vertex()
@@ -1030,7 +1050,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             The new vertex; the null `Vertex()` if `f` may not be split.
 
         Raises:
-            If `bary` has the wrong length, or the policy raises.
+            Error: If `bary` has the wrong length, or the policy raises.
         """
         if not self.may_split_face(f):
             return Vertex()
@@ -1051,8 +1071,9 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         bary: List[Float64],
         position: Vector3,
     ) raises -> Vertex:
-        """Inserts a vertex in a face, at `position`; the policy sees
-        `bary`.
+        """Inserts a vertex in a face, at `position`.
+
+        The policy sees `bary`.
 
         Args:
             geom: The geometry.
@@ -1064,7 +1085,7 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
             The new vertex; the null `Vertex()` if `f` may not be split.
 
         Raises:
-            If `bary` has the wrong length, or the policy raises.
+            Error: If `bary` has the wrong length, or the policy raises.
         """
         if not self.may_split_face(f):
             return Vertex()
@@ -1076,31 +1097,81 @@ struct MutationManager[P: MutationPolicy = NoMutationPolicy](Movable):
         self.policy.after_face_split(geom.mesh(), v, bary)
         return v
 
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
 
-# ===------------------------------------------------------------------------=== #
+    def _before_split(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
+    ) raises -> _EdgeConstraints:
+        """Returns `e`'s constraints, to give the halves of the split, and
+        calls the policy before the split."""
+        var kept = _EdgeConstraints(
+            self.may_split_edge(e),
+            self.may_collapse_edge(mesh, e),
+            self.may_flip_edge(e),
+        )
+        self.policy.before_edge_split(mesh, e, t)
+        return kept
+
+    def _after_split(
+        mut self,
+        mesh: ManifoldSurfaceMesh,
+        front: Halfedge,
+        t: Float64,
+        kept: _EdgeConstraints,
+    ) raises -> Halfedge:
+        """Updates the constraints and calls the policy after a split;
+        returns the back half."""
+        var back = mesh.twin(
+            mesh.prev_orbit_face(mesh.twin(mesh.prev_orbit_face(front)))
+        )
+        self.sync(mesh)
+        var e1 = mesh.edge(front)
+        var e2 = mesh.edge(back)
+        if self.splittable_edges:
+            self.splittable_edges.value()[e1] = kept.splittable
+            self.splittable_edges.value()[e2] = kept.splittable
+        if self.collapsible_edges:
+            self.collapsible_edges.value()[e1] = kept.collapsible
+            self.collapsible_edges.value()[e2] = kept.collapsible
+        if self.flippable_edges:
+            self.flippable_edges.value()[e1] = kept.flippable
+            self.flippable_edges.value()[e2] = kept.flippable
+        self.policy.after_edge_split(mesh, front, back, t)
+        return back
+
+
+# ===----------------------------------------------------------------------=== #
 # Helpers
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 @fieldwise_init
 struct _EdgeConstraints(ImplicitlyCopyable):
-    """An edge's constraints, kept across its split."""
+    """Holds an edge's constraints, kept across its split."""
 
     var splittable: Bool
+    """Whether the edge may be split."""
     var collapsible: Bool
+    """Whether the edge may be collapsed (its vertices' constraints
+    included)."""
     var flippable: Bool
+    """Whether the edge may be flipped."""
 
 
 @fieldwise_init
 struct _Ends(ImplicitlyCopyable):
-    """The positions of an edge's ends."""
+    """Holds the positions of an edge's ends."""
 
     var tail: Vector3
+    """The position of the tail of the edge's halfedge."""
     var tip: Vector3
+    """The position of the tip of the edge's halfedge."""
 
 
 def _ends(mut geom: VertexPositionGeometry, e: Edge) raises -> _Ends:
-    """The positions of the tail and tip of `e`'s halfedge."""
+    """Returns the positions of the tail and tip of `e`'s halfedge."""
     var he = geom.mesh().halfedge(e)
     var a = geom.mesh().tail_vertex(he)
     var b = geom.mesh().tip_vertex(he)
@@ -1109,7 +1180,7 @@ def _ends(mut geom: VertexPositionGeometry, e: Edge) raises -> _Ends:
 
 
 def _edge_allowed(data: Optional[EdgeData[Bool]], e: Edge) -> Bool:
-    """True if the constraint is unset, else its value at `e` (its
+    """Returns true if the constraint is unset, else its value at `e` (its
     default past the container's end)."""
     if not data:
         return True
@@ -1120,6 +1191,7 @@ def _edge_allowed(data: Optional[EdgeData[Bool]], e: Edge) -> Bool:
 
 
 def _check_bary(mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]) raises:
+    """Raises unless `bary` has one weight per vertex of `f`."""
     if len(bary) != mesh.degree(f):
         raise Error(
             String(

@@ -4,8 +4,9 @@
 # (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and
 # the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""The `Vector3` layout experiment (docs/plan.md, Performance
-experiments): three `Float64` fields, or a `SIMD[DType.float64, 4]`?
+"""Measures which `Vector3` layout is faster: three `Float64` fields, or
+a `SIMD[DType.float64, 4]` (the layout experiment of docs/plan.md,
+Performance experiments).
 
 Two parts, on a torus of 1M triangles (500K vertices), in grid order and
 with its vertices and faces randomly relabeled:
@@ -206,17 +207,17 @@ struct Simd(TrivialRegisterPassable, Vec):
         return Vector3(self.v[0], self.v[1], self.v[2])
 
 
-struct Points[V: Vec, soa: Bool](Movable):
-    """Vectors by index: a list of `V`, or (`soa`) three lists of
+struct Points[VectorType: Vec, soa: Bool](Movable):
+    """Vectors by index: a list of `VectorType`, or (`soa`) three lists of
     `Float64`."""
 
-    var aos: List[Self.V]
+    var aos: List[Self.VectorType]
     var xs: List[Float64]
     var ys: List[Float64]
     var zs: List[Float64]
 
     def __init__(out self, n: Int):
-        self.aos = List[Self.V]()
+        self.aos = List[Self.VectorType]()
         self.xs = List[Float64]()
         self.ys = List[Float64]()
         self.zs = List[Float64]()
@@ -225,22 +226,24 @@ struct Points[V: Vec, soa: Bool](Movable):
             self.ys = List[Float64](length=n, fill=0.0)
             self.zs = List[Float64](length=n, fill=0.0)
         else:
-            self.aos = List[Self.V](length=n, fill=Self.V.make(0, 0, 0))
+            self.aos = List[Self.VectorType](
+                length=n, fill=Self.VectorType.make(0, 0, 0)
+            )
 
     def __init__(out self, ps: List[Vector3]):
         self = Self(len(ps))
         for i in range(len(ps)):
-            self.set(i, Self.V.make(ps[i].x, ps[i].y, ps[i].z))
+            self.set(i, Self.VectorType.make(ps[i].x, ps[i].y, ps[i].z))
 
     @always_inline
-    def get(self, i: Int) -> Self.V:
+    def get(self, i: Int) -> Self.VectorType:
         comptime if Self.soa:
-            return Self.V.make(self.xs[i], self.ys[i], self.zs[i])
+            return Self.VectorType.make(self.xs[i], self.ys[i], self.zs[i])
         else:
             return self.aos[i]
 
     @always_inline
-    def set(mut self, i: Int, v: Self.V):
+    def set(mut self, i: Int, v: Self.VectorType):
         comptime if Self.soa:
             var p = v.xyz()
             self.xs[i] = p.x
@@ -250,7 +253,7 @@ struct Points[V: Vec, soa: Bool](Movable):
             self.aos[i] = v
 
     @always_inline
-    def add(mut self, i: Int, v: Self.V):
+    def add(mut self, i: Int, v: Self.VectorType):
         comptime if Self.soa:
             var p = v.xyz()
             self.xs[i] += p.x
@@ -275,8 +278,8 @@ struct Points[V: Vec, soa: Bool](Movable):
 
 @always_inline
 def _cot[
-    V: Vec, soa: Bool
-](mesh: ManifoldSurfaceMesh, p: Points[V, soa], h0: Int) -> Float64:
+    VectorType: Vec, soa: Bool
+](mesh: ManifoldSurfaceMesh, p: Points[VectorType, soa], h0: Int) -> Float64:
     var h = mesh.halfedge(h0)
     var p_b = p.get(mesh.vertex(h).index())
     h = mesh.next(h)
@@ -289,8 +292,12 @@ def _cot[
 
 
 def k_normals[
-    V: Vec, soa: Bool
-](mesh: ManifoldSurfaceMesh, p: Points[V, soa], mut out: Points[V, soa]):
+    VectorType: Vec, soa: Bool
+](
+    mesh: ManifoldSurfaceMesh,
+    p: Points[VectorType, soa],
+    mut out: Points[VectorType, soa],
+):
     for f in mesh.faces():
         var h = mesh.halfedge(f)
         var a = p.get(mesh.vertex(h).index())
@@ -302,8 +309,12 @@ def k_normals[
 
 
 def k_areas[
-    V: Vec, soa: Bool
-](mesh: ManifoldSurfaceMesh, p: Points[V, soa], mut out: List[Float64]):
+    VectorType: Vec, soa: Bool
+](
+    mesh: ManifoldSurfaceMesh,
+    p: Points[VectorType, soa],
+    mut out: List[Float64],
+):
     for f in mesh.faces():
         var h = mesh.halfedge(f)
         var a = p.get(mesh.vertex(h).index())
@@ -315,15 +326,23 @@ def k_areas[
 
 
 def k_he_cotan[
-    V: Vec, soa: Bool
-](mesh: ManifoldSurfaceMesh, p: Points[V, soa], mut out: List[Float64]):
+    VectorType: Vec, soa: Bool
+](
+    mesh: ManifoldSurfaceMesh,
+    p: Points[VectorType, soa],
+    mut out: List[Float64],
+):
     for h in mesh.interior_halfedges():
         out[h.index()] = _cot(mesh, p, h.index())
 
 
 def k_e_cotan[
-    V: Vec, soa: Bool
-](mesh: ManifoldSurfaceMesh, p: Points[V, soa], mut out: List[Float64]):
+    VectorType: Vec, soa: Bool
+](
+    mesh: ManifoldSurfaceMesh,
+    p: Points[VectorType, soa],
+    mut out: List[Float64],
+):
     for e in mesh.edges():
         var s = 0.0
         for h in mesh.adjacent_interior_halfedges(e):
@@ -332,12 +351,12 @@ def k_e_cotan[
 
 
 def k_lap_pos[
-    V: Vec, soa: Bool
+    VectorType: Vec, soa: Bool
 ](
     mesh: ManifoldSurfaceMesh,
-    p: Points[V, soa],
+    p: Points[VectorType, soa],
     w: List[Float64],
-    mut out: Points[V, soa],
+    mut out: Points[VectorType, soa],
 ):
     for e in mesh.edges():
         var h = mesh.halfedge(e)
@@ -349,10 +368,10 @@ def k_lap_pos[
 
 
 def k_assemble[
-    V: Vec, soa: Bool
+    VectorType: Vec, soa: Bool
 ](
     mesh: ManifoldSurfaceMesh,
-    p: Points[V, soa],
+    p: Points[VectorType, soa],
     mut rows: List[Int32],
     mut cols: List[Int32],
     mut vals: List[Float64],
@@ -413,7 +432,7 @@ struct Torus(Movable):
         var perm_f = _permutation(len(tris), shuffle)
         var faces = List[List[Int]](length=len(tris), fill=List[Int]())
         for f in range(len(tris)):
-            faces[perm_f[f]] = tris[f].copy()
+            faces[perm_f[f]] = List[Int](copy=tris[f])
         self.mesh = ManifoldSurfaceMesh(faces)
 
 
@@ -456,12 +475,12 @@ def _row(kernel: String, variant: String, ms: Float64, check: Float64):
     print("  ", k, v, String(Float64(Int(ms * 10)) / 10), "ms   check", check)
 
 
-def bench_layout[V: Vec, soa: Bool](t: Torus, variant: String):
+def bench_layout[VectorType: Vec, soa: Bool](t: Torus, variant: String):
     ref mesh = t.mesh
-    var p = Points[V, soa](t.positions)
+    var p = Points[VectorType, soa](t.positions)
     var nv = len(t.positions)
     var nf = mesh.n_faces()
-    var normals = Points[V, soa](nf)
+    var normals = Points[VectorType, soa](nf)
     var best = Float64.MAX
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -494,9 +513,9 @@ def bench_layout[V: Vec, soa: Bool](t: Torus, variant: String):
     _row("e-cotan", variant, best, _sum(ec))
 
     best = Float64.MAX
-    var lp = Points[V, soa](nv)
+    var lp = Points[VectorType, soa](nv)
     for _ in range(RUNS):
-        lp = Points[V, soa](nv)
+        lp = Points[VectorType, soa](nv)
         var t0 = perf_counter_ns()
         k_lap_pos(mesh, p, ec, lp)
         best = min(best, _ms(t0))

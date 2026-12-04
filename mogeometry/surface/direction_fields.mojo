@@ -2,24 +2,18 @@
 # mogeometry: geometry processing on surface meshes and point clouds in Mojo.
 # Ported from geometry-central's include/geometrycentral/surface/
 # direction_fields.h and src/surface/direction_fields.cpp, with
-# smallestEigenvectorSquare from src/numerical/eigenproblem_solvers.cpp
+# smallest_eigenvector_square from src/numerical/eigenproblem_solvers.cpp
 # (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and
 # the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Direction fields (`mogeometry.surface.direction_fields`)
-========================================================
+"""Computes globally optimal direction fields on a triangle mesh, and the
+indices of their singularities.
+
 Knöppel, Crane, Pinkall, and Schröder's globally optimal direction
 fields ("Globally Optimal Direction Fields", 2013): the smoothest
 `n`-direction field on a surface, at vertices or in faces, free, aligned
 to the boundary, or aligned to the principal curvature directions; and
 the index of each singularity of a field.
-
-```mojo
-var field = compute_smoothest_vertex_direction_field(geom, n_sym=4)
-var index = compute_face_index(geom, field, n_sym=4)
-var cross = compute_curvature_aligned_face_direction_field(geom, n_sym=4)
-```
 
 An `n`-direction field (`n_sym` directions at each point, a quarter turn
 apart for `n_sym = 4`) is stored by its `n`-th power: a unit vector
@@ -31,38 +25,48 @@ Laplacian with each transport raised to the `n`-th power (cotan weights
 at vertices, weight 1 across each interior edge in faces), shifted by
 `1e-9` to make it definite:
 
-- `compute_smoothest_vertex_direction_field`,
-  `compute_smoothest_face_direction_field`: the eigenvector of the
+- `compute_smoothest_vertex_direction_field()`,
+  `compute_smoothest_face_direction_field()`: the eigenvector of the
   smallest eigenvalue of the energy against the Galerkin mass, by
   inverse iteration.
-- `compute_smoothest_boundary_aligned_vertex_direction_field`,
-  `compute_smoothest_boundary_aligned_face_direction_field`: the field
+- `compute_smoothest_boundary_aligned_vertex_direction_field()`,
+  `compute_smoothest_boundary_aligned_face_direction_field()`: the field
   fixed to the outward normal at the boundary (vertices on it, faces with
   an edge on it), and smoothest inside.
-- `compute_curvature_aligned_vertex_direction_field`,
-  `compute_curvature_aligned_face_direction_field`: the smoothest field
+- `compute_curvature_aligned_vertex_direction_field()`,
+  `compute_curvature_aligned_face_direction_field()`: the smoothest field
   pulled toward the principal curvature directions (`n_sym` 2 or 4).
-- `compute_face_index` (of a vertex field), `compute_vertex_index` (of a
-  face field): the number of turns the field makes around each face or
-  vertex, curvature included; they sum to `n_sym` times the Euler
-  characteristic on a closed surface.
+- `compute_face_index()` (of a vertex field), `compute_vertex_index()`
+  (of a face field): the number of turns the field makes around each
+  face or vertex, curvature included; they sum to `n_sym` times the
+  Euler characteristic on a closed surface.
 
 The systems are complex, in real form (`ComplexTriplets`); the definite
 ones are factored by molina's `SparseCholesky` when it succeeds, else
 by `SparseLU` (`CholeskyOrLU`), and the boundary-aligned ones, which are
 not symmetric, by `SparseLU`.
 
-Differences from geometry-central: the inverse iteration runs until it
-converges (up to 20000 steps) instead of for 50 steps, which on most
-meshes leave it far from the eigenvector: each step shrinks the error by
-the ratio of the two smallest eigenvalues, 0.6 to 0.98 on the test
-meshes (spot, bob, tori), so 50 steps leave between 1e-11 and 30% of
-the starting error. And it starts from molina's `probe_vector` instead of
-a random vector, so a smoothest field is the same on every run
-(geometry-central's, converged, agrees with it up to a global rotation:
-the eigenvector's phase). Invalid input raises: `n_sym` below 1
-(curvature alignment: other than 2 or 4, as geometry-central), boundary
-alignment on a mesh without boundary.
+*Differences from geometry-central:* the inverse iteration starts from
+molina's `probe_vector` instead of a random vector, so a smoothest field
+is the same on every run (geometry-central's, converged, agrees with it
+up to a global rotation: the eigenvector's phase). Invalid input raises:
+`n_sym` below 1 (curvature alignment: other than 2 or 4, as
+geometry-central), boundary alignment on a mesh without boundary.
+
+*Where geometry-central is wrong:* its inverse iteration runs for 50
+steps, which on most meshes leave it far from the eigenvector: each step
+shrinks the error by the ratio of the two smallest eigenvalues, 0.6 to
+0.98 on the test meshes (spot, bob, tori), so 50 steps leave between
+1e-11 and 30% of the starting error. Here it runs until it converges (up
+to 20000 steps).
+
+Examples:
+
+```mojo
+var field = compute_smoothest_vertex_direction_field(geom, n_sym=4)
+var index = compute_face_index(geom, field, n_sym=4)
+var cross = compute_curvature_aligned_face_direction_field(geom, n_sym=4)
+```
 """
 
 from std.math import floor, sqrt
@@ -96,18 +100,21 @@ comptime _MAX_ITERATIONS = 20000
 
 
 def _check_n_sym(n_sym: Int, name: StaticString) raises:
+    """Raises if `n_sym` is below 1."""
     if n_sym < 1:
         raise Error(String(name, ": n_sym must be at least 1, not ", n_sym))
 
 
-def _vertex_energy[
-    G: IntrinsicGeometry
-](mut geom: G, n_sym: Int) raises -> ComplexTriplets:
-    """The vertex connection Laplacian of `n_sym`-th powers of the
+def _vertex_energy(
+    mut geom: Some[IntrinsicGeometry], n_sym: Int
+) raises -> ComplexTriplets:
+    """Returns the vertex connection Laplacian of `n_sym`-th powers of the
     transports, shifted (geometry-central's
-    `computeVertexConnectionLaplacian`): for each halfedge `ij`, its
-    edge's cotan weight `w` at `(i, i)` and `-w r^n` at `(i, j)`, for the
-    transport `r` from `j` to `i`; `1e-9` on the diagonal, last."""
+    `compute_vertex_connection_laplacian`).
+
+    For each halfedge `ij`, its edge's cotan weight `w` is at `(i, i)` and
+    `-w r^n` at `(i, j)`, for the transport `r` from `j` to `i`; `1e-9` is
+    on the diagonal, last."""
     comptime Q = Quantity
     geom.require[Q.VERTEX_INDICES]()
     geom.require[Q.EDGE_COTAN_WEIGHTS]()
@@ -133,15 +140,16 @@ def _vertex_energy[
     return t^
 
 
-def _face_energy[
-    G: IntrinsicGeometry
-](mut geom: G, n_sym: Int) raises -> ComplexTriplets:
-    """The face connection Laplacian of `n_sym`-th powers of the
+def _face_energy(
+    mut geom: Some[IntrinsicGeometry], n_sym: Int
+) raises -> ComplexTriplets:
+    """Returns the face connection Laplacian of `n_sym`-th powers of the
     transports, shifted (geometry-central's
-    `computeFaceConnectionLaplacian`): for each interior halfedge of face
-    `i` across from face `j`, `-r^n` at `(i, j)`, for the transport `r`
-    from `j` to `i`; the number of such halfedges plus `1e-9` at
-    `(i, i)`."""
+    `compute_face_connection_laplacian`).
+
+    For each interior halfedge of face `i` across from face `j`, `-r^n` is
+    at `(i, j)`, for the transport `r` from `j` to `i`; the number of such
+    halfedges plus `1e-9` is at `(i, i)`."""
     comptime Q = Quantity
     geom.require[Q.FACE_INDICES]()
     geom.require[Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE]()
@@ -167,7 +175,7 @@ def _face_energy[
 
 
 def _mass_norm(x: RealArray, mass: CSRMatrix) raises -> Float64:
-    """`sqrt(|x^H M x|)` (geometry-central's `norm(x, M)`)."""
+    """Returns `sqrt(|x^H M x|)` (geometry-central's `norm(x, M)`)."""
     var mx = mass @ x
     var s = 0.0
     for k in range(x.size):
@@ -176,13 +184,14 @@ def _mass_norm(x: RealArray, mass: CSRMatrix) raises -> Float64:
 
 
 def _divide(mut x: RealArray, s: Float64):
+    """Divides `x` by `s` in place."""
     for k in range(x.size):
         x.unsafe_set(k, x.unsafe_get(k) / s)
 
 
 def _phase_change(x: RealArray, y: RealArray, my: RealArray) -> Vector2:
-    """The unit complex number `c` best taking `x` to `y` (`y ~ c x`): the
-    phase of `<x, y>_M`, given `my = M y`."""
+    """Returns the unit complex number `c` best taking `x` to `y`
+    (`y ~ c x`): the phase of `<x, y>_M`, given `my = M y`."""
     var re = 0.0
     var im = 0.0
     for i in range(x.size // 2):
@@ -200,10 +209,12 @@ def _phase_change(x: RealArray, y: RealArray, my: RealArray) -> Vector2:
 def _smallest_eigenvector(
     energy: CSRMatrix, mass: CSRMatrix
 ) raises -> RealArray:
-    """The eigenvector of the eigenvalue of `energy x = lambda mass x`
-    nearest 0, by inverse iteration (geometry-central's
-    `smallestEigenvectorSquare`: solve with `mass x`, normalize in the
-    mass norm), run until it converges instead of for 50 steps.
+    """Returns the eigenvector of the eigenvalue of
+    `energy x = lambda mass x` nearest 0, by inverse iteration.
+
+    This is geometry-central's `smallest_eigenvector_square` (solve with
+    `mass x`, normalize in the mass norm), run until it converges instead
+    of for 50 steps.
 
     Each step shrinks the error by `lambda_1 / lambda_2`. The change `d`
     between steps (after removing the global rotation, which is free)
@@ -244,6 +255,7 @@ def _smallest_eigenvector(
 
 
 def _unit_at(x: RealArray, i: Int) -> Vector2:
+    """Returns complex entry `i` of `x` as a unit vector."""
     return Vector2(x.unsafe_get(2 * i), x.unsafe_get(2 * i + 1)).unit()
 
 
@@ -254,10 +266,11 @@ def _dirichlet(
     mass: CSRMatrix,
 ) raises -> RealArray:
     """Solves the energy with the entries fixed (`fixed`, by dense index)
-    held at `values`, as geometry-central does: each entry `(i, j)` with
-    `i` free and `j` fixed is removed and moved to the right-hand side
-    (`b_i -= A_ij values_j`); the fixed rows are kept, so the system is
-    not symmetric; the right-hand side is `M b`."""
+    held at `values`, as geometry-central does.
+
+    Each entry `(i, j)` with `i` free and `j` fixed is removed and moved
+    to the right-hand side (`b_i -= A_ij values_j`); the fixed rows are
+    kept, so the system is not symmetric; the right-hand side is `M b`."""
     var n = len(fixed)
     var kept = ComplexTriplets(capacity=len(energy))
     var b = List[Vector2](length=n, fill=Vector2.zero())
@@ -277,6 +290,7 @@ def _dirichlet(
 
 
 def _check_curvature_n_sym(n_sym: Int, name: StaticString) raises:
+    """Raises if `n_sym` is not 2 or 4."""
     if n_sym != 2 and n_sym != 4:
         raise Error(
             String(
@@ -286,16 +300,17 @@ def _check_curvature_n_sym(n_sym: Int, name: StaticString) raises:
 
 
 def _as_n_directions(d: Vector2, n_sym: Int) -> Vector2:
-    """A principal direction (a 2-direction) as an `n_sym`-direction:
-    itself for 2, squared for 4 (`std::pow(z, 2)`, one product)."""
+    """Returns a principal direction (a 2-direction) as an
+    `n_sym`-direction: itself for 2, squared for 4 (`std::pow(z, 2)`, one
+    product)."""
     return d if n_sym == 2 else d * d
 
 
 def _aligned(
     energy: ComplexTriplets, mass: CSRMatrix, target: List[Vector2]
 ) raises -> RealArray:
-    """The solution of `E x = M d` for the target `d` scaled to unit mass
-    norm (`lambdaT = 0` in geometry-central)."""
+    """Returns the solution of `E x = M d` for the target `d` scaled to
+    unit mass norm (`lambda_t = 0` in geometry-central)."""
     var n = len(target)
     var d = real_vector(2 * n)
     for i in range(n):
@@ -311,28 +326,26 @@ def _aligned(
 # ===----------------------------------------------------------------------=== #
 
 
-def compute_smoothest_vertex_direction_field[
-    G: IntrinsicGeometry
-](mut geom: G, n_sym: Int = 1) raises -> VertexData[Vector2]:
-    """The smoothest unit `n_sym`-direction field at the vertices: the
-    eigenvector of the smallest eigenvalue of the vertex connection
-    Laplacian (of `n_sym`-th powers) against the Galerkin mass
-    (geometry-central's `computeSmoothestVertexDirectionField`).
+def compute_smoothest_vertex_direction_field(
+    mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
+) raises -> VertexData[Vector2]:
+    """Returns the smoothest unit `n_sym`-direction field at the vertices.
 
-    Parameters:
-        G: The geometry type.
+    The field is the eigenvector of the smallest eigenvalue of the vertex
+    connection Laplacian (of `n_sym`-th powers) against the Galerkin
+    mass.
 
     Args:
         geom: The geometry of a triangle mesh.
         n_sym: The number of directions (1 for a vector field, 2 for a
-            line field, 4 for a cross field).
+            line field, 4 for a cross field; defaults to 1).
 
     Returns:
         The field's `n_sym`-th power at each vertex, a unit vector in its
         tangent basis; determined up to a global rotation.
 
     Raises:
-        If `n_sym` is below 1, or a face is not a triangle.
+        Error: If `n_sym` is below 1, or a face is not a triangle.
     """
     _check_n_sym(n_sym, "compute_smoothest_vertex_direction_field")
     comptime Q = Quantity
@@ -351,27 +364,24 @@ def compute_smoothest_vertex_direction_field[
     return out^
 
 
-def compute_smoothest_face_direction_field[
-    G: IntrinsicGeometry
-](mut geom: G, n_sym: Int = 1) raises -> FaceData[Vector2]:
-    """The smoothest unit `n_sym`-direction field in the faces: the
-    eigenvector of the smallest eigenvalue of the face connection
-    Laplacian (of `n_sym`-th powers) against the face areas
-    (geometry-central's `computeSmoothestFaceDirectionField`).
+def compute_smoothest_face_direction_field(
+    mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
+) raises -> FaceData[Vector2]:
+    """Returns the smoothest unit `n_sym`-direction field in the faces.
 
-    Parameters:
-        G: The geometry type.
+    The field is the eigenvector of the smallest eigenvalue of the face
+    connection Laplacian (of `n_sym`-th powers) against the face areas.
 
     Args:
         geom: The geometry of a triangle mesh.
-        n_sym: The number of directions.
+        n_sym: The number of directions (defaults to 1).
 
     Returns:
         The field's `n_sym`-th power in each face, a unit vector in its
         tangent basis; determined up to a global rotation.
 
     Raises:
-        If `n_sym` is below 1, or a face is not a triangle.
+        Error: If `n_sym` is below 1, or a face is not a triangle.
     """
     _check_n_sym(n_sym, "compute_smoothest_face_direction_field")
     comptime Q = Quantity
@@ -391,37 +401,34 @@ def compute_smoothest_face_direction_field[
 
 
 def _check_boundary(mesh: ManifoldSurfaceMesh, name: StaticString) raises:
+    """Raises if the mesh has no boundary."""
     if not mesh.has_boundary():
         raise Error(
             String(name, ": boundary alignment on a mesh without boundary")
         )
 
 
-def compute_smoothest_boundary_aligned_vertex_direction_field[
-    G: IntrinsicGeometry
-](mut geom: G, n_sym: Int = 1) raises -> VertexData[Vector2]:
-    """The smoothest unit `n_sym`-direction field at the vertices that is
-    the outward normal at the boundary (geometry-central's
-    `computeSmoothestBoundaryAlignedVertexDirectionField`).
+def compute_smoothest_boundary_aligned_vertex_direction_field(
+    mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
+) raises -> VertexData[Vector2]:
+    """Returns the smoothest unit `n_sym`-direction field at the vertices
+    that is the outward normal at the boundary.
 
     At a boundary vertex the field is the normal to the average of its
     two boundary edges; the interior solves the vertex connection
     Laplacian with those values held fixed.
 
-    Parameters:
-        G: The geometry type.
-
     Args:
         geom: The geometry of a triangle mesh with boundary.
-        n_sym: The number of directions.
+        n_sym: The number of directions (defaults to 1).
 
     Returns:
         The field's `n_sym`-th power at each vertex, a unit vector in its
         tangent basis.
 
     Raises:
-        If `n_sym` is below 1, the mesh has no boundary, or a face is not
-        a triangle.
+        Error: If `n_sym` is below 1, the mesh has no boundary, or a face
+            is not a triangle.
     """
     comptime name = "compute_smoothest_boundary_aligned_vertex_direction_field"
     _check_n_sym(n_sym, name)
@@ -459,31 +466,27 @@ def compute_smoothest_boundary_aligned_vertex_direction_field[
     return out^
 
 
-def compute_smoothest_boundary_aligned_face_direction_field[
-    G: IntrinsicGeometry
-](mut geom: G, n_sym: Int = 1) raises -> FaceData[Vector2]:
-    """The smoothest unit `n_sym`-direction field in the faces that is the
-    outward normal in faces on the boundary (geometry-central's
-    `computeSmoothestBoundaryAlignedFaceDirectionField`).
+def compute_smoothest_boundary_aligned_face_direction_field(
+    mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
+) raises -> FaceData[Vector2]:
+    """Returns the smoothest unit `n_sym`-direction field in the faces
+    that is the outward normal in faces on the boundary.
 
     A face with an edge on the boundary gets the normal to the sum of its
     boundary edges; the other faces solve the face connection Laplacian
     with those values held fixed.
 
-    Parameters:
-        G: The geometry type.
-
     Args:
         geom: The geometry of a triangle mesh with boundary.
-        n_sym: The number of directions.
+        n_sym: The number of directions (defaults to 1).
 
     Returns:
         The field's `n_sym`-th power in each face, a unit vector in its
         tangent basis.
 
     Raises:
-        If `n_sym` is below 1, the mesh has no boundary, or a face is not
-        a triangle.
+        Error: If `n_sym` is below 1, the mesh has no boundary, or a face
+            is not a triangle.
     """
     comptime name = "compute_smoothest_boundary_aligned_face_direction_field"
     _check_n_sym(n_sym, name)
@@ -531,30 +534,28 @@ def compute_smoothest_boundary_aligned_face_direction_field[
 # ===----------------------------------------------------------------------=== #
 
 
-def compute_curvature_aligned_vertex_direction_field[
-    G: ExtrinsicGeometry
-](mut geom: G, n_sym: Int = 2) raises -> VertexData[Vector2]:
-    """A smooth unit `n_sym`-direction field at the vertices aligned to
-    the principal curvature directions (geometry-central's
-    `computeCurvatureAlignedVertexDirectionField`): the solution of
-    `E x = M d`, for the vertex connection Laplacian `E` and the
-    principal directions `d` (as `n_sym`-directions, scaled to unit mass
-    norm), so the field follows them where the curvature is anisotropic
-    and is smooth elsewhere.
+def compute_curvature_aligned_vertex_direction_field(
+    mut geom: Some[ExtrinsicGeometry], n_sym: Int = 2
+) raises -> VertexData[Vector2]:
+    """Returns a smooth unit `n_sym`-direction field at the vertices
+    aligned to the principal curvature directions.
 
-    Parameters:
-        G: The geometry type (with principal curvatures).
+    The field is the solution of `E x = M d`, for the vertex connection
+    Laplacian `E` and the principal directions `d` (as `n_sym`-directions,
+    scaled to unit mass norm), so the field follows them where the
+    curvature is anisotropic and is smooth elsewhere.
 
     Args:
-        geom: The geometry of a triangle mesh.
-        n_sym: 2 (a line field) or 4 (a cross field).
+        geom: The geometry of a triangle mesh (extrinsic: with principal
+            curvatures).
+        n_sym: 2 (a line field) or 4 (a cross field; defaults to 2).
 
     Returns:
         The field's `n_sym`-th power at each vertex, a unit vector in its
         tangent basis.
 
     Raises:
-        If `n_sym` is not 2 or 4, or a face is not a triangle.
+        Error: If `n_sym` is not 2 or 4, or a face is not a triangle.
     """
     _check_curvature_n_sym(
         n_sym, "compute_curvature_aligned_vertex_direction_field"
@@ -582,28 +583,27 @@ def compute_curvature_aligned_vertex_direction_field[
     return out^
 
 
-def compute_curvature_aligned_face_direction_field[
-    G: EmbeddedGeometry
-](mut geom: G, n_sym: Int = 2) raises -> FaceData[Vector2]:
-    """A smooth unit `n_sym`-direction field in the faces aligned to the
-    principal curvature directions (geometry-central's
-    `computeCurvatureAlignedFaceDirectionField`): as
-    `compute_curvature_aligned_vertex_direction_field`, with the face
+def compute_curvature_aligned_face_direction_field(
+    mut geom: Some[EmbeddedGeometry], n_sym: Int = 2
+) raises -> FaceData[Vector2]:
+    """Returns a smooth unit `n_sym`-direction field in the faces aligned
+    to the principal curvature directions.
+
+    The field is computed as by
+    `compute_curvature_aligned_vertex_direction_field()`, with the face
     connection Laplacian and each face's principal direction.
 
-    Parameters:
-        G: The geometry type (embedded: face principal directions).
-
     Args:
-        geom: The geometry of a triangle mesh.
-        n_sym: 2 (a line field) or 4 (a cross field).
+        geom: The geometry of a triangle mesh (embedded: with face
+            principal directions).
+        n_sym: 2 (a line field) or 4 (a cross field; defaults to 2).
 
     Returns:
         The field's `n_sym`-th power in each face, a unit vector in its
         tangent basis.
 
     Raises:
-        If `n_sym` is not 2 or 4, or a face is not a triangle.
+        Error: If `n_sym` is not 2 or 4, or a face is not a triangle.
     """
     _check_curvature_n_sym(
         n_sym, "compute_curvature_aligned_face_direction_field"
@@ -637,7 +637,8 @@ def compute_curvature_aligned_face_direction_field[
 
 
 def _turns(total: Float64) -> Int:
-    """`total / 2 pi` rounded half away from zero (`std::round`)."""
+    """Returns `total / 2 pi` rounded half away from zero
+    (`std::round`)."""
     var x = total / (2 * PI)
     if x >= 0:
         return Int(floor(x + 0.5))
@@ -645,35 +646,33 @@ def _turns(total: Float64) -> Int:
 
 
 def _angle_change(x0: Vector2, x1: Vector2, rot: Vector2) -> Float64:
-    """The angle from `rot x0` to `x1`, in `[-pi, pi)`."""
+    """Returns the angle from `rot x0` to `x1`, in `[-pi, pi)`."""
     return regularize_angle(x1.arg() - (rot * x0).arg() + PI) - PI
 
 
-def compute_face_index[
-    G: IntrinsicGeometry
-](mut geom: G, field: VertexData[Vector2], n_sym: Int = 1) raises -> FaceData[
-    Int
-]:
-    """The index of a vertex `n_sym`-direction field in each face: how
-    many times the field's `n_sym`-th power turns going around the face,
-    relative to parallel transport, plus `n_sym` times the face's
-    curvature (geometry-central's `computeFaceIndex`).
+def compute_face_index(
+    mut geom: Some[IntrinsicGeometry],
+    field: VertexData[Vector2],
+    n_sym: Int = 1,
+) raises -> FaceData[Int]:
+    """Returns the index of a vertex `n_sym`-direction field in each face.
 
-    Parameters:
-        G: The geometry type.
+    The index is how many times the field's `n_sym`-th power turns going
+    around the face, relative to parallel transport, plus `n_sym` times
+    the face's curvature.
 
     Args:
         geom: The geometry of a triangle mesh.
         field: The field's `n_sym`-th power at each vertex, in its tangent
             basis (as the direction field functions return it).
-        n_sym: The number of directions.
+        n_sym: The number of directions (defaults to 1).
 
     Returns:
         The index in each face, in units of `1 / n_sym` turn; nonzero at
         the field's singularities.
 
     Raises:
-        If `n_sym` is below 1, or a face is not a triangle.
+        Error: If `n_sym` is below 1, or a face is not a triangle.
     """
     _check_n_sym(n_sym, "compute_face_index")
     comptime Q = Quantity
@@ -698,24 +697,22 @@ def compute_face_index[
     return out^
 
 
-def compute_vertex_index[
-    G: IntrinsicGeometry
-](mut geom: G, field: FaceData[Vector2], n_sym: Int = 1) raises -> VertexData[
-    Int
-]:
-    """The index of a face `n_sym`-direction field at each vertex: how
-    many times the field's `n_sym`-th power turns going around the
-    vertex, relative to parallel transport, plus `n_sym` times the
-    vertex's angle defect (geometry-central's `computeVertexIndex`).
+def compute_vertex_index(
+    mut geom: Some[IntrinsicGeometry],
+    field: FaceData[Vector2],
+    n_sym: Int = 1,
+) raises -> VertexData[Int]:
+    """Returns the index of a face `n_sym`-direction field at each vertex.
 
-    Parameters:
-        G: The geometry type.
+    The index is how many times the field's `n_sym`-th power turns going
+    around the vertex, relative to parallel transport, plus `n_sym` times
+    the vertex's angle defect.
 
     Args:
         geom: The geometry of a triangle mesh.
         field: The field's `n_sym`-th power in each face, in its tangent
             basis.
-        n_sym: The number of directions.
+        n_sym: The number of directions (defaults to 1).
 
     Returns:
         The index at each vertex, in units of `1 / n_sym` turn; at a
@@ -723,7 +720,7 @@ def compute_vertex_index[
         geometry-central).
 
     Raises:
-        If `n_sym` is below 1, or a face is not a triangle.
+        Error: If `n_sym` is below 1, or a face is not a triangle.
     """
     _check_n_sym(n_sym, "compute_vertex_index")
     comptime Q = Quantity

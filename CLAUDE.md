@@ -29,6 +29,6 @@ AGENTS.md.
 | ------------------------------------------ | --------------------------------------- |
 | Commands, architecture, conventions, traps | AGENTS.md                               |
 | What to port next, open design questions   | `docs/plan.md`                          |
-| Doc string style                           | `docs/writing-docs.md`                  |
+| Code and doc string style                  | `docs/writing-docs.md`                  |
 | The original C++                           | geometry-central, commit in `NOTICE`    |
 | Sparse matrices and solvers                | `../molina/AGENTS.md`, Architecture     |

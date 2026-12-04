@@ -4,10 +4,9 @@
 # and vector3.ipp (commit 019669d, MIT License, Copyright (c) 2017-2019
 # Nicholas Sharp and the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Vectors in 3D (`mogeometry.utilities.vector3`)
-==============================================
-`Vector3`, a point or direction in space, with the arithmetic, norms,
+"""Represents points and directions in space.
+
+`Vector3` is a point or direction in space, with the arithmetic, norms,
 products, and angles that geometry code needs. It is stored as a
 `SIMD[DType.float64, 4]`, `(x, y, z, 0)`, so sums, differences,
 scaling, and the cross product are a few vector instructions; `v.x`,
@@ -15,22 +14,31 @@ scaling, and the cross product are a few vector instructions; `v.x`,
 as a vector but add `x + y + z` in order, as geometry-central does
 (`reduce_add` would add in another order, a few roundoffs off).
 
-Differences from geometry-central:
+*Differences from geometry-central:*
 
 - Free functions are methods: `dot(u, v)` is `u.dot(v)`, `norm(v)` is
   `v.norm()`, `cross(u, v)` is `u.cross(v)`, `isfinite(v)` is
-  `v.is_finite()`, `angleInPlane(u, v, n)` is `u.angle_in_plane(v, n)`,
-  `componentwiseMin(u, v)` is `u.componentwise_min(v)`, and
+  `v.is_finite()`, `angle_in_plane(u, v, n)` is `u.angle_in_plane(v, n)`,
+  `componentwise_min(u, v)` is `u.componentwise_min(v)`, and
   `clamp(v, lo, hi)` is `v.clamp(lo, hi)`. Mojo does not merge
   overloads imported from different modules, so a free `dot` for
   `Vector2` and one for `Vector3` could not both be imported.
-- `buildTangentBasis()` returns a `TangentBasis` with named fields
+- `build_tangent_basis()` returns a `TangentBasis` with named fields
   instead of a `std::array`.
 - No stream input, `std::hash`, or `to_string`; `Vector3` is `Writable`
   and prints as geometry-central's `operator<<` does, `<x, y, z>`.
 - The storage is a `SIMD[DType.float64, 4]` rather than three fields
   (AGENTS.md, Architecture, has the measurements): 32 bytes per vector
   instead of 24.
+
+Examples:
+
+```mojo
+var u = Vector3(1.0, 0.0, 0.0)
+var v = Vector3(0.0, 1.0, 0.0)
+print(u.cross(v))  # <0.0, 0.0, 1.0>
+print(Vector3(2.0, 3.0, 6.0).norm())  # 7.0
+```
 """
 
 from std.math import acos, atan2, cos, inf, isfinite, isnan, nan, sin, sqrt
@@ -40,7 +48,7 @@ from mogeometry.utilities.utilities import clamp, fmax, fmin
 
 @fieldwise_init
 struct TangentBasis(TrivialRegisterPassable, Writable):
-    """Two unit vectors that, with a given normal, form an orthonormal
+    """Holds two unit vectors that, with a given normal, form an orthonormal
     frame, as `Vector3.build_tangent_basis()` returns them."""
 
     var basis_x: Vector3
@@ -58,12 +66,16 @@ struct TangentBasis(TrivialRegisterPassable, Writable):
 
 
 struct Vector3(Equatable, TrivialRegisterPassable, Writable):
-    """A vector in 3D, `(x, y, z)`.
+    """Represents a vector in 3D, `(x, y, z)`.
 
     Arithmetic is componentwise; `*` and `/` take a scalar. Dividing by a
     scalar multiplies by its reciprocal, as geometry-central does, except
     for `/=`, which divides each component.
     """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _v: SIMD[DType.float64, 4]
     """`(x, y, z, w)`. The last lane is never read into the others (sums
@@ -71,9 +83,13 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
     place); it starts at zero and becomes NaN after scaling by an
     infinity."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     @always_inline
     def __init__(out self, x: Float64, y: Float64, z: Float64):
-        """The vector `(x, y, z)`.
+        """Makes the vector `(x, y, z)`.
 
         Args:
             x: The first component.
@@ -84,7 +100,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
 
     @always_inline
     def __init__(out self, *, simd: SIMD[DType.float64, 4]):
-        """The vector of the first three lanes of `simd` (the last is
+        """Makes the vector of the first three lanes of `simd` (the last is
         ignored).
 
         Args:
@@ -92,10 +108,60 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         """
         self._v = simd
 
+    # ===------------------------------------------------------------------=== #
+    # Factory methods
+    # ===------------------------------------------------------------------=== #
+
+    @staticmethod
+    def zero() -> Self:
+        """Returns the zero vector.
+
+        Returns:
+            `(0, 0, 0)`.
+        """
+        return Self(0.0, 0.0, 0.0)
+
+    @staticmethod
+    def constant(c: Float64) -> Self:
+        """Returns a vector with every component equal to `c`.
+
+        Args:
+            c: The value of each component.
+
+        Returns:
+            `(c, c, c)`.
+        """
+        return Self(c, c, c)
+
+    @staticmethod
+    def infinity() -> Self:
+        """Returns the vector of positive infinities.
+
+        Returns:
+            `(inf, inf, inf)`.
+        """
+        var i = inf[DType.float64]()
+        return Self(i, i, i)
+
+    @staticmethod
+    def undefined() -> Self:
+        """Returns the vector of NaNs, which marks a value that was not
+        computed.
+
+        Returns:
+            `(nan, nan, nan)`.
+        """
+        var n = nan[DType.float64]()
+        return Self(n, n, n)
+
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
     @always_inline
     def __getattr__(self, name: StringLiteral) -> Float64:
-        """A component: `v.x`, `v.y`, or `v.z` (one lane extract, once
-        inlined).
+        """Returns a component: `v.x`, `v.y`, or `v.z` (one lane extract,
+        once inlined).
 
         Args:
             name: `"x"`, `"y"`, or `"z"`.
@@ -124,80 +190,21 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         else:
             self._v[2] = value
 
-    @always_inline
-    def simd(self) -> SIMD[DType.float64, 4]:
-        """The storage, `(x, y, z, w)` (`w` unspecified).
-
-        Returns:
-            The SIMD vector.
-        """
-        return self._v
-
-    @staticmethod
-    @always_inline
-    def _sum3(p: SIMD[DType.float64, 4]) -> Float64:
-        """`p[0] + p[1] + p[2]`, in that order."""
-        return p[0] + p[1] + p[2]
-
-    # ===------------------------------------------------------------------=== #
-    # Constructors
-    # ===------------------------------------------------------------------=== #
-
-    @staticmethod
-    def zero() -> Self:
-        """The zero vector.
-
-        Returns:
-            `(0, 0, 0)`.
-        """
-        return Self(0.0, 0.0, 0.0)
-
-    @staticmethod
-    def constant(c: Float64) -> Self:
-        """A vector with every component equal to `c`.
-
-        Args:
-            c: The value of each component.
-
-        Returns:
-            `(c, c, c)`.
-        """
-        return Self(c, c, c)
-
-    @staticmethod
-    def infinity() -> Self:
-        """The vector of positive infinities.
-
-        Returns:
-            `(inf, inf, inf)`.
-        """
-        var i = inf[DType.float64]()
-        return Self(i, i, i)
-
-    @staticmethod
-    def undefined() -> Self:
-        """The vector of NaNs, marking a value that was not computed.
-
-        Returns:
-            `(nan, nan, nan)`.
-        """
-        var n = nan[DType.float64]()
-        return Self(n, n, n)
-
-    # ===------------------------------------------------------------------=== #
-    # Indexing and operators
-    # ===------------------------------------------------------------------=== #
-
     def __getitem__(self, index: Int) -> Float64:
-        """The component at `index`: 0 is `x`, 1 is `y`, 2 is `z`.
+        """Returns the component at `index`: 0 is `x`, 1 is `y`, 2 is `z`.
 
         Args:
             index: 0, 1, or 2.
 
         Returns:
             The component.
+
+        Preconditions:
+            `index` must be 0, 1, or 2.
         """
-        debug_assert(0 <= index < 3, "Vector3 index out of range")
+        debug_assert(
+            0 <= index < 3, "expected a Vector3 index of 0 to 2, found ", index
+        )
         if index == 0:
             return self.x
         if index == 1:
@@ -210,8 +217,13 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         Args:
             index: 0, 1, or 2.
             value: The new component.
+
+        Preconditions:
+            `index` must be 0, 1, or 2.
         """
-        debug_assert(0 <= index < 3, "Vector3 index out of range")
+        debug_assert(
+            0 <= index < 3, "expected a Vector3 index of 0 to 2, found ", index
+        )
         if index == 0:
             self.x = value
         elif index == 1:
@@ -220,7 +232,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
             self.z = value
 
     def __add__(self, v: Self) -> Self:
-        """The componentwise sum.
+        """Returns the componentwise sum of two vectors.
 
         Args:
             v: The vector to add.
@@ -231,7 +243,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self(simd=self._v + v._v)
 
     def __sub__(self, v: Self) -> Self:
-        """The componentwise difference.
+        """Returns the componentwise difference of two vectors.
 
         Args:
             v: The vector to subtract.
@@ -242,7 +254,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self(simd=self._v - v._v)
 
     def __mul__(self, s: Float64) -> Self:
-        """The vector scaled by `s`.
+        """Returns the vector scaled by `s`.
 
         Args:
             s: The scale factor.
@@ -253,7 +265,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self(simd=self._v * s)
 
     def __rmul__(self, s: Float64) -> Self:
-        """The vector scaled by `s`, written `s * v`.
+        """Returns the vector scaled by `s`, written `s * v`.
 
         Args:
             s: The scale factor.
@@ -264,7 +276,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self(simd=s * self._v)
 
     def __truediv__(self, s: Float64) -> Self:
-        """The vector divided by `s`, as a multiplication by `1 / s`.
+        """Returns the vector divided by `s`, as a multiplication by `1 / s`.
 
         Args:
             s: The divisor.
@@ -276,7 +288,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self(simd=self._v * r)
 
     def __neg__(self) -> Self:
-        """The negated vector.
+        """Returns the negated vector.
 
         Returns:
             `-self`.
@@ -317,7 +329,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         self._v /= SIMD[DType.float64, 4](s, s, s, 1.0)
 
     def __eq__(self, v: Self) -> Bool:
-        """Whether every component is equal.
+        """Returns whether every component is equal.
 
         Args:
             v: The vector to compare with.
@@ -328,7 +340,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return self.x == v.x and self.y == v.y and self.z == v.z
 
     def __ne__(self, v: Self) -> Bool:
-        """Whether some component differs.
+        """Returns whether some component differs.
 
         Args:
             v: The vector to compare with.
@@ -337,6 +349,10 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
             True if `self` and `v` differ in some component.
         """
         return not (self == v)
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the vector as `<x, y, z>`.
@@ -347,11 +363,20 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         writer.write("<", self.x, ", ", self.y, ", ", self.z, ">")
 
     # ===------------------------------------------------------------------=== #
-    # Norms and normalization
+    # Methods
     # ===------------------------------------------------------------------=== #
 
+    @always_inline
+    def simd(self) -> SIMD[DType.float64, 4]:
+        """Returns the storage, `(x, y, z, w)` (`w` unspecified).
+
+        Returns:
+            The SIMD vector.
+        """
+        return self._v
+
     def norm(self) -> Float64:
-        """The Euclidean length.
+        """Returns the Euclidean length.
 
         Returns:
             `|self|`.
@@ -359,7 +384,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return sqrt(Self._sum3(self._v * self._v))
 
     def norm2(self) -> Float64:
-        """The squared Euclidean length.
+        """Returns the squared Euclidean length.
 
         Returns:
             `|self|^2`.
@@ -367,7 +392,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self._sum3(self._v * self._v)
 
     def normalize(self) -> Self:
-        """The unit vector in the same direction.
+        """Returns the unit vector in the same direction.
 
         The zero vector gives NaNs.
 
@@ -378,11 +403,12 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return self * r
 
     def normalize_cutoff(self, mag: Float64 = 0.0) -> Self:
-        """The unit vector in the same direction, or `self` unchanged if its
-        length is at most `mag`.
+        """Returns the unit vector in the same direction, or `self` unchanged
+        if its length is at most `mag`.
 
         Args:
-            mag: Vectors no longer than this are returned unscaled.
+            mag: Vectors no longer than this are returned unscaled (defaults
+                to 0).
 
         Returns:
             `self / |self|`, or `self`.
@@ -394,19 +420,15 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return self * r
 
     def unit(self) -> Self:
-        """The unit vector in the same direction (`normalize`).
+        """Returns the unit vector in the same direction (`normalize()`).
 
         Returns:
             `self / |self|`.
         """
         return self.normalize()
 
-    # ===------------------------------------------------------------------=== #
-    # Products and angles
-    # ===------------------------------------------------------------------=== #
-
     def dot(self, v: Self) -> Float64:
-        """The dot product.
+        """Returns the dot product with `v`.
 
         Args:
             v: The other vector.
@@ -417,7 +439,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self._sum3(self._v * v._v)
 
     def cross(self, v: Self) -> Self:
-        """The cross product.
+        """Returns the cross product with `v`.
 
         Args:
             v: The other vector.
@@ -433,7 +455,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         )
 
     def sum(self) -> Float64:
-        """The sum of the components.
+        """Returns the sum of the components.
 
         Returns:
             `x + y + z`.
@@ -441,7 +463,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self._sum3(self._v)
 
     def angle(self, v: Self) -> Float64:
-        """The unsigned angle between `self` and `v`.
+        """Returns the unsigned angle between `self` and `v`.
 
         Args:
             v: The other vector.
@@ -452,8 +474,8 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return acos(fmax(-1.0, fmin(1.0, self.unit().dot(v.unit()))))
 
     def angle_in_plane(self, v: Self, normal: Self) -> Float64:
-        """The signed angle from `self` to `v`, measured counterclockwise
-        about `normal` in the plane orthogonal to it.
+        """Returns the signed angle from `self` to `v`, measured
+        counterclockwise about `normal` in the plane orthogonal to it.
 
         Args:
             v: The vector the angle is measured to.
@@ -470,12 +492,9 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         var y_comp = v.dot(basis_y)
         return atan2(y_comp, x_comp)
 
-    # ===------------------------------------------------------------------=== #
-    # Other operations
-    # ===------------------------------------------------------------------=== #
-
     def rotate_around(self, axis: Self, theta: Float64) -> Self:
-        """The vector rotated counterclockwise by `theta` about `axis`.
+        """Returns the vector rotated counterclockwise by `theta` about
+        `axis`.
 
         Args:
             axis: The axis of rotation; need not be unit.
@@ -498,7 +517,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return parallel_comp
 
     def remove_component(self, unit_dir: Self) -> Self:
-        """The vector with its component along `unit_dir` removed.
+        """Returns the vector with its component along `unit_dir` removed.
 
         Args:
             unit_dir: A unit vector.
@@ -509,7 +528,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return self - unit_dir * unit_dir.dot(self)
 
     def build_tangent_basis(self) -> TangentBasis:
-        """Two unit vectors orthogonal to `self` and to each other.
+        """Returns two unit vectors orthogonal to `self` and to each other.
 
         `self` need not be unit. With `n = self.unit()`, the result
         `(basis_x, basis_y)` satisfies `basis_x x basis_y = n`.
@@ -526,7 +545,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return TangentBasis(basis_x, basis_y)
 
     def is_finite(self) -> Bool:
-        """Whether every component is finite.
+        """Returns whether every component is finite.
 
         Returns:
             True if no component is infinite or NaN.
@@ -534,7 +553,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return isfinite(self.x) and isfinite(self.y) and isfinite(self.z)
 
     def is_defined(self) -> Bool:
-        """Whether no component is NaN.
+        """Returns whether no component is NaN.
 
         Returns:
             True if no component is NaN.
@@ -542,7 +561,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return not isnan(self.x) and not isnan(self.y) and not isnan(self.z)
 
     def clamp(self, low: Self, high: Self) -> Self:
-        """The vector clamped componentwise to `[low, high]`.
+        """Returns the vector clamped componentwise to `[low, high]`.
 
         Args:
             low: The lower bounds.
@@ -558,7 +577,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         )
 
     def componentwise_min(self, v: Self) -> Self:
-        """The componentwise minimum, ignoring NaNs (C's `fmin`).
+        """Returns the componentwise minimum, ignoring NaNs (C's `fmin`).
 
         Args:
             v: The other vector.
@@ -569,7 +588,7 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
         return Self(fmin(self.x, v.x), fmin(self.y, v.y), fmin(self.z, v.z))
 
     def componentwise_max(self, v: Self) -> Self:
-        """The componentwise maximum, ignoring NaNs (C's `fmax`).
+        """Returns the componentwise maximum, ignoring NaNs (C's `fmax`).
 
         Args:
             v: The other vector.
@@ -578,3 +597,13 @@ struct Vector3(Equatable, TrivialRegisterPassable, Writable):
             The larger of each pair of components.
         """
         return Self(fmax(self.x, v.x), fmax(self.y, v.y), fmax(self.z, v.z))
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    @staticmethod
+    @always_inline
+    def _sum3(p: SIMD[DType.float64, 4]) -> Float64:
+        """Returns `p[0] + p[1] + p[2]`, added in that order."""
+        return p[0] + p[1] + p[2]

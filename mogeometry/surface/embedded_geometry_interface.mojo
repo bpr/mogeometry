@@ -6,14 +6,12 @@
 # (c) 2017-2019 Nicholas Sharp and the geometry-central contributors); see
 # NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Embedded geometry (`mogeometry.surface.embedded_geometry_interface`)
-===================================================================
-The quantities of a surface with vertex positions in space: face
-centroids, face and vertex normals, tangent bases, and dual mean
-curvature normals, plus the dihedral angles. `EmbeddedGeometry` is
-geometry-central's `EmbeddedGeometryInterface`; `VertexPositionGeometry`
-realizes it.
+"""Computes the quantities of a surface with vertex positions in space.
+
+These are face centroids, face and vertex normals, tangent bases, and
+dual mean curvature normals, plus the dihedral angles and the polygon
+operators. `EmbeddedGeometry` is geometry-central's
+`EmbeddedGeometryInterface`; `VertexPositionGeometry` conforms to it.
 
 As in geometry-central, an embedded geometry computes edge lengths, face
 areas, corner angles, and cotan weights from the positions directly, not
@@ -41,17 +39,19 @@ it, so they lose precision as a face gets small relative to its
 distance from the origin (on spot.ply, whose smallest faces have area
 2.5e-5 at distance 1, a triangle's weights are within 6.4e-9 of 1/3).
 
-Differences from geometry-central: see `base_geometry_interface`; and
+*Differences from geometry-central:* see `base_geometry_interface`.
 
-- the polygon vertex connection Laplacian has a rotation for every pair
+*Where geometry-central is wrong:*
+
+- The polygon vertex connection Laplacian has a rotation for every pair
   of a face's vertices; geometry-central's drops the pairs across a
-  diagonal (see `compute_simple_polygon_vertex_connection_laplacian`);
-- the polygon mass and stiffness matrices take a fan triangle's Heron
+  diagonal (see `compute_simple_polygon_vertex_connection_laplacian()`).
+- The polygon mass and stiffness matrices take a fan triangle's Heron
   argument as 0 when roundoff makes it negative (a degenerate face, such
   as one with collinear vertices); geometry-central's square root then
-  gives NaN, which spreads through the vertex's row;
-- the polygon gradient reads the positions of the vertices themselves;
-  geometry-central's reads `vertexPositions[vertexIndices[v]]`, the
+  gives NaN, which spreads through the vertex's row.
+- The polygon gradient reads the positions of the vertices themselves;
+  geometry-central's reads `vertex_positions[vertex_indices[v]]`, the
   wrong vertex on a mesh with deleted elements (not compressed).
 """
 
@@ -90,15 +90,15 @@ from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import TangentBasis, Vector3
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The computations
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 def compute_edge_lengths_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) -> EdgeData[Float64]:
-    """The length of each edge.
+    """Computes the length of each edge from the positions.
 
     Args:
         mesh: The mesh.
@@ -121,8 +121,9 @@ def compute_edge_dihedral_angles(
     positions: VertexData[Vector3],
     face_normals: FaceData[Vector3],
 ) -> EdgeData[Float64]:
-    """The signed angle between the normals of the two faces at each
-    edge, positive where the surface is convex; zero on boundary edges.
+    """Computes the signed angle between the normals of the two faces at
+    each edge, positive where the surface is convex; zero on boundary
+    edges.
 
     Args:
         mesh: The mesh.
@@ -149,7 +150,7 @@ def compute_edge_dihedral_angles(
 def compute_face_centroids(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) -> FaceData[Vector3]:
-    """The mean of each face's vertex positions.
+    """Computes the mean of each face's vertex positions.
 
     Args:
         mesh: The mesh.
@@ -173,9 +174,9 @@ def compute_face_centroids(
 def compute_face_normals(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) -> FaceData[Vector3]:
-    """Each face's unit normal: of the cross product at one corner of a
-    triangle, of the sum of the cross products at every corner of a
-    polygon.
+    """Computes each face's unit normal: of the cross product at one
+    corner of a triangle, of the sum of the cross products at every corner
+    of a polygon.
 
     Args:
         mesh: The mesh.
@@ -206,8 +207,8 @@ def compute_vertex_normals(
     face_normals: FaceData[Vector3],
     corner_angles: CornerData[Float64],
 ) -> VertexData[Vector3]:
-    """Each vertex's unit normal: the mean of the normals of the faces
-    around it, weighted by the corner angles.
+    """Computes each vertex's unit normal: the mean of the normals of the
+    faces around it, weighted by the corner angles.
 
     Args:
         mesh: The mesh.
@@ -232,8 +233,8 @@ def compute_face_tangent_basis(
     face_normals: FaceData[Vector3],
     halfedge_vectors_in_face: HalfedgeData[Vector2],
 ) -> FaceData[TangentBasis]:
-    """An orthonormal tangent basis for each face, whose x axis is the
-    one of `halfedge_vectors_in_face`.
+    """Computes an orthonormal tangent basis for each face, whose x axis
+    is the one of `halfedge_vectors_in_face`.
 
     Args:
         mesh: The mesh.
@@ -272,8 +273,8 @@ def compute_vertex_tangent_basis(
     vertex_normals: VertexData[Vector3],
     halfedge_vectors_in_vertex: HalfedgeData[Vector2],
 ) -> VertexData[TangentBasis]:
-    """An orthonormal tangent basis at each vertex, whose x axis is the
-    one of `halfedge_vectors_in_vertex`.
+    """Computes an orthonormal tangent basis at each vertex, whose x axis
+    is the one of `halfedge_vectors_in_vertex`.
 
     Args:
         mesh: The mesh.
@@ -308,8 +309,8 @@ def compute_vertex_dual_mean_curvature_normals(
     positions: VertexData[Vector3],
     edge_cotan_weights: EdgeData[Float64],
 ) -> VertexData[Vector3]:
-    """Half the cotan Laplacian of the positions at each vertex: the
-    integrated mean curvature normal (its norm is not
+    """Computes half the cotan Laplacian of the positions at each vertex:
+    the integrated mean curvature normal (its norm is not
     `vertex_mean_curvatures`, which uses dihedral angles).
 
     Args:
@@ -336,8 +337,9 @@ def compute_vertex_dual_mean_curvature_normals(
 def compute_face_areas_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) -> FaceData[Float64]:
-    """Each face's area from the positions (half the norm of the sum of
-    the cross products of consecutive positions; also for polygons).
+    """Computes each face's area from the positions (half the norm of the
+    sum of the cross products of consecutive positions; also for
+    polygons).
 
     Args:
         mesh: The mesh.
@@ -360,7 +362,8 @@ def compute_face_areas_from_positions(
 def compute_corner_angles_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) -> CornerData[Float64]:
-    """Each corner's angle from the positions (also for polygons).
+    """Computes each corner's angle from the positions (also for
+    polygons).
 
     Args:
         mesh: The mesh.
@@ -385,7 +388,8 @@ def compute_corner_angles_from_positions(
 def _halfedge_cotan_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3], h: Halfedge
 ) raises -> Float64:
-    """Half the cotangent of the angle opposite interior halfedge `h`."""
+    """Returns half the cotangent of the angle opposite interior halfedge
+    `h`, from the positions."""
     var he = h
     var p_b = positions[mesh.vertex(he)]
     he = mesh.next(he)
@@ -403,8 +407,8 @@ def _halfedge_cotan_from_positions(
 def compute_halfedge_cotan_weights_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) raises -> HalfedgeData[Float64]:
-    """Half the cotangent of the angle opposite each interior halfedge,
-    from the positions; zero for exterior halfedges.
+    """Computes half the cotangent of the angle opposite each interior
+    halfedge, from the positions; zero for exterior halfedges.
 
     Args:
         mesh: The mesh (triangles).
@@ -414,7 +418,7 @@ def compute_halfedge_cotan_weights_from_positions(
         The cotan weight of each halfedge.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var w = HalfedgeData[Float64](mesh, 0.0)
     for h in mesh.interior_halfedges():
@@ -425,7 +429,7 @@ def compute_halfedge_cotan_weights_from_positions(
 def compute_edge_cotan_weights_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) raises -> EdgeData[Float64]:
-    """The sum of each edge's halfedge cotan weights, from the
+    """Computes the sum of each edge's halfedge cotan weights, from the
     positions.
 
     Args:
@@ -436,7 +440,7 @@ def compute_edge_cotan_weights_from_positions(
         The cotan weight of each edge.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var w = EdgeData[Float64](mesh, 0.0)
     for e in mesh.edges():
@@ -447,16 +451,16 @@ def compute_edge_cotan_weights_from_positions(
     return w^
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The polygon operators
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 def _face_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3], f: Face
 ) -> List[Vector3]:
-    """The positions of a face's vertices, in order (geometry-central's
-    `polygonPositionMatrix`, one row per vertex)."""
+    """Returns the positions of a face's vertices, in order
+    (geometry-central's `polygon_position_matrix`, one row per vertex)."""
     var poly = List[Vector3](capacity=mesh.degree(f))
     for v in mesh.adjacent_vertices(f):
         poly.append(positions[v])
@@ -464,12 +468,15 @@ def _face_positions(
 
 
 def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
-    """The affine weights of a polygon's virtual vertex: the point that
-    minimizes the sum of the squared areas of the triangle fan it spans
-    with the polygon's edges, as the minimum-norm affine combination of
-    the vertices (geometry-central's `simplePolygonVirtualVertex`: an
-    `(n + 1) x n` least-squares system, the gradient conditions and the
-    affine one, solved by a complete orthogonal decomposition)."""
+    """Returns the affine weights of a polygon's virtual vertex.
+
+    The virtual vertex is the point that minimizes the sum of the squared
+    areas of the triangle fan it spans with the polygon's edges, as the
+    minimum-norm affine combination of the vertices (geometry-central's
+    `simple_polygon_virtual_vertex`: an `(n + 1) x n` least-squares
+    system, the gradient conditions and the affine one, solved by a
+    complete orthogonal decomposition).
+    """
     var n = len(poly)
     var a = real_array(n + 1, n)
     var b = real_vector(n + 1)
@@ -530,8 +537,8 @@ def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
 def compute_virtual_refinement_area_weights(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
 ) raises -> HalfedgeData[Float64]:
-    """The affine weights of each face's virtual vertex (Bunge et al.'s
-    virtual refinement): the point minimizing the sum of the squared
+    """Computes the affine weights of each face's virtual vertex (Bunge
+    et al.'s virtual refinement): the point minimizing the sum of the squared
     areas of the triangles it forms with the face's edges, written as the
     minimum-norm affine combination of the face's vertices.
 
@@ -544,7 +551,7 @@ def compute_virtual_refinement_area_weights(
         face's virtual vertex (0 on boundary halfedges).
 
     Raises:
-        If molina cannot allocate the per-face systems.
+        Error: If molina cannot allocate the per-face systems.
     """
     var weights = HalfedgeData[Float64](mesh, 0.0)
     for f in mesh.faces():
@@ -561,8 +568,8 @@ def compute_virtual_refinement_area_points(
     positions: VertexData[Vector3],
     virtual_refinement_area_weights: HalfedgeData[Float64],
 ) -> FaceData[Vector3]:
-    """Each face's virtual vertex: its vertices combined with the weights
-    of `compute_virtual_refinement_area_weights`.
+    """Computes each face's virtual vertex: its vertices combined with the
+    weights of `compute_virtual_refinement_area_weights()`.
 
     Args:
         mesh: The mesh.
@@ -587,7 +594,8 @@ def compute_virtual_refinement_area_points(
 def _face_weights(
     mesh: ManifoldSurfaceMesh, weights: HalfedgeData[Float64], f: Face
 ) -> List[Float64]:
-    """A face's virtual vertex weights, in the order of its vertices."""
+    """Returns a face's virtual vertex weights, in the order of its
+    vertices."""
     var w = List[Float64](capacity=mesh.degree(f))
     for he in mesh.adjacent_halfedges(f):
         w.append(weights[he])
@@ -609,9 +617,9 @@ def _prolongate(
 def _simple_polygon_mass_matrix(
     poly: List[Vector3], w: List[Float64], virtual_vertex: Vector3
 ) -> List[Float64]:
-    """A polygon's Galerkin mass matrix (`n x n`, row-major): the
+    """Returns a polygon's Galerkin mass matrix (`n x n`, row-major): the
     triangle fan's around its virtual vertex, with the virtual vertex
-    eliminated (geometry-central's `simplePolygonMassMatrix`)."""
+    eliminated (geometry-central's `simple_polygon_mass_matrix`)."""
     var n = len(poly)
     var m = List[Float64](length=n * n, fill=0.0)
     var ln = List[Float64](length=n + 1, fill=0.0)
@@ -646,10 +654,13 @@ def _simple_polygon_mass_matrix(
 def _simple_polygon_stiffness_matrix(
     poly: List[Vector3], w: List[Float64], virtual_vertex: Vector3
 ) -> List[Float64]:
-    """A polygon's stiffness matrix (`n x n`, row-major): the triangle
-    fan's cotan Laplacian around its virtual vertex, with the virtual
-    vertex eliminated; fan triangles of (twice the) area under `1e-7`
-    are skipped (geometry-central's `simplePolygonStiffnessMatrix`)."""
+    """Returns a polygon's stiffness matrix (`n x n`, row-major): the
+    triangle fan's cotan Laplacian around its virtual vertex, with the
+    virtual vertex eliminated.
+
+    Fan triangles of (twice the) area under `1e-7` are skipped
+    (geometry-central's `simple_polygon_stiffness_matrix`).
+    """
     var n = len(poly)
     var s = List[Float64](length=n * n, fill=0.0)
     var ln = List[Float64](length=n + 1, fill=0.0)
@@ -688,8 +699,11 @@ def _simple_polygon_stiffness_matrix(
 
 
 comptime _GALERKIN = 0
+"""Assemble the Galerkin mass matrix."""
 comptime _LUMPED = 1
+"""Assemble the lumped mass matrix."""
 comptime _STIFFNESS = 2
+"""Assemble the stiffness matrix."""
 
 
 def _assemble_polygon_matrices[
@@ -738,11 +752,13 @@ def compute_simple_polygon_laplacian(
     virtual_refinement_area_weights: HalfedgeData[Float64],
     virtual_refinement_area_points: FaceData[Vector3],
 ) raises -> CSRMatrix:
-    """The polygon Laplacian of Bunge et al., "Polygon Laplacian Made
-    Simple" (2020): on each face, the cotan Laplacian of the triangle fan
+    """Builds the polygon Laplacian of Bunge et al., "Polygon Laplacian
+    Made Simple" (2020).
+
+    On each face, it is the cotan Laplacian of the triangle fan
     around its virtual vertex, with the virtual vertex eliminated through
-    its weights. Positive semidefinite, like `cotan_laplacian`, which it
-    equals on triangles.
+    its weights. It is positive semidefinite, like `cotan_laplacian`,
+    which it equals on triangles.
 
     Args:
         mesh: The mesh (any polygons).
@@ -755,7 +771,7 @@ def compute_simple_polygon_laplacian(
         The `V x V` Laplacian.
 
     Raises:
-        If molina cannot build the matrix.
+        Error: If molina cannot build the matrix.
     """
     return _assemble_polygon_matrices[_STIFFNESS](
         mesh,
@@ -773,9 +789,11 @@ def compute_simple_polygon_vertex_galerkin_mass_matrix(
     virtual_refinement_area_weights: HalfedgeData[Float64],
     virtual_refinement_area_points: FaceData[Vector3],
 ) raises -> CSRMatrix:
-    """The polygon Galerkin mass matrix: on each face, the triangle
-    fan's piecewise-linear mass matrix with the virtual vertex
-    eliminated. Equals `vertex_galerkin_mass_matrix` on triangles.
+    """Builds the polygon Galerkin mass matrix.
+
+    On each face, it is the triangle fan's piecewise-linear mass matrix
+    with the virtual vertex eliminated. It equals
+    `vertex_galerkin_mass_matrix` on triangles.
 
     Args:
         mesh: The mesh (any polygons).
@@ -788,7 +806,7 @@ def compute_simple_polygon_vertex_galerkin_mass_matrix(
         The `V x V` mass matrix.
 
     Raises:
-        If molina cannot build the matrix.
+        Error: If molina cannot build the matrix.
     """
     return _assemble_polygon_matrices[_GALERKIN](
         mesh,
@@ -806,8 +824,10 @@ def compute_simple_polygon_vertex_lumped_mass_matrix(
     virtual_refinement_area_weights: HalfedgeData[Float64],
     virtual_refinement_area_points: FaceData[Vector3],
 ) raises -> CSRMatrix:
-    """The polygon lumped mass matrix: the diagonal of the Galerkin
-    one's row sums. Equals `vertex_lumped_mass_matrix` on triangles.
+    """Builds the polygon lumped mass matrix: the diagonal of the
+    Galerkin one's row sums.
+
+    It equals `vertex_lumped_mass_matrix` on triangles.
 
     Args:
         mesh: The mesh (any polygons).
@@ -820,7 +840,7 @@ def compute_simple_polygon_vertex_lumped_mass_matrix(
         The `V x V` diagonal mass matrix.
 
     Raises:
-        If molina cannot build the matrix.
+        Error: If molina cannot build the matrix.
     """
     return _assemble_polygon_matrices[_LUMPED](
         mesh,
@@ -837,9 +857,9 @@ def compute_simple_polygon_prolongation_matrix(
     face_indices: FaceData[Int],
     virtual_refinement_area_weights: HalfedgeData[Float64],
 ) raises -> CSRMatrix:
-    """The prolongation from the vertices to the vertices and the virtual
-    vertices: the identity on the first `V` rows, then row `V + f` holds
-    face `f`'s virtual vertex weights.
+    """Builds the prolongation from the vertices to the vertices and the
+    virtual vertices: the identity on the first `V` rows, then row `V + f`
+    holds face `f`'s virtual vertex weights.
 
     Args:
         mesh: The mesh.
@@ -851,7 +871,7 @@ def compute_simple_polygon_prolongation_matrix(
         The `(V + F) x V` prolongation.
 
     Raises:
-        If molina cannot build the matrix.
+        Error: If molina cannot build the matrix.
     """
     var nv = mesh.n_vertices()
     var nf = mesh.n_faces()
@@ -872,15 +892,15 @@ def compute_simple_polygon_prolongation_matrix(
 
 
 def _divide(v: Vector3, s: Float64) -> Vector3:
-    """`v` divided by `s` component by component (as Eigen divides;
-    `Vector3`'s `/` multiplies by `1 / s`)."""
+    """Returns `v` divided by `s` component by component (as Eigen
+    divides; `Vector3`'s `/` multiplies by `1 / s`)."""
     return Vector3(v.x / s, v.y / s, v.z / s)
 
 
 def _gradient_hat_function(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
-    """The gradient, in triangle `abc`, of the linear function that is 1
-    at `a` and 0 at `b` and `c` (geometry-central's
-    `gradientHatFunction`)."""
+    """Returns the gradient, in triangle `abc`, of the linear function
+    that is 1 at `a` and 0 at `b` and `c` (geometry-central's
+    `gradient_hat_function`)."""
     var site = a - b
     var base = c - b
     var area = 0.5 * site.cross(base).norm()
@@ -898,9 +918,9 @@ def compute_simple_polygon_gradient_matrix(
     virtual_refinement_area_points: FaceData[Vector3],
     simple_polygon_prolongation_matrix: CSRMatrix,
 ) raises -> CSRMatrix:
-    """The gradient of a function on the vertices, on each triangle of
-    the faces' fans: the fans' piecewise-linear gradient after the
-    prolongation.
+    """Builds the gradient of a function on the vertices, on each
+    triangle of the faces' fans: the fans' piecewise-linear gradient
+    after the prolongation.
 
     Args:
         mesh: The mesh (any polygons).
@@ -916,7 +936,7 @@ def compute_simple_polygon_gradient_matrix(
         rows `3k, 3k + 1, 3k + 2`).
 
     Raises:
-        If molina cannot build the matrix.
+        Error: If molina cannot build the matrix.
     """
     var nv = mesh.n_vertices()
     var nf = mesh.n_faces()
@@ -958,8 +978,8 @@ def compute_simple_polygon_divergence_matrix(
     virtual_refinement_area_points: FaceData[Vector3],
     simple_polygon_gradient_matrix: CSRMatrix,
 ) raises -> CSRMatrix:
-    """The divergence of a vector field on the fan triangles: minus the
-    gradient's transpose, weighted by the triangles' areas
+    """Builds the divergence of a vector field on the fan triangles:
+    minus the gradient's transpose, weighted by the triangles' areas
     (`-G^T M`, `M` the gradient mass matrix, each fan triangle's area
     three times).
 
@@ -973,7 +993,8 @@ def compute_simple_polygon_divergence_matrix(
         The `V x 3T` divergence.
 
     Raises:
-        If molina cannot build the matrix.
+        Error: If the gradient is not this mesh's, or molina cannot build
+            the matrix.
     """
     var areas = List[Float64](capacity=simple_polygon_gradient_matrix.nrows)
     for f in mesh.faces():
@@ -996,7 +1017,7 @@ def compute_simple_polygon_divergence_matrix(
 
 
 def _find_entry(a: CSRMatrix, i: Int, j: Int) raises -> Int:
-    """The position of stored entry `(i, j)` in `a.data`."""
+    """Returns the position of stored entry `(i, j)` in `a.data`."""
     for p in range(a.indptr[i], a.indptr[i + 1]):
         if a.indices[p] == j:
             return p
@@ -1006,10 +1027,10 @@ def _find_entry(a: CSRMatrix, i: Int, j: Int) raises -> Int:
 def _rotation_between(
     ni: Vector3, nj: Vector3, ei: Vector3, ej: Vector3
 ) -> Vector2:
-    """The rotation (a unit complex number) from the tangent plane with
-    normal `ni` and x axis `ei` to the one with normal `nj` and x axis
-    `ej`: rotate `ei` by the rotation taking `ni` to `nj`, then measure
-    its angle to `ej` about `nj`."""
+    """Returns the rotation (a unit complex number) from the tangent plane
+    with normal `ni` and x axis `ei` to the one with normal `nj` and x
+    axis `ej`: rotate `ei` by the rotation taking `ni` to `nj`, then
+    measure its angle to `ej` about `nj`."""
     var axis = ni.cross(nj)
     var r_ei = ei
     if axis.norm() > 1e-8:
@@ -1064,8 +1085,8 @@ def compute_simple_polygon_vertex_connection_laplacian(
     vertex_normals: VertexData[Vector3],
     vertex_tangent_basis: VertexData[TangentBasis],
 ) raises -> CSRMatrix:
-    """The polygon vertex connection Laplacian: each off-diagonal entry
-    of `simple_polygon_laplacian` times the rotation between the two
+    """Builds the polygon vertex connection Laplacian: each off-diagonal
+    entry of `simple_polygon_laplacian` times the rotation between the two
     vertices' tangent planes (the extrinsic one: the rotation about
     `ni x nj` taking one normal to the other, then the angle between the
     bases' x axes).
@@ -1091,7 +1112,7 @@ def compute_simple_polygon_vertex_connection_laplacian(
         (`ComplexTriplets.to_real`).
 
     Raises:
-        If the Laplacian is not this mesh's.
+        Error: If the Laplacian is not this mesh's.
     """
     ref lap = simple_polygon_laplacian
     # The rotation for each stored entry: entry (i, j) holds r_ij, the
@@ -1145,161 +1166,437 @@ def compute_simple_polygon_vertex_connection_laplacian(
     return t.to_real(lap.nrows, lap.ncols)
 
 
-def embedded_dependencies(q: Int) -> UInt64:
-    """What each quantity of an embedded geometry is computed from: the
-    embedded quantities, and the intrinsic ones it computes from
+def embedded_dependencies(quantity: Int) -> UInt64:
+    """Returns what each quantity of an embedded geometry is computed
+    from: the embedded quantities, and the intrinsic ones it computes from
     positions.
 
     Args:
-        q: The quantity.
+        quantity: The quantity.
 
     Returns:
         The bit mask of its dependencies.
     """
-    comptime Q = Quantity
-    if q == Q.VERTEX_POSITIONS:
+    if quantity == Quantity.VERTEX_POSITIONS:
         return 0
     if (
-        q == Q.EDGE_LENGTHS
-        or q == Q.FACE_AREAS
-        or q == Q.CORNER_ANGLES
-        or q == Q.HALFEDGE_COTAN_WEIGHTS
-        or q == Q.EDGE_COTAN_WEIGHTS
-        or q == Q.FACE_CENTROIDS
-        or q == Q.FACE_NORMALS
+        quantity == Quantity.EDGE_LENGTHS
+        or quantity == Quantity.FACE_AREAS
+        or quantity == Quantity.CORNER_ANGLES
+        or quantity == Quantity.HALFEDGE_COTAN_WEIGHTS
+        or quantity == Quantity.EDGE_COTAN_WEIGHTS
+        or quantity == Quantity.FACE_CENTROIDS
+        or quantity == Quantity.FACE_NORMALS
     ):
-        return depends(Q.VERTEX_POSITIONS)
-    if q == Q.EDGE_DIHEDRAL_ANGLES:
-        return depends(Q.VERTEX_POSITIONS, Q.FACE_NORMALS)
-    if q == Q.VERTEX_NORMALS:
-        return depends(Q.FACE_NORMALS, Q.CORNER_ANGLES)
-    if q == Q.FACE_TANGENT_BASIS:
+        return depends(Quantity.VERTEX_POSITIONS)
+    if quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
+        return depends(Quantity.VERTEX_POSITIONS, Quantity.FACE_NORMALS)
+    if quantity == Quantity.VERTEX_NORMALS:
+        return depends(Quantity.FACE_NORMALS, Quantity.CORNER_ANGLES)
+    if quantity == Quantity.FACE_TANGENT_BASIS:
         return depends(
-            Q.VERTEX_POSITIONS, Q.FACE_NORMALS, Q.HALFEDGE_VECTORS_IN_FACE
+            Quantity.VERTEX_POSITIONS,
+            Quantity.FACE_NORMALS,
+            Quantity.HALFEDGE_VECTORS_IN_FACE,
         )
-    if q == Q.VERTEX_TANGENT_BASIS:
+    if quantity == Quantity.VERTEX_TANGENT_BASIS:
         return depends(
-            Q.VERTEX_POSITIONS, Q.VERTEX_NORMALS, Q.HALFEDGE_VECTORS_IN_VERTEX
+            Quantity.VERTEX_POSITIONS,
+            Quantity.VERTEX_NORMALS,
+            Quantity.HALFEDGE_VECTORS_IN_VERTEX,
         )
-    if q == Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
-        return depends(Q.EDGE_COTAN_WEIGHTS, Q.VERTEX_POSITIONS)
-    if q == Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
-        return depends(Q.VERTEX_POSITIONS)
-    if q == Q.VIRTUAL_REFINEMENT_AREA_POINTS:
-        return depends(Q.VERTEX_POSITIONS, Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS)
+    if quantity == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
+        return depends(Quantity.EDGE_COTAN_WEIGHTS, Quantity.VERTEX_POSITIONS)
+    if quantity == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+        return depends(Quantity.VERTEX_POSITIONS)
+    if quantity == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
+        return depends(
+            Quantity.VERTEX_POSITIONS, Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS
+        )
     if (
-        q == Q.SIMPLE_POLYGON_LAPLACIAN
-        or q == Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX
-        or q == Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX
+        quantity == Quantity.SIMPLE_POLYGON_LAPLACIAN
+        or quantity == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX
+        or quantity == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX
     ):
         return depends(
-            Q.VERTEX_INDICES,
-            Q.VERTEX_POSITIONS,
-            Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS,
-            Q.VIRTUAL_REFINEMENT_AREA_POINTS,
+            Quantity.VERTEX_INDICES,
+            Quantity.VERTEX_POSITIONS,
+            Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS,
+            Quantity.VIRTUAL_REFINEMENT_AREA_POINTS,
         )
-    if q == Q.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+    if quantity == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
         return depends(
-            Q.VERTEX_INDICES, Q.FACE_INDICES, Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS
+            Quantity.VERTEX_INDICES,
+            Quantity.FACE_INDICES,
+            Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS,
         )
-    if q == Q.SIMPLE_POLYGON_GRADIENT_MATRIX:
+    if quantity == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
         return depends(
-            Q.VERTEX_INDICES,
-            Q.FACE_INDICES,
-            Q.VERTEX_POSITIONS,
-            Q.VIRTUAL_REFINEMENT_AREA_POINTS,
-            Q.SIMPLE_POLYGON_PROLONGATION_MATRIX,
+            Quantity.VERTEX_INDICES,
+            Quantity.FACE_INDICES,
+            Quantity.VERTEX_POSITIONS,
+            Quantity.VIRTUAL_REFINEMENT_AREA_POINTS,
+            Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX,
         )
-    if q == Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+    if quantity == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
         return depends(
-            Q.VERTEX_POSITIONS,
-            Q.VIRTUAL_REFINEMENT_AREA_POINTS,
-            Q.SIMPLE_POLYGON_GRADIENT_MATRIX,
+            Quantity.VERTEX_POSITIONS,
+            Quantity.VIRTUAL_REFINEMENT_AREA_POINTS,
+            Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX,
         )
-    if q == Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+    if quantity == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
         return depends(
-            Q.VERTEX_INDICES,
-            Q.SIMPLE_POLYGON_LAPLACIAN,
-            Q.VERTEX_NORMALS,
-            Q.VERTEX_TANGENT_BASIS,
+            Quantity.VERTEX_INDICES,
+            Quantity.SIMPLE_POLYGON_LAPLACIAN,
+            Quantity.VERTEX_NORMALS,
+            Quantity.VERTEX_TANGENT_BASIS,
         )
-    return extrinsic_dependencies(q)
+    return extrinsic_dependencies(quantity)
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The interface
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 trait EmbeddedGeometry(ExtrinsicGeometry):
-    """A geometry with vertex positions in space: geometry-central's
-    `EmbeddedGeometryInterface`. A realization provides the positions.
+    """Represents a geometry with vertex positions in space:
+    geometry-central's `EmbeddedGeometryInterface`.
+
+    It refines `ExtrinsicGeometry`. A realization provides the positions.
     """
 
-    def _compute_embedded[q: Int](mut self) raises:
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def vertex_positions[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Vector3]:
+        """Returns the position of each vertex (`Quantity.VERTEX_POSITIONS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the positions.
+        """
+        self._check[Quantity.VERTEX_POSITIONS]()
+        return widen[origin](self._cache().vertex_positions.unsafe_value())
+
+    def face_centroids[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Vector3]:
+        """Returns the mean of each face's vertex positions
+        (`Quantity.FACE_CENTROIDS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the centroids.
+        """
+        self._check[Quantity.FACE_CENTROIDS]()
+        return widen[origin](self._cache().face_centroids.unsafe_value())
+
+    def face_normals[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Vector3]:
+        """Returns the unit normal of each face (`Quantity.FACE_NORMALS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the normals.
+        """
+        self._check[Quantity.FACE_NORMALS]()
+        return widen[origin](self._cache().face_normals.unsafe_value())
+
+    def vertex_normals[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Vector3]:
+        """Returns the angle-weighted unit normal of each vertex
+        (`Quantity.VERTEX_NORMALS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the normals.
+        """
+        self._check[Quantity.VERTEX_NORMALS]()
+        return widen[origin](self._cache().vertex_normals.unsafe_value())
+
+    def face_tangent_basis[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[TangentBasis]:
+        """Returns an orthonormal tangent basis for each face
+        (`Quantity.FACE_TANGENT_BASIS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the bases.
+        """
+        self._check[Quantity.FACE_TANGENT_BASIS]()
+        return widen[origin](self._cache().face_tangent_basis.unsafe_value())
+
+    def vertex_tangent_basis[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[TangentBasis]:
+        """Returns an orthonormal tangent basis at each vertex
+        (`Quantity.VERTEX_TANGENT_BASIS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the bases.
+        """
+        self._check[Quantity.VERTEX_TANGENT_BASIS]()
+        return widen[origin](self._cache().vertex_tangent_basis.unsafe_value())
+
+    def vertex_dual_mean_curvature_normals[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Vector3]:
+        """Returns half the cotan Laplacian of the positions at each vertex
+        (`Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the normals.
+        """
+        self._check[Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
+        return widen[origin](
+            self._cache().vertex_dual_mean_curvature_normals.unsafe_value()
+        )
+
+    def virtual_refinement_area_weights[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Float64]:
+        """Returns the weight of each interior halfedge's tail vertex in its
+        face's virtual vertex (`Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the weights.
+        """
+        self._check[Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
+        return widen[origin](
+            self._cache().virtual_refinement_area_weights.unsafe_value()
+        )
+
+    def virtual_refinement_area_points[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Vector3]:
+        """Returns each face's virtual vertex
+        (`Quantity.VIRTUAL_REFINEMENT_AREA_POINTS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the points.
+        """
+        self._check[Quantity.VIRTUAL_REFINEMENT_AREA_POINTS]()
+        return widen[origin](
+            self._cache().virtual_refinement_area_points.unsafe_value()
+        )
+
+    def simple_polygon_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the polygon Laplacian, `V x V`
+        (`Quantity.SIMPLE_POLYGON_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_LAPLACIAN]()
+        return widen[origin](
+            self._cache().simple_polygon_laplacian.unsafe_value()
+        )
+
+    def simple_polygon_vertex_galerkin_mass_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the polygon Galerkin mass matrix, `V x V`
+        (`Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
+        return widen[origin](
+            self._cache().simple_polygon_vertex_galerkin_mass_matrix.unsafe_value()
+        )
+
+    def simple_polygon_vertex_lumped_mass_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the polygon lumped mass matrix, `V x V`
+        (`Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
+        return widen[origin](
+            self._cache().simple_polygon_vertex_lumped_mass_matrix.unsafe_value()
+        )
+
+    def simple_polygon_prolongation_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the prolongation to the virtual vertices, `(V + F) x V`
+        (`Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
+        return widen[origin](
+            self._cache().simple_polygon_prolongation_matrix.unsafe_value()
+        )
+
+    def simple_polygon_gradient_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the gradient on the fan triangles, `3T x V`
+        (`Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX]()
+        return widen[origin](
+            self._cache().simple_polygon_gradient_matrix.unsafe_value()
+        )
+
+    def simple_polygon_divergence_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the divergence from the fan triangles, `V x 3T`
+        (`Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
+        return widen[origin](
+            self._cache().simple_polygon_divergence_matrix.unsafe_value()
+        )
+
+    def simple_polygon_vertex_connection_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the polygon vertex connection Laplacian, in real form
+        (`2V x 2V`)
+        (`Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
+        return widen[origin](
+            self._cache().simple_polygon_vertex_connection_laplacian.unsafe_value()
+        )
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _compute_embedded[quantity: Int](mut self) raises:
         """Computes any quantity, the intrinsic ones from positions where
         geometry-central does.
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity.
 
         Raises:
-            If a face is not a triangle (where that is needed), or `q` is
-            the positions (which a realization provides).
+            Error: If a face is not a triangle (where that is needed), or
+                the quantity is the positions (which a realization
+                provides).
         """
-        comptime Q = Quantity
-        comptime if q == Q.VERTEX_POSITIONS:
+        comptime if quantity == Quantity.VERTEX_POSITIONS:
             raise Error("vertex positions are given by the realization")
-        elif q == Q.EDGE_LENGTHS:
+        elif quantity == Quantity.EDGE_LENGTHS:
             var r = compute_edge_lengths_from_positions(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().edge_lengths = r^
-        elif q == Q.FACE_AREAS:
+        elif quantity == Quantity.FACE_AREAS:
             var r = compute_face_areas_from_positions(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().face_areas = r^
-        elif q == Q.CORNER_ANGLES:
+        elif quantity == Quantity.CORNER_ANGLES:
             var r = compute_corner_angles_from_positions(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().corner_angles = r^
-        elif q == Q.HALFEDGE_COTAN_WEIGHTS:
+        elif quantity == Quantity.HALFEDGE_COTAN_WEIGHTS:
             var r = compute_halfedge_cotan_weights_from_positions(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().halfedge_cotan_weights = r^
-        elif q == Q.EDGE_COTAN_WEIGHTS:
+        elif quantity == Quantity.EDGE_COTAN_WEIGHTS:
             var r = compute_edge_cotan_weights_from_positions(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().edge_cotan_weights = r^
-        elif q == Q.EDGE_DIHEDRAL_ANGLES:
+        elif quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
             var r = compute_edge_dihedral_angles(
                 self.mesh(),
                 self._cache().vertex_positions.unsafe_value(),
                 self._cache().face_normals.unsafe_value(),
             )
             self._cache().edge_dihedral_angles = r^
-        elif q == Q.FACE_CENTROIDS:
+        elif quantity == Quantity.FACE_CENTROIDS:
             var r = compute_face_centroids(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().face_centroids = r^
-        elif q == Q.FACE_NORMALS:
+        elif quantity == Quantity.FACE_NORMALS:
             var r = compute_face_normals(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().face_normals = r^
-        elif q == Q.VERTEX_NORMALS:
+        elif quantity == Quantity.VERTEX_NORMALS:
             var r = compute_vertex_normals(
                 self.mesh(),
                 self._cache().face_normals.unsafe_value(),
                 self._cache().corner_angles.unsafe_value(),
             )
             self._cache().vertex_normals = r^
-        elif q == Q.FACE_TANGENT_BASIS:
+        elif quantity == Quantity.FACE_TANGENT_BASIS:
             var r = compute_face_tangent_basis(
                 self.mesh(),
                 self._cache().vertex_positions.unsafe_value(),
@@ -1307,7 +1604,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().halfedge_vectors_in_face.unsafe_value(),
             )
             self._cache().face_tangent_basis = r^
-        elif q == Q.VERTEX_TANGENT_BASIS:
+        elif quantity == Quantity.VERTEX_TANGENT_BASIS:
             var r = compute_vertex_tangent_basis(
                 self.mesh(),
                 self._cache().vertex_positions.unsafe_value(),
@@ -1315,26 +1612,26 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().halfedge_vectors_in_vertex.unsafe_value(),
             )
             self._cache().vertex_tangent_basis = r^
-        elif q == Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
+        elif quantity == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
             var r = compute_vertex_dual_mean_curvature_normals(
                 self.mesh(),
                 self._cache().vertex_positions.unsafe_value(),
                 self._cache().edge_cotan_weights.unsafe_value(),
             )
             self._cache().vertex_dual_mean_curvature_normals = r^
-        elif q == Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
             var r = compute_virtual_refinement_area_weights(
                 self.mesh(), self._cache().vertex_positions.unsafe_value()
             )
             self._cache().virtual_refinement_area_weights = r^
-        elif q == Q.VIRTUAL_REFINEMENT_AREA_POINTS:
+        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
             var r = compute_virtual_refinement_area_points(
                 self.mesh(),
                 self._cache().vertex_positions.unsafe_value(),
                 self._cache().virtual_refinement_area_weights.unsafe_value(),
             )
             self._cache().virtual_refinement_area_points = r^
-        elif q == Q.SIMPLE_POLYGON_LAPLACIAN:
+        elif quantity == Quantity.SIMPLE_POLYGON_LAPLACIAN:
             var r = compute_simple_polygon_laplacian(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1343,7 +1640,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().virtual_refinement_area_points.unsafe_value(),
             )
             self._cache().simple_polygon_laplacian = r^
-        elif q == Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
             var r = compute_simple_polygon_vertex_galerkin_mass_matrix(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1352,7 +1649,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().virtual_refinement_area_points.unsafe_value(),
             )
             self._cache().simple_polygon_vertex_galerkin_mass_matrix = r^
-        elif q == Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
             var r = compute_simple_polygon_vertex_lumped_mass_matrix(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1361,7 +1658,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().virtual_refinement_area_points.unsafe_value(),
             )
             self._cache().simple_polygon_vertex_lumped_mass_matrix = r^
-        elif q == Q.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
             var r = compute_simple_polygon_prolongation_matrix(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1369,7 +1666,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().virtual_refinement_area_weights.unsafe_value(),
             )
             self._cache().simple_polygon_prolongation_matrix = r^
-        elif q == Q.SIMPLE_POLYGON_GRADIENT_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
             var r = compute_simple_polygon_gradient_matrix(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1379,7 +1676,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().simple_polygon_prolongation_matrix.unsafe_value(),
             )
             self._cache().simple_polygon_gradient_matrix = r^
-        elif q == Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+        elif quantity == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
             var r = compute_simple_polygon_divergence_matrix(
                 self.mesh(),
                 self._cache().vertex_positions.unsafe_value(),
@@ -1387,7 +1684,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 self._cache().simple_polygon_gradient_matrix.unsafe_value(),
             )
             self._cache().simple_polygon_divergence_matrix = r^
-        elif q == Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
             var r = compute_simple_polygon_vertex_connection_laplacian(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1397,256 +1694,4 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             )
             self._cache().simple_polygon_vertex_connection_laplacian = r^
         else:
-            self._compute_extrinsic[q]()
-
-    # === Quantities
-
-    def vertex_positions[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Vector3]:
-        """The position of each vertex (`Quantity.VERTEX_POSITIONS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the positions.
-        """
-        self._check[Quantity.VERTEX_POSITIONS]()
-        return widen[o](self._cache().vertex_positions.unsafe_value())
-
-    def face_centroids[o: ImmOrigin](ref[o] self) -> ref[o] FaceData[Vector3]:
-        """The mean of each face's vertex positions
-        (`Quantity.FACE_CENTROIDS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the centroids.
-        """
-        self._check[Quantity.FACE_CENTROIDS]()
-        return widen[o](self._cache().face_centroids.unsafe_value())
-
-    def face_normals[o: ImmOrigin](ref[o] self) -> ref[o] FaceData[Vector3]:
-        """The unit normal of each face (`Quantity.FACE_NORMALS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the normals.
-        """
-        self._check[Quantity.FACE_NORMALS]()
-        return widen[o](self._cache().face_normals.unsafe_value())
-
-    def vertex_normals[o: ImmOrigin](ref[o] self) -> ref[o] VertexData[Vector3]:
-        """The angle-weighted unit normal of each vertex
-        (`Quantity.VERTEX_NORMALS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the normals.
-        """
-        self._check[Quantity.VERTEX_NORMALS]()
-        return widen[o](self._cache().vertex_normals.unsafe_value())
-
-    def face_tangent_basis[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] FaceData[TangentBasis]:
-        """An orthonormal tangent basis for each face
-        (`Quantity.FACE_TANGENT_BASIS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the bases.
-        """
-        self._check[Quantity.FACE_TANGENT_BASIS]()
-        return widen[o](self._cache().face_tangent_basis.unsafe_value())
-
-    def vertex_tangent_basis[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[TangentBasis]:
-        """An orthonormal tangent basis at each vertex
-        (`Quantity.VERTEX_TANGENT_BASIS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the bases.
-        """
-        self._check[Quantity.VERTEX_TANGENT_BASIS]()
-        return widen[o](self._cache().vertex_tangent_basis.unsafe_value())
-
-    def vertex_dual_mean_curvature_normals[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Vector3]:
-        """Half the cotan Laplacian of the positions at each vertex
-        (`Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the normals.
-        """
-        self._check[Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
-        return widen[o](
-            self._cache().vertex_dual_mean_curvature_normals.unsafe_value()
-        )
-
-    def virtual_refinement_area_weights[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] HalfedgeData[Float64]:
-        """The weight of each interior halfedge's tail vertex in its face's
-        virtual vertex
-        (`Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the weights.
-        """
-        self._check[Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
-        return widen[o](
-            self._cache().virtual_refinement_area_weights.unsafe_value()
-        )
-
-    def virtual_refinement_area_points[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] FaceData[Vector3]:
-        """Each face's virtual vertex
-        (`Quantity.VIRTUAL_REFINEMENT_AREA_POINTS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the points.
-        """
-        self._check[Quantity.VIRTUAL_REFINEMENT_AREA_POINTS]()
-        return widen[o](
-            self._cache().virtual_refinement_area_points.unsafe_value()
-        )
-
-    def simple_polygon_laplacian[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The polygon Laplacian, `V x V`
-        (`Quantity.SIMPLE_POLYGON_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_LAPLACIAN]()
-        return widen[o](self._cache().simple_polygon_laplacian.unsafe_value())
-
-    def simple_polygon_vertex_galerkin_mass_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The polygon Galerkin mass matrix, `V x V`
-        (`Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
-        return widen[o](
-            self._cache().simple_polygon_vertex_galerkin_mass_matrix.unsafe_value()
-        )
-
-    def simple_polygon_vertex_lumped_mass_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The polygon lumped mass matrix, `V x V`
-        (`Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
-        return widen[o](
-            self._cache().simple_polygon_vertex_lumped_mass_matrix.unsafe_value()
-        )
-
-    def simple_polygon_prolongation_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The prolongation to the virtual vertices, `(V + F) x V`
-        (`Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
-        return widen[o](
-            self._cache().simple_polygon_prolongation_matrix.unsafe_value()
-        )
-
-    def simple_polygon_gradient_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The gradient on the fan triangles, `3T x V`
-        (`Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX]()
-        return widen[o](
-            self._cache().simple_polygon_gradient_matrix.unsafe_value()
-        )
-
-    def simple_polygon_divergence_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The divergence from the fan triangles, `V x 3T`
-        (`Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
-        return widen[o](
-            self._cache().simple_polygon_divergence_matrix.unsafe_value()
-        )
-
-    def simple_polygon_vertex_connection_laplacian[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The polygon vertex connection Laplacian, in real form
-        (`2V x 2V`)
-        (`Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
-        return widen[o](
-            self._cache().simple_polygon_vertex_connection_laplacian.unsafe_value()
-        )
+            self._compute_extrinsic[quantity]()

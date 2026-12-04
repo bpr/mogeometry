@@ -1,10 +1,9 @@
-"""
-Utilities (`mogeometry.utilities`)
-==================================
-Small vectors (`Vector2`, `Vector3`), quaternions, elementary geometry,
-disjoint sets, nearest neighbors, and the element handles and data
-containers that meshes share: geometry-central's `utilities/`; and
-complex systems in real form (`ComplexTriplets`), from its `numerical/`.
+"""Provides the small building blocks that meshes and algorithms share.
+
+This is geometry-central's `utilities/` directory: small vectors
+(`Vector2`, `Vector3`), elementary geometry, disjoint sets, the element
+handles and data containers of meshes, and number and file parsing; and,
+from its `numerical/`, complex systems in real form (`ComplexTriplets`).
 """
 
 from mogeometry.utilities.disjoint_sets import DisjointSets, MarkedDisjointSets

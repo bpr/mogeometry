@@ -20,11 +20,10 @@ from std.testing import (
 
 from molina import CSRMatrix, SparseCholesky, real_vector
 
-from mogeometry import ComplexTriplets, complex_to_real, real_to_complex
-
 from mogeometry import (
     PI,
     BoundaryLoop,
+    ComplexTriplets,
     Corner,
     Edge,
     EdgeData,
@@ -40,9 +39,12 @@ from mogeometry import (
     Vertex,
     VertexData,
     VertexPositionGeometry,
+    complex_to_real,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
+    real_to_complex,
 )
+
 
 comptime REFERENCE = "tests/data/geometry/reference.txt"
 comptime BOB = "tests/meshes/bob_small.ply"
@@ -115,8 +117,8 @@ def _bits(word: StringSlice) raises -> Float64:
 
 
 def _complex_record(x: List[StringSlice[_]]) raises -> MatrixRecord:
-    """A `c` record (a complex operator's entries, `r c re im`, row by row)
-    as its real form's: complex row `i` becomes rows `2i` (`re` at `2j`,
+    """Reads a `c` record (a complex operator's entries, `r c re im`, row
+    by row) as its real form's: complex row `i` becomes rows `2i` (`re` at `2j`,
     `-im` at `2j + 1`) and `2i + 1` (`im`, `re`)."""
     var n = atol(x[5])
     var rows = List[Int]()
@@ -327,9 +329,9 @@ def _put(mut out: List[Float64], b: TangentBasis):
     _put(out, b.basis_y)
 
 
-def _intrinsic[
-    G: IntrinsicGeometry
-](mut g: G, name: String, s: Sample) raises -> List[Float64]:
+def _intrinsic(
+    mut g: Some[IntrinsicGeometry], name: String, s: Sample
+) raises -> List[Float64]:
     """Requires the named intrinsic (or base) quantity and returns it on the
     sampled elements."""
     comptime Q = Quantity
@@ -501,55 +503,55 @@ def _embedded(
     return o^
 
 
-def _operator[G: IntrinsicGeometry](mut g: G, name: String) raises -> CSRMatrix:
+def _operator(mut g: Some[IntrinsicGeometry], name: String) raises -> CSRMatrix:
     """Requires the named operator and returns a copy."""
     comptime Q = Quantity
     if name == "cotan_laplacian":
         g.require[Q.COTAN_LAPLACIAN]()
-        return g.cotan_laplacian().copy()
+        return CSRMatrix(copy=g.cotan_laplacian())
     if name == "vertex_lumped_mass_matrix":
         g.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
-        return g.vertex_lumped_mass_matrix().copy()
+        return CSRMatrix(copy=g.vertex_lumped_mass_matrix())
     if name == "vertex_galerkin_mass_matrix":
         g.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
-        return g.vertex_galerkin_mass_matrix().copy()
+        return CSRMatrix(copy=g.vertex_galerkin_mass_matrix())
     if name == "face_galerkin_mass_matrix":
         g.require[Q.FACE_GALERKIN_MASS_MATRIX]()
-        return g.face_galerkin_mass_matrix().copy()
+        return CSRMatrix(copy=g.face_galerkin_mass_matrix())
     if name == "vertex_connection_laplacian":
         g.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
-        return g.vertex_connection_laplacian().copy()
+        return CSRMatrix(copy=g.vertex_connection_laplacian())
     if name == "face_connection_laplacian":
         g.require[Q.FACE_CONNECTION_LAPLACIAN]()
-        return g.face_connection_laplacian().copy()
+        return CSRMatrix(copy=g.face_connection_laplacian())
     if name == "crouzeix_raviart_laplacian":
         g.require[Q.CROUZEIX_RAVIART_LAPLACIAN]()
-        return g.crouzeix_raviart_laplacian().copy()
+        return CSRMatrix(copy=g.crouzeix_raviart_laplacian())
     if name == "crouzeix_raviart_mass_matrix":
         g.require[Q.CROUZEIX_RAVIART_MASS_MATRIX]()
-        return g.crouzeix_raviart_mass_matrix().copy()
+        return CSRMatrix(copy=g.crouzeix_raviart_mass_matrix())
     if name == "crouzeix_raviart_connection_laplacian":
         g.require[Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
-        return g.crouzeix_raviart_connection_laplacian().copy()
+        return CSRMatrix(copy=g.crouzeix_raviart_connection_laplacian())
     if name.startswith("hodge") or name == "d0" or name == "d1":
         g.require[Q.DEC_OPERATORS]()
         ref d = g.dec_operators()
         if name == "hodge0":
-            return d.hodge0.copy()
+            return CSRMatrix(copy=d.hodge0)
         if name == "hodge0_inverse":
-            return d.hodge0_inverse.copy()
+            return CSRMatrix(copy=d.hodge0_inverse)
         if name == "hodge1":
-            return d.hodge1.copy()
+            return CSRMatrix(copy=d.hodge1)
         if name == "hodge1_inverse":
-            return d.hodge1_inverse.copy()
+            return CSRMatrix(copy=d.hodge1_inverse)
         if name == "hodge2":
-            return d.hodge2.copy()
+            return CSRMatrix(copy=d.hodge2)
         if name == "hodge2_inverse":
-            return d.hodge2_inverse.copy()
+            return CSRMatrix(copy=d.hodge2_inverse)
         if name == "d0":
-            return d.d0.copy()
+            return CSRMatrix(copy=d.d0)
         if name == "d1":
-            return d.d1.copy()
+            return CSRMatrix(copy=d.d1)
     raise Error(String("not an operator: ", name))
 
 
@@ -561,33 +563,33 @@ def _embedded_operator(
     comptime Q = Quantity
     if name == "simple_polygon_laplacian":
         g.require[Q.SIMPLE_POLYGON_LAPLACIAN]()
-        return g.simple_polygon_laplacian().copy()
+        return CSRMatrix(copy=g.simple_polygon_laplacian())
     if name == "simple_polygon_vertex_galerkin_mass_matrix":
         g.require[Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
-        return g.simple_polygon_vertex_galerkin_mass_matrix().copy()
+        return CSRMatrix(copy=g.simple_polygon_vertex_galerkin_mass_matrix())
     if name == "simple_polygon_vertex_lumped_mass_matrix":
         g.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
-        return g.simple_polygon_vertex_lumped_mass_matrix().copy()
+        return CSRMatrix(copy=g.simple_polygon_vertex_lumped_mass_matrix())
     if name == "simple_polygon_prolongation_matrix":
         g.require[Q.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
-        return g.simple_polygon_prolongation_matrix().copy()
+        return CSRMatrix(copy=g.simple_polygon_prolongation_matrix())
     if name == "simple_polygon_gradient_matrix":
         g.require[Q.SIMPLE_POLYGON_GRADIENT_MATRIX]()
-        return g.simple_polygon_gradient_matrix().copy()
+        return CSRMatrix(copy=g.simple_polygon_gradient_matrix())
     if name == "simple_polygon_divergence_matrix":
         g.require[Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
-        return g.simple_polygon_divergence_matrix().copy()
+        return CSRMatrix(copy=g.simple_polygon_divergence_matrix())
     if name == "simple_polygon_vertex_connection_laplacian":
         g.require[Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
-        return g.simple_polygon_vertex_connection_laplacian().copy()
+        return CSRMatrix(copy=g.simple_polygon_vertex_connection_laplacian())
     return _operator(g, name)
 
 
 def _compare_matrix(
     mut worst: Worst, case_name: String, rec: MatrixRecord, a: CSRMatrix
 ) raises:
-    """The same shape, the same stored entries in the sampled rows, and
-    values within the quantity's tolerance."""
+    """Checks that a matrix has the same shape, the same stored entries in
+    the sampled rows, and values within the quantity's tolerance."""
     var what = String(case_name, " ", rec.name)
     assert_equal(a.nrows, rec.nrows, what)
     assert_equal(a.ncols, rec.ncols, what)
@@ -603,7 +605,7 @@ def _compare_matrix(
             got.append(a.data[p])
             k += 1
     assert_equal(k, len(rec.rows), what)
-    var want = rec.values.copy()
+    var want = List[Float64](copy=rec.values)
     if rec.name.endswith("_inverse"):
         # An inverse star is one over the star's entry in both codes, and
         # a cotan weight that is zero in exact arithmetic (a right angle)
@@ -640,19 +642,19 @@ def test_complex_record() raises:
 
 
 def _roundoffs(got: Float64, want: Float64) -> Float64:
-    """The difference in roundoffs, `EPS * max(1, |want|)`; 0 when both are
-    NaN, infinite when only one is."""
+    """Returns the difference in roundoffs, `EPS * max(1, |want|)`; 0 when
+    both are NaN, infinite when only one is."""
     if isnan(want) or isnan(got):
         return 0.0 if isnan(want) and isnan(got) else Float64.MAX
     return abs(got - want) / (EPS * max(1.0, abs(want)))
 
 
 def _tolerance(name: String) -> Float64:
-    """How many roundoffs a quantity may differ by (the worst observed is
-    printed). Most are a few operations from the positions: under 16. Two
-    families cancel, so the port's fused multiply-adds (Mojo contracts
-    `a * b - c * d`; the reference is built with -ffp-contract=off) move
-    their last bits further:
+    """Returns how many roundoffs a quantity may differ by (the worst
+    observed is printed). Most are a few operations from the positions:
+    under 16. Two families cancel, so the port's fused multiply-adds (Mojo
+    contracts `a * b - c * d`; the reference is built with
+    -ffp-contract=off) move their last bits further:
 
     - The halfedge vectors in a face place the third corner at
       `sqrt(l_ca^2 - h^2)`, which cancels when the corner's angle is near
@@ -790,7 +792,8 @@ def test_quantities_match_geometry_central() raises:
                 if not elg:
                     geom.require[Quantity.EDGE_LENGTHS]()
                     elg = EdgeLengthGeometry(
-                        geom.mesh().copy(), geom.edge_lengths().copy()
+                        ManifoldSurfaceMesh(copy=geom.mesh()),
+                        EdgeData[Float64](copy=geom.edge_lengths()),
                     )
                 _compare(worst, c.name, rec, _intrinsic(elg.value(), name, s))
             n += 1
@@ -903,7 +906,7 @@ def test_dec_operators_match_mojodec() raises:
         var c = Case("")
         for x in meshes:
             if x.name == dc.name:
-                c = x.copy()
+                c = Case(copy=x)
         var geom = _geometry(c)
         geom.require[Quantity.DEC_OPERATORS]()
         geom.require[Quantity.COTAN_LAPLACIAN]()
@@ -996,7 +999,7 @@ def test_polygon_meshes() raises:
     var c = Case("")
     for x in _cases():
         if x.name == "wavy_quads":
-            c = x.copy()
+            c = Case(copy=x)
     var geom = _geometry(c)
     geom.require[Quantity.FACE_NORMALS]()
     geom.require[Quantity.VERTEX_NORMALS]()
@@ -1006,7 +1009,7 @@ def test_polygon_meshes() raises:
         geom.require[Quantity.FACE_GAUSSIAN_CURVATURES]()
     with assert_raises(contains="triangular"):
         geom.require[Quantity.FACE_TANGENT_BASIS]()
-    var lengths = EdgeLengthGeometry(geom.mesh().copy())
+    var lengths = EdgeLengthGeometry(ManifoldSurfaceMesh(copy=geom.mesh()))
     with assert_raises(contains="triangular"):
         lengths.require[Quantity.FACE_AREAS]()
 
@@ -1038,14 +1041,15 @@ def test_purge() raises:
 def test_copy() raises:
     """CopyTest: copies of both geometries compute on their own."""
     var geom = _bob()
-    var copy1 = geom.copy()
+    var copy1 = VertexPositionGeometry(copy=geom)
     copy1.require[Quantity.FACE_AREAS]()
     assert_false(geom.is_computed[Quantity.FACE_AREAS]())
     copy1.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        geom.mesh().copy(), copy1.edge_lengths().copy()
+        ManifoldSurfaceMesh(copy=geom.mesh()),
+        EdgeData[Float64](copy=copy1.edge_lengths()),
     )
-    var copy2 = lengths.copy()
+    var copy2 = EdgeLengthGeometry(copy=lengths)
     copy2.require[Quantity.FACE_AREAS]()
     for f in geom.mesh().faces():
         var a = copy1.face_areas()[f]
@@ -1117,7 +1121,8 @@ def test_overrides() raises:
     var geom = _bob()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        geom.mesh().copy(), geom.edge_lengths().copy()
+        ManifoldSurfaceMesh(copy=geom.mesh()),
+        EdgeData[Float64](copy=geom.edge_lengths()),
     )
     comptime Q = Quantity
     geom.require[Q.FACE_AREAS]()
@@ -1179,7 +1184,8 @@ def test_immediates() raises:
     geom.require[Q.FACE_AREAS]()
     geom.require[Q.VERTEX_DUAL_AREAS]()
     var lengths = EdgeLengthGeometry(
-        geom.mesh().copy(), geom.edge_lengths().copy()
+        ManifoldSurfaceMesh(copy=geom.mesh()),
+        EdgeData[Float64](copy=geom.edge_lengths()),
     )
     lengths.require[Q.FACE_AREAS]()
     lengths.require[Q.VERTEX_DUAL_AREAS]()
@@ -1363,13 +1369,14 @@ def test_operator_shapes() raises:
         var geom = read_manifold_surface_mesh(path)
         geom.require[Quantity.EDGE_LENGTHS]()
         var lengths = EdgeLengthGeometry(
-            geom.mesh().copy(), geom.edge_lengths().copy()
+            ManifoldSurfaceMesh(copy=geom.mesh()),
+            EdgeData[Float64](copy=geom.edge_lengths()),
         )
         _check_operator_shapes(geom)
         _check_operator_shapes(lengths)
 
 
-def _check_operator_shapes[G: IntrinsicGeometry](mut g: G) raises:
+def _check_operator_shapes(mut g: Some[IntrinsicGeometry]) raises:
     comptime Q = Quantity
     g.require[Q.COTAN_LAPLACIAN]()
     g.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
@@ -1457,13 +1464,14 @@ def test_dec_operators() raises:
         var geom = read_manifold_surface_mesh(path)
         geom.require[Quantity.EDGE_LENGTHS]()
         var lengths = EdgeLengthGeometry(
-            geom.mesh().copy(), geom.edge_lengths().copy()
+            ManifoldSurfaceMesh(copy=geom.mesh()),
+            EdgeData[Float64](copy=geom.edge_lengths()),
         )
         _check_dec_operators(geom)
         _check_dec_operators(lengths)
 
 
-def _check_dec_operators[G: IntrinsicGeometry](mut g: G) raises:
+def _check_dec_operators(mut g: Some[IntrinsicGeometry]) raises:
     comptime Q = Quantity
     assert_false(g.is_computed[Q.DEC_OPERATORS]())
     g.require[Q.DEC_OPERATORS]()
@@ -1492,9 +1500,9 @@ def _check_dec_operators[G: IntrinsicGeometry](mut g: G) raises:
     assert_true(total < 1e-6)
     assert_equal((d.d1 @ d.d0).max_abs(), 0.0)
     for pair in [
-        (d.hodge0.copy(), d.hodge0_inverse.copy()),
-        (d.hodge1.copy(), d.hodge1_inverse.copy()),
-        (d.hodge2.copy(), d.hodge2_inverse.copy()),
+        (CSRMatrix(copy=d.hodge0), CSRMatrix(copy=d.hodge0_inverse)),
+        (CSRMatrix(copy=d.hodge1), CSRMatrix(copy=d.hodge1_inverse)),
+        (CSRMatrix(copy=d.hodge2), CSRMatrix(copy=d.hodge2_inverse)),
     ]:
         var one = pair[0] @ pair[1]
         for x in one.data:
@@ -1550,8 +1558,9 @@ def _coeff(a: CSRMatrix, r: Int, c: Int) -> Float64:
 
 
 def _check_complex_form(a: CSRMatrix, what: String) raises:
-    """`a` is the real form of a Hermitian matrix: every entry belongs to a
-    stored 2x2 block `[[x, -y], [y, x]]`, and `a` is symmetric."""
+    """Checks that `a` is the real form of a Hermitian matrix: every entry
+    belongs to a stored 2x2 block `[[x, -y], [y, x]]`, and `a` is
+    symmetric."""
     var scale = a.max_abs()
     assert_equal(a.nrows % 2, 0, what)
     for r in range(0, a.nrows, 2):
@@ -1619,10 +1628,10 @@ def test_connection_laplacians_hermitian() raises:
 
 
 def _unscaled[
-    o: ImmOrigin
-](ref[o] geom: VertexPositionGeometry, v: Vertex) -> Bool:
-    """Whether `v`'s corner angles are not rescaled (its angle sum is 2 pi,
-    or pi on the boundary), so its tangent space is the plane's."""
+    origin: ImmOrigin
+](ref[origin] geom: VertexPositionGeometry, v: Vertex) -> Bool:
+    """Returns whether `v`'s corner angles are not rescaled (its angle sum
+    is 2 pi, or pi on the boundary), so its tangent space is the plane's."""
     var s = geom.vertex_angle_sums()[v]
     var want = PI if geom.mesh().is_boundary(v) else 2.0 * PI
     return abs(s - want) < 1e-12
@@ -1708,7 +1717,7 @@ def _wavy_quads() raises -> VertexPositionGeometry:
 
 
 def _flat_quads(n: Int) raises -> VertexPositionGeometry:
-    """An `n x n` grid of planar, irregular (but convex) quads."""
+    """Builds an `n x n` grid of planar, irregular (but convex) quads."""
     var faces = List[List[Int]]()
     var ps = List[Vector3]()
     for i in range(n):
@@ -1773,22 +1782,24 @@ def test_polygon_operators_on_triangles() raises:
         pairs.append(
             (
                 "laplacian",
-                geom.simple_polygon_laplacian().copy(),
-                geom.cotan_laplacian().copy(),
+                CSRMatrix(copy=geom.simple_polygon_laplacian()),
+                CSRMatrix(copy=geom.cotan_laplacian()),
             )
         )
         pairs.append(
             (
                 "galerkin",
-                geom.simple_polygon_vertex_galerkin_mass_matrix().copy(),
-                geom.vertex_galerkin_mass_matrix().copy(),
+                CSRMatrix(
+                    copy=geom.simple_polygon_vertex_galerkin_mass_matrix()
+                ),
+                CSRMatrix(copy=geom.vertex_galerkin_mass_matrix()),
             )
         )
         pairs.append(
             (
                 "lumped",
-                geom.simple_polygon_vertex_lumped_mass_matrix().copy(),
-                geom.vertex_lumped_mass_matrix().copy(),
+                CSRMatrix(copy=geom.simple_polygon_vertex_lumped_mass_matrix()),
+                CSRMatrix(copy=geom.vertex_lumped_mass_matrix()),
             )
         )
         for ref t in pairs:
@@ -2131,7 +2142,8 @@ def test_edge_length_geometry_follows_its_mesh() raises:
     var geom = _bob()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        geom.mesh().copy(), geom.edge_lengths().copy()
+        ManifoldSurfaceMesh(copy=geom.mesh()),
+        EdgeData[Float64](copy=geom.edge_lengths()),
     )
     lengths.require[Quantity.FACE_AREAS]()
     var total = 0.0
@@ -2184,10 +2196,13 @@ def test_construction_errors() raises:
     var other = ManifoldSurfaceMesh([[0, 1, 2]])
     with assert_raises(contains="not the mesh"):
         _ = VertexPositionGeometry(
-            a.mesh().copy(), VertexData[Vector3](other, Vector3.zero())
+            ManifoldSurfaceMesh(copy=a.mesh()),
+            VertexData[Vector3](other, Vector3.zero()),
         )
     with assert_raises(contains="not the mesh"):
-        _ = EdgeLengthGeometry(a.mesh().copy(), EdgeData[Float64](other, 1.0))
+        _ = EdgeLengthGeometry(
+            ManifoldSurfaceMesh(copy=a.mesh()), EdgeData[Float64](other, 1.0)
+        )
 
 
 def test_into_mesh() raises:
@@ -2198,7 +2213,7 @@ def test_into_mesh() raises:
     assert_equal(mesh.n_faces(), n)
 
 
-def _total_dual_area[G: IntrinsicGeometry](mut geom: G) raises -> Float64:
+def _total_dual_area(mut geom: Some[IntrinsicGeometry]) raises -> Float64:
     geom.require[Quantity.VERTEX_DUAL_AREAS]()
     var s = 0.0
     for v in geom.mesh().vertices():
@@ -2212,7 +2227,8 @@ def test_generic_over_geometries() raises:
     var geom = _bob()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        geom.mesh().copy(), geom.edge_lengths().copy()
+        ManifoldSurfaceMesh(copy=geom.mesh()),
+        EdgeData[Float64](copy=geom.edge_lengths()),
     )
     assert_true(_near(_total_dual_area(geom), _total_dual_area(lengths), 1e-9))
 

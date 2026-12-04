@@ -5,30 +5,46 @@
 # License, Copyright (c) 2017-2019 Nicholas Sharp and the geometry-central
 # contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Disjoint sets (`mogeometry.utilities.disjoint_sets`)
-====================================================
-Union-find over the integers `0 .. n`, with union by rank and path
-compression: `DisjointSets`, and `MarkedDisjointSets`, which also tracks
-whether each set is marked.
+"""Implements union-find over the integers `0 .. n`, with union by rank and
+path compression.
 
-Differences from geometry-central: `find` is a loop rather than a
+`DisjointSets` holds the sets; `MarkedDisjointSets` also tracks whether
+each set is marked.
+
+*Differences from geometry-central:* `find` is a loop rather than a
 recursion (the same path compression), so long chains cannot overflow
 the stack.
+
+Examples:
+
+```mojo
+var sets = DisjointSets(4)
+sets.merge(0, 2)
+print(sets.find(0) == sets.find(2))  # True
+print(sets.find(0) == sets.find(1))  # False
+```
 """
 
 
 struct DisjointSets(Copyable, Movable):
-    """Disjoint sets of the integers `0 .. n` (inclusive, as
+    """Holds disjoint sets of the integers `0 .. n` (inclusive, as
     geometry-central's), each starting alone."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _parent: List[Int]
     """Each element's parent; a root is its own parent."""
     var _rank: List[Int]
     """An upper bound on the height of each root's tree."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, n: Int):
-        """Sets `{0}, {1}, ..., {n}`.
+        """Creates the sets `{0}, {1}, ..., {n}`.
 
         Args:
             n: The largest element.
@@ -38,9 +54,13 @@ struct DisjointSets(Copyable, Movable):
             self._parent.append(i)
         self._rank = List[Int](length=n + 1, fill=0)
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def find(mut self, x: Int) -> Int:
-        """The representative of the set containing `x`; compresses the
-        path from `x` to it.
+        """Returns the representative of the set containing `x`, and
+        compresses the path from `x` to it.
 
         Args:
             x: An element.
@@ -76,16 +96,24 @@ struct DisjointSets(Copyable, Movable):
 
 
 struct MarkedDisjointSets(Copyable, Movable):
-    """Disjoint sets of the integers `0 .. n` that can be marked; a union
-    is marked if either part was."""
+    """Holds disjoint sets of the integers `0 .. n` that can be marked; a
+    union is marked if either part was."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _sets: DisjointSets
     """The sets."""
     var _marked: List[Bool]
     """Whether each root's set is marked."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, n: Int):
-        """Sets `{0}, {1}, ..., {n}`, none marked.
+        """Creates the sets `{0}, {1}, ..., {n}`, none marked.
 
         Args:
             n: The largest element.
@@ -93,8 +121,12 @@ struct MarkedDisjointSets(Copyable, Movable):
         self._sets = DisjointSets(n)
         self._marked = List[Bool](length=n + 1, fill=False)
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def find(mut self, x: Int) -> Int:
-        """The representative of the set containing `x`.
+        """Returns the representative of the set containing `x`.
 
         Args:
             x: An element.
@@ -136,7 +168,7 @@ struct MarkedDisjointSets(Copyable, Movable):
         self._marked[self._sets.find(x)] = False
 
     def is_marked(mut self, x: Int) -> Bool:
-        """Whether the set containing `x` is marked.
+        """Returns whether the set containing `x` is marked.
 
         Args:
             x: An element.

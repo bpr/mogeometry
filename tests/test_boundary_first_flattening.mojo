@@ -124,7 +124,7 @@ def _cases() raises -> List[MeshCase]:
 def _on_boundary(
     mesh: ManifoldSurfaceMesh, values: List[Float64]
 ) raises -> VertexData[Float64]:
-    """Boundary values in boundary index order as vertex data."""
+    """Returns boundary values in boundary index order as vertex data."""
     var out = VertexData[Float64](mesh, 0.0)
     var i = 0
     for v in mesh.vertices():
@@ -191,7 +191,7 @@ def test_matches_geometry_central() raises:
     var n = 0
     for c in _cases():
         var geom = make_manifold_surface_mesh_and_geometry(c.faces, c.positions)
-        var mesh = geom.mesh().copy()
+        var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
         var bff = BFF(geom)
         for q in c.queries:
             assert_true(not q.threw, String(c.name, " ", q.name))
@@ -295,8 +295,9 @@ def _check_orientation(
 def _polar_disk(
     rings: Int, n: Int, height: Float64, jitter: Float64
 ) raises -> VertexPositionGeometry:
-    """A polar disk of radius 1: a center vertex and `rings` rings of `n`
-    vertices (radii jittered inside), lifted to `z = height (x^2 - y^2)`."""
+    """Builds a polar disk of radius 1: a center vertex and `rings` rings
+    of `n` vertices (radii jittered inside), lifted to
+    `z = height (x^2 - y^2)`."""
     var faces = List[List[Int]]()
     for j in range(n):
         faces.append([0, 1 + j, 1 + (j + 1) % n])
@@ -339,7 +340,7 @@ def test_flat_disk_flattens_to_itself() raises:
     rigid motion: every distance between vertices is kept, and the faces
     keep their orientation."""
     var geom = _polar_disk(6, 13, 0.0, 0.3)
-    var mesh = geom.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
     var uv = parameterize_bff(geom)
     _check_orientation(mesh, uv, "flat")
     var worst = 0.0
@@ -356,10 +357,10 @@ def test_flat_disk_from_edge_lengths() raises:
     """The same from edge lengths alone (an `EdgeLengthGeometry`): every
     edge keeps its length."""
     var g = _polar_disk(5, 12, 0.0, 0.2)
-    var mesh = g.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=g.mesh())
     g.require[Quantity.EDGE_LENGTHS]()
-    var lengths = g.edge_lengths().copy()
-    var copy = lengths.copy()
+    var lengths = EdgeData[Float64](copy=g.edge_lengths())
+    var copy = EdgeData[Float64](copy=lengths)
     var geom = EdgeLengthGeometry(mesh^, lengths^)
     var uv = parameterize_bff(geom)
     ref m = geom.mesh()
@@ -375,7 +376,7 @@ def test_rectangle() raises:
     elsewhere give a rectangle: its sides are straight and meet at
     right angles; on a saddle the faces keep their orientation."""
     var geom = _polar_disk(5, 16, 0.5, 0.2)
-    var mesh = geom.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
     var k = VertexData[Float64](mesh, 0.0)
     var loop = List[Vertex]()
     for h in mesh.adjacent_halfedges(mesh.boundary_loop(0)):
@@ -413,7 +414,7 @@ def test_maps_are_inverse() raises:
     both is flattening from either."""
     for height in [0.0, 0.6, -0.4]:
         var geom = _polar_disk(5, 12, height, 0.2)
-        var mesh = geom.mesh().copy()
+        var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
         var bff = BFF(geom)
         var u = VertexData[Float64](mesh, 0.0)
         for v in mesh.vertices():
@@ -463,7 +464,7 @@ def test_scale_factors_scale_the_boundary() raises:
     """A constant scale factor `u` scales the whole flattening by
     `exp(u)`."""
     var geom = _polar_disk(4, 10, 0.5, 0.2)
-    var mesh = geom.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
     var zero = parameterize_bff(geom)
     var u = VertexData[Float64](mesh, 0.7)
     var scaled = parameterize_bff_from_scale_factors(geom, u)
@@ -478,7 +479,7 @@ def test_circle() raises:
     a regular polar disk (equal boundary edges by symmetry), a regular
     polygon."""
     var geom = _polar_disk(4, 12, 0.0, 0.0)
-    var mesh = geom.mesh().copy()
+    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
     var k = VertexData[Float64](mesh, 0.0)
     var nb = 0
     for v in mesh.vertices():
@@ -558,8 +559,8 @@ def test_errors() raises:
                     (3.0 + cos(w)) * cos(u), (3.0 + cos(w)) * sin(u), sin(w)
                 )
             )
-    var both_faces = torus_faces.copy()
-    var both_ps = tps.copy()
+    var both_faces = List[List[Int]](copy=torus_faces)
+    var both_ps = List[Vector3](copy=tps)
     var off = len(tps)
     both_faces.append([off, off + 1, off + 2])
     both_ps.append(Vector3(10, 0, 0))

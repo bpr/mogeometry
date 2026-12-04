@@ -5,30 +5,27 @@
 # .ipp (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp
 # and the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Halfedge mesh elements (`mogeometry.surface.halfedge_element_types`)
-====================================================================
-The handles of a surface mesh's elements (`Vertex`, `Halfedge`, `Corner`,
-`Edge`, `Face`, `BoundaryLoop`), the containers of values on them
-(`VertexData[T]`, ...), and the iterators that `ManifoldSurfaceMesh`
+"""Defines the handles of a surface mesh's elements, the containers of values
+on them, and the iterators that walk the mesh.
+
+The handles are `Vertex`, `Halfedge`, `Corner`, `Edge`, `Face`, and
+`BoundaryLoop`; the containers are `VertexData[ValueType]` and its siblings
+for the other kinds. The iterators are the ones `ManifoldSurfaceMesh`
 returns: over all elements of a kind (`mesh.vertices()`) and around an
 element (`mesh.outgoing_halfedges(v)`, `mesh.adjacent_faces(f)`).
 
-Differences from geometry-central:
-
-- Navigation is on the mesh, not the handle: `he.twin().vertex()` is
-  `mesh.vertex(mesh.twin(he))`, `v.outgoingHalfedges()` is
-  `mesh.outgoing_halfedges(v)` (see `ManifoldSurfaceMesh`).
-- One iterator type, `NavigationIterator[N]`, runs every navigator `N`
-  (geometry-central's `NavigationSetBase<N>`), and one, `ElementRange`,
-  every element range (its `RangeSetBase<F>`). The boundary-loop
-  navigators are the face ones started from the loop's halfedge.
-- Only the manifold mesh exists, so the vertex navigators orbit by
-  `twin().next()` alone (geometry-central's `VertexNeighborIteratorState`
-  also handles nonmanifold vertices).
-- `Edge::diamondBoundary()` returns a `DiamondBoundary` with named fields,
-  and `Edge::adjacentVertices()` an `EdgeVertices`, instead of
-  `std::array`s.
+*Differences from geometry-central:* navigation is on the mesh, not the
+handle: `he.twin().vertex()` is `mesh.vertex(mesh.twin(he))`, and
+`v.outgoing_halfedges()` is `mesh.outgoing_halfedges(v)` (see
+`ManifoldSurfaceMesh`). One iterator type, `NavigationIterator[NavigatorType]`,
+runs every navigator (geometry-central's `NavigationSetBase<N>`), and one,
+`ElementRange`, every element range (its `RangeSetBase<F>`). The
+boundary-loop navigators are the face ones started from the loop's
+halfedge. Only the manifold mesh exists, so the vertex navigators orbit by
+`twin().next()` alone (geometry-central's `VertexNeighborIteratorState`
+also handles nonmanifold vertices). `Edge::diamond_boundary()` returns a
+`DiamondBoundary` with named fields, and `Edge::adjacent_vertices()` an
+`EdgeVertices`, instead of `std::array`s.
 """
 
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
@@ -51,49 +48,59 @@ such a face cannot index a `FaceData`)."""
 comptime BoundaryLoop = ElementHandle[ElementKind.BOUNDARY_LOOP]
 """A boundary loop: a cycle of exterior halfedges, one per hole."""
 
-comptime VertexData[T: Copyable & Deinitable] = MeshData[Vertex, T]
-"""A value of type `T` on each vertex.
+comptime VertexData[ValueType: Copyable & Deinitable] = MeshData[
+    Vertex, ValueType
+]
+"""A value of type `ValueType` on each vertex.
 
 Parameters:
-    T: The value type.
+    ValueType: The value type.
 """
-comptime HalfedgeData[T: Copyable & Deinitable] = MeshData[Halfedge, T]
-"""A value of type `T` on each halfedge.
+comptime HalfedgeData[ValueType: Copyable & Deinitable] = MeshData[
+    Halfedge, ValueType
+]
+"""A value of type `ValueType` on each halfedge.
 
 Parameters:
-    T: The value type.
+    ValueType: The value type.
 """
-comptime CornerData[T: Copyable & Deinitable] = MeshData[Corner, T]
-"""A value of type `T` on each corner (indexed like halfedges).
+comptime CornerData[ValueType: Copyable & Deinitable] = MeshData[
+    Corner, ValueType
+]
+"""A value of type `ValueType` on each corner (indexed like halfedges).
 
 Parameters:
-    T: The value type.
+    ValueType: The value type.
 """
-comptime EdgeData[T: Copyable & Deinitable] = MeshData[Edge, T]
-"""A value of type `T` on each edge.
+comptime EdgeData[ValueType: Copyable & Deinitable] = MeshData[Edge, ValueType]
+"""A value of type `ValueType` on each edge.
 
 Parameters:
-    T: The value type.
+    ValueType: The value type.
 """
-comptime FaceData[T: Copyable & Deinitable] = MeshData[Face, T]
-"""A value of type `T` on each face.
+comptime FaceData[ValueType: Copyable & Deinitable] = MeshData[Face, ValueType]
+"""A value of type `ValueType` on each face.
 
 Parameters:
-    T: The value type.
+    ValueType: The value type.
 """
-comptime BoundaryLoopData[T: Copyable & Deinitable] = MeshData[BoundaryLoop, T]
-"""A value of type `T` on each boundary loop.
+comptime BoundaryLoopData[ValueType: Copyable & Deinitable] = MeshData[
+    BoundaryLoop, ValueType
+]
+"""A value of type `ValueType` on each boundary loop.
 
 Parameters:
-    T: The value type.
+    ValueType: The value type.
 """
 
 
 @fieldwise_init
 struct DiamondBoundary(TrivialRegisterPassable):
-    """The four halfedges around the two triangles of an interior edge,
-    as `mesh.diamond_boundary(e)` returns them: for `h = halfedge(e)` and
-    `t = twin(h)`, `next(h)`, `next(next(h))`, `next(t)`, `next(next(t))`.
+    """Holds the four halfedges around the two triangles of an interior
+    edge, as `mesh.diamond_boundary(e)` returns them.
+
+    For `h = halfedge(e)` and `t = twin(h)`, they are `next(h)`,
+    `next(next(h))`, `next(t)`, and `next(next(t))`.
     """
 
     var next: Halfedge
@@ -106,15 +113,22 @@ struct DiamondBoundary(TrivialRegisterPassable):
     """`next(next(t))`."""
 
     def __getitem__(self, i: Int) -> Halfedge:
-        """The halfedges in geometry-central's order.
+        """Returns a halfedge by its position in geometry-central's order.
 
         Args:
-            i: 0 to 3.
+            i: The position, 0 to 3.
 
         Returns:
             `next`, `next_next`, `twin_next`, or `twin_next_next`.
+
+        Preconditions:
+            `i` must be from 0 to 3.
         """
-        debug_assert[assert_mode="safe"](0 <= i < 4, "index out of range")
+        debug_assert[assert_mode="safe"](
+            0 <= i < 4,
+            "expected a diamond boundary position from 0 to 3, found one out",
+            " of range",
+        )
         if i == 0:
             return self.next
         if i == 1:
@@ -126,8 +140,8 @@ struct DiamondBoundary(TrivialRegisterPassable):
 
 @fieldwise_init
 struct EdgeVertices(TrivialRegisterPassable):
-    """The two ends of an edge, as `mesh.adjacent_vertices(e)` returns
-    them."""
+    """Holds the two ends of an edge, as `mesh.adjacent_vertices(e)`
+    returns them."""
 
     var first: Vertex
     """The tail of `halfedge(e)`."""
@@ -141,8 +155,9 @@ struct EdgeVertices(TrivialRegisterPassable):
 
 
 trait Navigator(TrivialRegisterPassable):
-    """The state of a walk around an element: how to step, which states
-    to yield, and what to yield (geometry-central's navigator structs).
+    """Describes the state of a walk around an element: how to step, which
+    states to yield, and what to yield (geometry-central's navigator
+    structs).
     """
 
     comptime Element: Copyable
@@ -157,7 +172,7 @@ trait Navigator(TrivialRegisterPassable):
         ...
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Whether the current state yields an element.
+        """Returns whether the current state yields an element.
 
         Args:
             mesh: The mesh walked on.
@@ -168,7 +183,7 @@ trait Navigator(TrivialRegisterPassable):
         ...
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Self.Element:
-        """The element the current state yields.
+        """Returns the element the current state yields.
 
         Args:
             mesh: The mesh walked on.
@@ -179,8 +194,9 @@ trait Navigator(TrivialRegisterPassable):
         ...
 
     def same(self, other: Self) -> Bool:
-        """Whether two states are the same (the walk ends when it returns
-        to its first valid state).
+        """Returns whether two states are the same.
+
+        The walk ends when it returns to its first valid state.
 
         Args:
             other: The state to compare with.
@@ -191,31 +207,47 @@ trait Navigator(TrivialRegisterPassable):
         ...
 
 
-struct NavigationIterator[N: Navigator, origin: ImmOrigin](Copyable, Iterator):
+struct NavigationIterator[NavigatorType: Navigator, origin: ImmOrigin](
+    Copyable, Iterator
+):
     """Walks a navigator from its first valid state around to it again,
     yielding at each valid state (geometry-central's `NavigationSetBase`).
 
     Parameters:
-        N: The navigator.
+        NavigatorType: The navigator.
         origin: The origin of the mesh.
     """
 
-    comptime Element = Self.N.Element
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
+
+    comptime Element = Self.NavigatorType.Element
     """What the walk yields."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _mesh: Pointer[ManifoldSurfaceMesh, Self.origin]
     """The mesh walked on."""
-    var _state: Self.N
+    var _state: Self.NavigatorType
     """The state to yield next."""
-    var _first: Self.N
+    var _first: Self.NavigatorType
     """The first valid state, where the walk stops."""
     var _done: Bool
     """Whether the walk is over."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(
-        out self, mesh: Pointer[ManifoldSurfaceMesh, Self.origin], start: Self.N
+        out self,
+        mesh: Pointer[ManifoldSurfaceMesh, Self.origin],
+        start: Self.NavigatorType,
     ):
-        """A walk from `start`.
+        """Starts a walk from a state.
 
         Args:
             mesh: The mesh walked on.
@@ -233,16 +265,20 @@ struct NavigationIterator[N: Navigator, origin: ImmOrigin](Copyable, Iterator):
         self._state = state
         self._first = state
 
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
     def __iter__(ref self) -> Self:
-        """The iterator itself.
+        """Returns the iterator itself.
 
         Returns:
             A copy of the iterator.
         """
-        return self.copy()
+        return Self(copy=self)
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        """The next element of the walk.
+        """Returns the next element of the walk.
 
         Returns:
             The element.
@@ -263,7 +299,7 @@ struct NavigationIterator[N: Navigator, origin: ImmOrigin](Copyable, Iterator):
 
 @fieldwise_init
 struct VertexOutgoingHalfedgeNavigator(Navigator):
-    """The halfedges leaving a vertex, in order (`twin().next()`)."""
+    """Walks the halfedges leaving a vertex, in order (`twin().next()`)."""
 
     comptime Element = Halfedge
     """Yields halfedges."""
@@ -279,7 +315,8 @@ struct VertexOutgoingHalfedgeNavigator(Navigator):
         self.he = mesh.next_outgoing_neighbor(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every outgoing halfedge.
+        """Returns whether the current halfedge yields: every outgoing
+        halfedge does.
 
         Args:
             mesh: The mesh.
@@ -290,7 +327,7 @@ struct VertexOutgoingHalfedgeNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Halfedge:
-        """The halfedge.
+        """Returns the current halfedge.
 
         Args:
             mesh: The mesh.
@@ -301,7 +338,7 @@ struct VertexOutgoingHalfedgeNavigator(Navigator):
         return self.he
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -314,7 +351,7 @@ struct VertexOutgoingHalfedgeNavigator(Navigator):
 
 @fieldwise_init
 struct VertexIncomingHalfedgeNavigator(Navigator):
-    """The halfedges arriving at a vertex, in order (`next().twin()`)."""
+    """Walks the halfedges arriving at a vertex, in order (`next().twin()`)."""
 
     comptime Element = Halfedge
     """Yields halfedges."""
@@ -330,7 +367,8 @@ struct VertexIncomingHalfedgeNavigator(Navigator):
         self.he = mesh.next_incoming_neighbor(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every incoming halfedge.
+        """Returns whether the current halfedge yields: every incoming
+        halfedge does.
 
         Args:
             mesh: The mesh.
@@ -341,7 +379,7 @@ struct VertexIncomingHalfedgeNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Halfedge:
-        """The halfedge.
+        """Returns the current halfedge.
 
         Args:
             mesh: The mesh.
@@ -352,7 +390,7 @@ struct VertexIncomingHalfedgeNavigator(Navigator):
         return self.he
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -365,7 +403,7 @@ struct VertexIncomingHalfedgeNavigator(Navigator):
 
 @fieldwise_init
 struct VertexAdjacentVertexNavigator(Navigator):
-    """The neighbors of a vertex: the tips of its outgoing halfedges."""
+    """Walks the neighbors of a vertex: the tips of its outgoing halfedges."""
 
     comptime Element = Vertex
     """Yields vertices."""
@@ -381,7 +419,8 @@ struct VertexAdjacentVertexNavigator(Navigator):
         self.he = mesh.next_outgoing_neighbor(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every outgoing halfedge.
+        """Returns whether the current halfedge yields: every outgoing
+        halfedge does.
 
         Args:
             mesh: The mesh.
@@ -392,7 +431,7 @@ struct VertexAdjacentVertexNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Vertex:
-        """The halfedge's tip.
+        """Returns the current halfedge's tip.
 
         Args:
             mesh: The mesh.
@@ -403,7 +442,7 @@ struct VertexAdjacentVertexNavigator(Navigator):
         return mesh.tip_vertex(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -416,7 +455,7 @@ struct VertexAdjacentVertexNavigator(Navigator):
 
 @fieldwise_init
 struct VertexAdjacentCornerNavigator(Navigator):
-    """The corners at a vertex: its interior outgoing halfedges'."""
+    """Walks the corners at a vertex: its interior outgoing halfedges'."""
 
     comptime Element = Corner
     """Yields corners."""
@@ -432,7 +471,8 @@ struct VertexAdjacentCornerNavigator(Navigator):
         self.he = mesh.next_outgoing_neighbor(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Interior halfedges only.
+        """Returns whether the current halfedge yields: only interior
+        halfedges do.
 
         Args:
             mesh: The mesh.
@@ -443,7 +483,7 @@ struct VertexAdjacentCornerNavigator(Navigator):
         return mesh.is_interior(self.he)
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Corner:
-        """The halfedge's corner.
+        """Returns the current halfedge's corner.
 
         Args:
             mesh: The mesh.
@@ -454,7 +494,7 @@ struct VertexAdjacentCornerNavigator(Navigator):
         return mesh.corner(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -467,7 +507,7 @@ struct VertexAdjacentCornerNavigator(Navigator):
 
 @fieldwise_init
 struct VertexAdjacentEdgeNavigator(Navigator):
-    """The edges at a vertex: its outgoing halfedges'."""
+    """Walks the edges at a vertex: its outgoing halfedges'."""
 
     comptime Element = Edge
     """Yields edges."""
@@ -483,7 +523,8 @@ struct VertexAdjacentEdgeNavigator(Navigator):
         self.he = mesh.next_outgoing_neighbor(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every outgoing halfedge.
+        """Returns whether the current halfedge yields: every outgoing
+        halfedge does.
 
         Args:
             mesh: The mesh.
@@ -494,7 +535,7 @@ struct VertexAdjacentEdgeNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Edge:
-        """The halfedge's edge.
+        """Returns the current halfedge's edge.
 
         Args:
             mesh: The mesh.
@@ -505,7 +546,7 @@ struct VertexAdjacentEdgeNavigator(Navigator):
         return mesh.edge(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -518,7 +559,7 @@ struct VertexAdjacentEdgeNavigator(Navigator):
 
 @fieldwise_init
 struct VertexAdjacentFaceNavigator(Navigator):
-    """The faces at a vertex: its interior outgoing halfedges'."""
+    """Walks the faces at a vertex: its interior outgoing halfedges'."""
 
     comptime Element = Face
     """Yields faces."""
@@ -534,7 +575,8 @@ struct VertexAdjacentFaceNavigator(Navigator):
         self.he = mesh.next_outgoing_neighbor(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Interior halfedges only.
+        """Returns whether the current halfedge yields: only interior
+        halfedges do.
 
         Args:
             mesh: The mesh.
@@ -545,7 +587,7 @@ struct VertexAdjacentFaceNavigator(Navigator):
         return mesh.is_interior(self.he)
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Face:
-        """The halfedge's face.
+        """Returns the current halfedge's face.
 
         Args:
             mesh: The mesh.
@@ -556,7 +598,7 @@ struct VertexAdjacentFaceNavigator(Navigator):
         return mesh.face(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -569,7 +611,7 @@ struct VertexAdjacentFaceNavigator(Navigator):
 
 @fieldwise_init
 struct EdgeAdjacentHalfedgeNavigator(Navigator):
-    """The halfedges of an edge (`twin()`)."""
+    """Walks the halfedges of an edge (`twin()`)."""
 
     comptime Element = Halfedge
     """Yields halfedges."""
@@ -585,7 +627,7 @@ struct EdgeAdjacentHalfedgeNavigator(Navigator):
         self.he = mesh.sibling(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Both halfedges.
+        """Returns whether the current halfedge yields: both halfedges do.
 
         Args:
             mesh: The mesh.
@@ -596,7 +638,7 @@ struct EdgeAdjacentHalfedgeNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Halfedge:
-        """The halfedge.
+        """Returns the current halfedge.
 
         Args:
             mesh: The mesh.
@@ -607,7 +649,7 @@ struct EdgeAdjacentHalfedgeNavigator(Navigator):
         return self.he
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -620,7 +662,7 @@ struct EdgeAdjacentHalfedgeNavigator(Navigator):
 
 @fieldwise_init
 struct EdgeAdjacentInteriorHalfedgeNavigator(Navigator):
-    """The interior halfedges of an edge."""
+    """Walks the interior halfedges of an edge."""
 
     comptime Element = Halfedge
     """Yields halfedges."""
@@ -636,7 +678,8 @@ struct EdgeAdjacentInteriorHalfedgeNavigator(Navigator):
         self.he = mesh.sibling(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Interior halfedges only.
+        """Returns whether the current halfedge yields: only interior
+        halfedges do.
 
         Args:
             mesh: The mesh.
@@ -647,7 +690,7 @@ struct EdgeAdjacentInteriorHalfedgeNavigator(Navigator):
         return mesh.is_interior(self.he)
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Halfedge:
-        """The halfedge.
+        """Returns the current halfedge.
 
         Args:
             mesh: The mesh.
@@ -658,7 +701,7 @@ struct EdgeAdjacentInteriorHalfedgeNavigator(Navigator):
         return self.he
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -671,7 +714,7 @@ struct EdgeAdjacentInteriorHalfedgeNavigator(Navigator):
 
 @fieldwise_init
 struct EdgeAdjacentFaceNavigator(Navigator):
-    """The faces on either side of an edge."""
+    """Walks the faces on either side of an edge."""
 
     comptime Element = Face
     """Yields faces."""
@@ -687,7 +730,8 @@ struct EdgeAdjacentFaceNavigator(Navigator):
         self.he = mesh.sibling(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Interior halfedges only.
+        """Returns whether the current halfedge yields: only interior
+        halfedges do.
 
         Args:
             mesh: The mesh.
@@ -698,7 +742,7 @@ struct EdgeAdjacentFaceNavigator(Navigator):
         return mesh.is_interior(self.he)
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Face:
-        """The halfedge's face.
+        """Returns the current halfedge's face.
 
         Args:
             mesh: The mesh.
@@ -709,7 +753,7 @@ struct EdgeAdjacentFaceNavigator(Navigator):
         return mesh.face(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -722,7 +766,7 @@ struct EdgeAdjacentFaceNavigator(Navigator):
 
 @fieldwise_init
 struct FaceAdjacentHalfedgeNavigator(Navigator):
-    """The halfedges around a face or boundary loop (`next()`)."""
+    """Walks the halfedges around a face or boundary loop (`next()`)."""
 
     comptime Element = Halfedge
     """Yields halfedges."""
@@ -738,7 +782,7 @@ struct FaceAdjacentHalfedgeNavigator(Navigator):
         self.he = mesh.next(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every halfedge.
+        """Returns whether the current halfedge yields: every halfedge does.
 
         Args:
             mesh: The mesh.
@@ -749,7 +793,7 @@ struct FaceAdjacentHalfedgeNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Halfedge:
-        """The halfedge.
+        """Returns the current halfedge.
 
         Args:
             mesh: The mesh.
@@ -760,7 +804,7 @@ struct FaceAdjacentHalfedgeNavigator(Navigator):
         return self.he
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -773,7 +817,8 @@ struct FaceAdjacentHalfedgeNavigator(Navigator):
 
 @fieldwise_init
 struct FaceAdjacentVertexNavigator(Navigator):
-    """The vertices around a face or boundary loop: its halfedges' tails."""
+    """Walks the vertices around a face or boundary loop: its halfedges'
+    tails."""
 
     comptime Element = Vertex
     """Yields vertices."""
@@ -789,7 +834,7 @@ struct FaceAdjacentVertexNavigator(Navigator):
         self.he = mesh.next(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every halfedge.
+        """Returns whether the current halfedge yields: every halfedge does.
 
         Args:
             mesh: The mesh.
@@ -800,7 +845,7 @@ struct FaceAdjacentVertexNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Vertex:
-        """The halfedge's tail.
+        """Returns the current halfedge's tail.
 
         Args:
             mesh: The mesh.
@@ -811,7 +856,7 @@ struct FaceAdjacentVertexNavigator(Navigator):
         return mesh.vertex(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -824,7 +869,7 @@ struct FaceAdjacentVertexNavigator(Navigator):
 
 @fieldwise_init
 struct FaceAdjacentCornerNavigator(Navigator):
-    """The corners of a face."""
+    """Walks the corners of a face."""
 
     comptime Element = Corner
     """Yields corners."""
@@ -840,7 +885,7 @@ struct FaceAdjacentCornerNavigator(Navigator):
         self.he = mesh.next(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every halfedge.
+        """Returns whether the current halfedge yields: every halfedge does.
 
         Args:
             mesh: The mesh.
@@ -851,7 +896,7 @@ struct FaceAdjacentCornerNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Corner:
-        """The halfedge's corner.
+        """Returns the current halfedge's corner.
 
         Args:
             mesh: The mesh.
@@ -862,7 +907,7 @@ struct FaceAdjacentCornerNavigator(Navigator):
         return mesh.corner(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -875,7 +920,7 @@ struct FaceAdjacentCornerNavigator(Navigator):
 
 @fieldwise_init
 struct FaceAdjacentEdgeNavigator(Navigator):
-    """The edges around a face or boundary loop."""
+    """Walks the edges around a face or boundary loop."""
 
     comptime Element = Edge
     """Yields edges."""
@@ -891,7 +936,7 @@ struct FaceAdjacentEdgeNavigator(Navigator):
         self.he = mesh.next(self.he)
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Every halfedge.
+        """Returns whether the current halfedge yields: every halfedge does.
 
         Args:
             mesh: The mesh.
@@ -902,7 +947,7 @@ struct FaceAdjacentEdgeNavigator(Navigator):
         return True
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Edge:
-        """The halfedge's edge.
+        """Returns the current halfedge's edge.
 
         Args:
             mesh: The mesh.
@@ -913,7 +958,7 @@ struct FaceAdjacentEdgeNavigator(Navigator):
         return mesh.edge(self.he)
 
     def same(self, other: Self) -> Bool:
-        """Same halfedge.
+        """Returns whether two states are at the same halfedge.
 
         Args:
             other: The other state.
@@ -926,8 +971,8 @@ struct FaceAdjacentEdgeNavigator(Navigator):
 
 @fieldwise_init
 struct FaceAdjacentFaceNavigator(Navigator):
-    """The faces across the edges of a face (a face shows up once per
-    edge it shares)."""
+    """Walks the faces across the edges of a face (a face shows up once
+    per edge it shares)."""
 
     comptime Element = Face
     """Yields faces."""
@@ -948,7 +993,8 @@ struct FaceAdjacentFaceNavigator(Navigator):
             self.other = self.he
 
     def is_valid(self, mesh: ManifoldSurfaceMesh) -> Bool:
-        """Interior halfedges across the edge.
+        """Returns whether the current state yields: only interior
+        halfedges across the edge do.
 
         Args:
             mesh: The mesh.
@@ -959,7 +1005,7 @@ struct FaceAdjacentFaceNavigator(Navigator):
         return self.he != self.other and mesh.is_interior(self.other)
 
     def current(self, mesh: ManifoldSurfaceMesh) -> Face:
-        """The face across.
+        """Returns the face across the current edge.
 
         Args:
             mesh: The mesh.
@@ -970,7 +1016,7 @@ struct FaceAdjacentFaceNavigator(Navigator):
         return mesh.face(self.other)
 
     def same(self, other: Self) -> Bool:
-        """Same pair of halfedges.
+        """Returns whether two states are at the same pair of halfedges.
 
         Args:
             other: The other state.
@@ -987,7 +1033,7 @@ struct FaceAdjacentFaceNavigator(Navigator):
 
 
 struct RangeFilter:
-    """Which elements of a kind an `ElementRange` yields."""
+    """Selects which elements of a kind an `ElementRange` yields."""
 
     comptime ALL = 0
     """Every live element."""
@@ -1000,8 +1046,11 @@ struct RangeFilter:
 struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
     Copyable, Iterator
 ):
-    """The live elements of a kind, by index (geometry-central's
-    `RangeSetBase`): `mesh.vertices()`, `mesh.interior_halfedges()`, ....
+    """Iterates over the live elements of a kind, by index
+    (geometry-central's `RangeSetBase`).
+
+    The mesh's element ranges return it: `mesh.vertices()`,
+    `mesh.interior_halfedges()`, and the others.
 
     Parameters:
         kind: The `ElementKind`.
@@ -1009,8 +1058,16 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
         origin: The origin of the mesh.
     """
 
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
+
     comptime Element = ElementHandle[Self.kind]
     """Yields handles of this kind."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _mesh: Pointer[ManifoldSurfaceMesh, Self.origin]
     """The mesh."""
@@ -1022,10 +1079,14 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
     """Whether every index is a live element (a compressed mesh, and no
     filter), so none needs checking."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(
         out self, mesh: Pointer[ManifoldSurfaceMesh, Self.origin], end: Int
     ):
-        """The range of indices `0 ..< end`.
+        """Initializes the range of indices `0 ..< end`.
 
         Args:
             mesh: The mesh.
@@ -1040,16 +1101,20 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
             and mesh[].is_compressed()
         )
 
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
     def __iter__(ref self) -> Self:
-        """The iterator itself.
+        """Returns the iterator itself.
 
         Returns:
             A copy of the iterator.
         """
-        return self.copy()
+        return Self(copy=self)
 
     def __next__(mut self) raises StopIteration -> Self.Element:
-        """The next live element.
+        """Returns the next live element.
 
         Returns:
             Its handle.

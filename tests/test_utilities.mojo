@@ -16,15 +16,15 @@ from std.testing import (
 
 from mogeometry import (
     PI,
-    fmax,
-    fmin,
-    libm_exp,
-    libm_pow,
     Vector2,
     Vector3,
     clamp,
+    fmax,
+    fmin,
     in_circle_test,
     layout_triangle_vertex,
+    libm_exp,
+    libm_pow,
     point_line_segment_distance,
     point_line_segment_nearest_location,
     ray_ray_intersection,
@@ -87,7 +87,7 @@ struct Inputs:
     var pos: Int
 
     def __init__(out self, values: List[Float64]):
-        self.values = values.copy()
+        self.values = List[Float64](copy=values)
         self.pos = 0
 
     def f(mut self) -> Float64:
@@ -198,7 +198,7 @@ def test_vector3_matches_reference() raises:
         var q = u
         q /= 3.0
         w.v3(q)
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -216,7 +216,7 @@ def test_vector3_frames_match_reference() raises:
         w.f(u.angle_in_plane(v, n))
         w.v3(u.rotate_around(n, theta))
         w.v3(u.remove_component(n_hat))
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -229,7 +229,7 @@ def test_tangent_basis_matches_reference() raises:
         var w = Outputs()
         w.v3(basis.basis_x)
         w.v3(basis.basis_y)
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -257,7 +257,7 @@ def test_vector2_matches_reference() raises:
         w.v2(u.rotate_ccw(theta))
         w.v2(Vector2.from_angle(theta))
         w.v2(u / 3.0)
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -272,7 +272,7 @@ def test_vector2_pow_matches_reference() raises:
         var w = Outputs()
         w.v2(z.pow(p))
         w.v2(z.pow(q))
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     # exp(e) multiplies the error in e by |e| (up to ~9 here)
     _compare(cases, got, ulps=32)
 
@@ -283,7 +283,7 @@ def test_regularize_angle_matches_reference() raises:
     for c in cases:
         var w = Outputs()
         w.f(regularize_angle(c.inputs[0]))
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -302,7 +302,7 @@ def test_triangles_match_reference() raises:
         w.b(triangle_is_valid(l_ab, l_bc, l_ca))
         w.b(triangle_is_valid(l_ab, l_bc, l_ca, 0.1))
         w.v2(layout_triangle_vertex(p_a, p_b, l_bc, l_ca))
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -328,7 +328,7 @@ def test_segments_match_reference() raises:
         w.f(rr.t_ray1)
         w.f(rr.t_ray2)
         w.b(in_circle_test(a, b, d, p))
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 
@@ -348,7 +348,7 @@ def test_space_matches_reference() raises:
         w.f(point_line_segment_nearest_location(p, a, b))
         w.f(point_line_segment_distance(p, a, b))
         w.v3(tet_fourth_point(a, b, d, l_ad, l_bd, l_cd))
-        got.append(w.values.copy())
+        got.append(List[Float64](copy=w.values))
     _compare(cases, got, ulps=16)
 
 

@@ -5,13 +5,13 @@
 # (commit 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and
 # the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Complex systems in real form (`mogeometry.utilities.linear_algebra_utilities`)
-==============================================================================
+"""Represents complex sparse systems and vectors in real form, for
+molina's real solvers.
+
 geometry-central solves some systems over the complex numbers (the
 connection Laplacians, direction fields, the vector heat method). molina
 is real, so here a complex `n x m` matrix is a real `2n x 2m` one, in the
-layout of geometry-central's `complexToReal`: an entry `a + ib` at
+layout of geometry-central's `complex_to_real`: an entry `a + ib` at
 `(i, j)` is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1` and
 columns `2j, 2j + 1`; and a complex vector of length `n` is the real
 vector `(re0, im0, re1, im1, ...)` of length `2n`. A Hermitian matrix
@@ -21,18 +21,26 @@ Complex operators).
 `ComplexTriplets` collects a complex matrix's triplets and builds its
 real form; `complex_to_real` and `real_to_complex` convert vectors;
 `complexify` gives a real matrix's real form as a complex one (Eigen's
-`cast<std::complex<double>>` followed by `complexToReal`).
+`cast<std::complex<double>>` followed by `complex_to_real`).
 `CholeskyOrLU` factors a square system by Cholesky where it is definite
 and by LU otherwise (geometry-central's `SquareSolver`, always LU, is
-the fallback).
-Complex numbers are `Vector2`s (`x` real, `y` imaginary), as in
-geometry-central.
+the fallback). Complex numbers are `Vector2`s (`x` real, `y` imaginary),
+as in geometry-central.
 
-Differences from geometry-central: no complex matrix type, so there is
-no matrix `complexToReal`; `ComplexTriplets.to_real` builds the real
-form directly from the triplets, with the same entries (each complex
-triplet becomes four real ones, summed in insertion order as Eigen sums
-complex ones).
+*Differences from geometry-central:* there is no complex matrix type, so
+there is no matrix `complex_to_real`; `ComplexTriplets.to_real` builds
+the real form directly from the triplets, with the same entries (each
+complex triplet becomes four real ones, summed in insertion order as
+Eigen sums complex ones).
+
+Examples:
+
+```mojo
+var triplets = ComplexTriplets()
+triplets.add(0, 0, Vector2(1.0, 2.0))  # 1 + 2i at (0, 0)
+var a = triplets.to_real(1, 1)  # [[1, -2], [2, 1]]
+var x = complex_to_real([Vector2(3.0, 4.0)])  # (3, 4)
+```
 """
 
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
@@ -41,9 +49,14 @@ from mogeometry.utilities.vector2 import Vector2
 
 
 struct ComplexTriplets(Copyable, Movable, Sized):
-    """The triplets of a complex sparse matrix, to build in real form
-    (geometry-central's `std::vector<Eigen::Triplet<std::complex<double>>>`
-    with `setFromTriplets`)."""
+    """Collects the triplets of a complex sparse matrix, to build in real
+    form (geometry-central's
+    `std::vector<Eigen::Triplet<std::complex<double>>>` with
+    `set_from_triplets`)."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var rows: List[Int]
     """The row of each triplet (complex index)."""
@@ -52,8 +65,12 @@ struct ComplexTriplets(Copyable, Movable, Sized):
     var values: List[Vector2]
     """The value of each triplet."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, capacity: Int = 0):
-        """No triplets.
+        """Creates an empty list of triplets.
 
         Args:
             capacity: How many triplets to reserve room for.
@@ -62,13 +79,21 @@ struct ComplexTriplets(Copyable, Movable, Sized):
         self.cols = List[Int](capacity=capacity)
         self.values = List[Vector2](capacity=capacity)
 
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
+
     def __len__(self) -> Int:
-        """The number of triplets.
+        """Returns the number of triplets.
 
         Returns:
             How many were added.
         """
         return len(self.rows)
+
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
 
     def add(mut self, i: Int, j: Int, z: Vector2):
         """Adds `z` at `(i, j)`; duplicates are summed.
@@ -93,9 +118,9 @@ struct ComplexTriplets(Copyable, Movable, Sized):
         self.add(i, j, Vector2(x, 0.0))
 
     def to_real(self, nrows: Int, ncols: Int) raises -> CSRMatrix:
-        """The real form of the complex `nrows x ncols` matrix: four real
-        entries for each complex one, explicit zeros included (as
-        `complexToReal` stores them).
+        """Returns the real form of the complex `nrows x ncols` matrix: four
+        real entries for each complex one, explicit zeros included (as
+        `complex_to_real` stores them).
 
         Args:
             nrows: The complex matrix's rows.
@@ -105,7 +130,7 @@ struct ComplexTriplets(Copyable, Movable, Sized):
             The `2 nrows x 2 ncols` real matrix.
 
         Raises:
-            If an index is out of range.
+            Error: If an index is out of range.
         """
         var m = 4 * len(self)
         var rows = List[Int](capacity=m)
@@ -131,7 +156,8 @@ struct ComplexTriplets(Copyable, Movable, Sized):
 
 
 def complex_to_real(z: List[Vector2]) raises -> RealArray:
-    """A complex vector in real form (geometry-central's `complexToReal`).
+    """Returns a complex vector in real form (geometry-central's
+    `complex_to_real`).
 
     Args:
         z: The complex vector.
@@ -140,7 +166,7 @@ def complex_to_real(z: List[Vector2]) raises -> RealArray:
         `(z[0].x, z[0].y, z[1].x, ...)`, of length `2 len(z)`.
 
     Raises:
-        If molina cannot allocate the vector.
+        Error: If molina cannot allocate the vector.
     """
     var out = real_vector(2 * len(z))
     for i in range(len(z)):
@@ -150,8 +176,8 @@ def complex_to_real(z: List[Vector2]) raises -> RealArray:
 
 
 def real_to_complex(v: RealArray) -> List[Vector2]:
-    """A real-form vector as a complex one (geometry-central's
-    `realToComplex`).
+    """Returns a real-form vector as a complex one (geometry-central's
+    `real_to_complex`).
 
     Args:
         v: The real vector, of even length.
@@ -167,7 +193,7 @@ def real_to_complex(v: RealArray) -> List[Vector2]:
 
 
 def complexify(A: CSRMatrix) raises -> CSRMatrix:
-    """A real matrix as a complex one, in real form: each entry `a` at
+    """Returns a real matrix as a complex one, in real form: each entry `a` at
     `(i, j)` becomes `a` at `(2i, 2j)` and `(2i + 1, 2j + 1)` (no explicit
     zeros for the imaginary parts).
 
@@ -178,7 +204,7 @@ def complexify(A: CSRMatrix) raises -> CSRMatrix:
         The `2 nrows x 2 ncols` real form.
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does.
+        Error: If molina's `CSRMatrix.from_coo` does.
     """
     var m = 2 * len(A.data)
     var rows = List[Int](capacity=m)
@@ -195,12 +221,22 @@ def complexify(A: CSRMatrix) raises -> CSRMatrix:
 
 
 struct CholeskyOrLU(Movable):
-    """A square sparse matrix's factorization: molina's `SparseCholesky`
-    if the matrix is symmetric positive definite and Cholesky was asked
-    for, else its `SparseLU`."""
+    """Factors a square sparse matrix: by molina's `SparseCholesky` if the
+    matrix is symmetric positive definite and Cholesky was asked for, else
+    by its `SparseLU`."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var _cholesky: Optional[SparseCholesky]
+    """The Cholesky factorization, if Cholesky succeeded."""
     var _lu: Optional[SparseLU]
+    """The LU factorization, if Cholesky was not tried or failed."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
 
     def __init__(out self, A: CSRMatrix, *, try_cholesky: Bool) raises:
         """Factors `A`: by Cholesky if `try_cholesky` and that succeeds
@@ -213,7 +249,7 @@ struct CholeskyOrLU(Movable):
             try_cholesky: Whether to try Cholesky first.
 
         Raises:
-            If LU fails: `A` is not square, or is singular.
+            Error: If LU fails: `A` is not square, or is singular.
         """
         if try_cholesky:
             try:
@@ -225,8 +261,12 @@ struct CholeskyOrLU(Movable):
         self._cholesky = None
         self._lu = SparseLU(A)
 
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
     def is_cholesky(self) -> Bool:
-        """Whether the matrix was factored by Cholesky.
+        """Returns whether the matrix was factored by Cholesky.
 
         Returns:
             True for Cholesky, False for LU.
@@ -234,7 +274,7 @@ struct CholeskyOrLU(Movable):
         return Bool(self._cholesky)
 
     def solve(self, b: RealArray) raises -> RealArray:
-        """The solution of `A x = b`.
+        """Returns the solution of `A x = b`.
 
         Args:
             b: The right-hand side.
@@ -243,7 +283,7 @@ struct CholeskyOrLU(Movable):
             `x`.
 
         Raises:
-            If `b` has the wrong length.
+            Error: If `b` has the wrong length.
         """
         if self._cholesky:
             return self._cholesky.value().solve(b)

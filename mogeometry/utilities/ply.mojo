@@ -2,19 +2,19 @@
 # mogeometry: geometry processing on surface meshes and point clouds in Mojo.
 # Follows happly (https://github.com/nmwsharp/happly, MIT License, Copyright
 # (c) 2018 Nick Sharp), the PLY reader geometry-central bundles: its
-# `getVertexPositions` and `getFaceIndices`. The header parsing is adapted
+# `get_vertex_positions` and `get_face_indices`. The header parsing is adapted
 # from MojoDEC's mojodec/routines/io/ply.mojo (MIT License, Copyright (c)
 # 2026 Brian Rogoff).
 # ===----------------------------------------------------------------------=== #
-"""
-PLY files (`mogeometry.utilities.ply`)
-======================================
-Reads a polygon mesh from a PLY file, ASCII or binary of either byte
-order: the vertex positions (the `x`, `y`, `z` properties of the `vertex`
-element) and the faces (the `vertex_indices` or `vertex_index` list of
-the `face` element). Other elements and properties are skipped.
+"""Reads a polygon mesh from a PLY file, ASCII or binary of either byte
+order.
 
-Differences from happly, which geometry-central uses:
+`read_ply()` returns the vertex positions (the `x`, `y`, `z` properties
+of the `vertex` element) and the faces (the `vertex_indices` or
+`vertex_index` list of the `face` element) as a `PlyMesh`. Other
+elements and properties are skipped.
+
+*Differences from happly, which geometry-central uses:*
 
 - Coordinates may be of any numeric type (happly takes only `float` and
   `double`).
@@ -22,6 +22,13 @@ Differences from happly, which geometry-central uses:
   `Float32`; happly parses them as floats directly. The two differ only
   for a decimal within a hair of halfway between two floats, which no
   program writing floats produces.
+
+Examples:
+
+```mojo
+var ply = read_ply(data^, " in bunny.ply")
+print(len(ply.positions), len(ply.faces))  # the vertex and face counts
+```
 """
 
 from mogeometry.utilities.scan import ByteReader
@@ -29,7 +36,11 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 struct PlyMesh(Movable):
-    """The vertex positions and faces of a PLY file."""
+    """Holds the vertex positions and faces of a PLY file."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var positions: List[Vector3]
     """The vertex positions, in the file's order."""
@@ -37,29 +48,33 @@ struct PlyMesh(Movable):
     """The faces, as lists of vertex indices (as in the file: not
     checked against the number of vertices)."""
 
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self):
-        """No vertices and no faces."""
+        """Creates a mesh with no vertices and no faces."""
         self.positions = List[Vector3]()
         self.faces = List[List[Int]]()
 
 
 def read_ply(var data: List[Byte], suffix: String = "") raises -> PlyMesh:
-    """Read the positions and faces of a PLY file.
+    """Reads the positions and faces of a PLY file.
 
     Args:
         data: The file's contents.
-        suffix: Ends error messages (e.g. `" in bunny.ply"`).
+        suffix: Ends error messages (for example `" in bunny.ply"`).
 
     Returns:
         The positions and faces.
 
     Raises:
-        If the data does not start with `ply` or has no `end_header`; has a
-        malformed header line, an unsupported format or property type, a
-        negative element count, or a `property` line before any `element`;
-        has no `vertex` element with `x`, `y`, and `z`, or no `face`
-        element with an integer `vertex_indices` (or `vertex_index`)
-        list; or ends early.
+        Error: If the data does not start with `ply` or has no
+            `end_header`; has a malformed header line, an unsupported
+            format or property type, a negative element count, or a
+            `property` line before any `element`; has no `vertex` element
+            with `x`, `y`, and `z`, or no `face` element with an integer
+            `vertex_indices` (or `vertex_index`) list; or ends early.
     """
     var r = ByteReader(data^, "read_ply", suffix)
     var header = _Header(r)
@@ -88,26 +103,42 @@ def read_ply(var data: List[Byte], suffix: String = "") raises -> PlyMesh:
 
 
 comptime _ASCII = 0
+"""The `ascii` format."""
 comptime _LITTLE_ENDIAN = 1
+"""The `binary_little_endian` format."""
 comptime _BIG_ENDIAN = 2
+"""The `binary_big_endian` format."""
 
 # scalar property types
 comptime _INT8 = 0
+"""The type code of `char` and `int8`."""
 comptime _UINT8 = 1
+"""The type code of `uchar` and `uint8`."""
 comptime _INT16 = 2
+"""The type code of `short` and `int16`."""
 comptime _UINT16 = 3
+"""The type code of `ushort` and `uint16`."""
 comptime _INT32 = 4
+"""The type code of `int` and `int32`."""
 comptime _UINT32 = 5
+"""The type code of `uint` and `uint32`."""
 comptime _FLOAT32 = 6
+"""The type code of `float` and `float32`."""
 comptime _FLOAT64 = 7
+"""The type code of `double` and `float64`."""
 
 
 struct _Property(Copyable, Movable):
+    """Describes a property of a PLY element: a scalar or a list."""
+
     var name: String
+    """The property's name."""
     var type: Int
     """A scalar type code; the item type of a list."""
     var is_list: Bool
+    """Whether the property is a list."""
     var count_type: Int
+    """The type code of a list's length."""
 
     def __init__(
         out self,
@@ -116,6 +147,14 @@ struct _Property(Copyable, Movable):
         is_list: Bool = False,
         count_type: Int = _UINT8,
     ):
+        """Creates a property description.
+
+        Args:
+            name: The property's name.
+            type: A scalar type code; the item type of a list.
+            is_list: Whether the property is a list.
+            count_type: The type code of a list's length.
+        """
         self.name = name
         self.type = type
         self.is_list = is_list
@@ -123,22 +162,46 @@ struct _Property(Copyable, Movable):
 
 
 struct _Element(Copyable, Movable):
+    """Describes an element of a PLY file: its name, count, and properties."""
+
     var name: String
+    """The element's name (`vertex`, `face`, ...)."""
     var count: Int
+    """How many of the element the file holds."""
     var properties: List[_Property]
+    """The properties of each, in the file's order."""
 
     def __init__(out self, name: String, count: Int):
+        """Creates an element description with no properties yet.
+
+        Args:
+            name: The element's name.
+            count: How many of the element the file holds.
+        """
         self.name = name
         self.count = count
         self.properties = List[_Property]()
 
 
 struct _Header(Movable):
+    """Holds what a PLY file's header declares."""
+
     var format: Int
+    """The format (`_ASCII`, `_LITTLE_ENDIAN`, or `_BIG_ENDIAN`)."""
     var elements: List[_Element]
+    """The elements, in the file's order."""
     var data_start: Int
+    """The offset of the first byte after the header."""
 
     def __init__(out self, mut r: ByteReader) raises:
+        """Parses the header of the file `r` reads.
+
+        Args:
+            r: The reader holding the file's contents.
+
+        Raises:
+            Error: If the header is missing, malformed, or unsupported.
+        """
         var end = _find(r.data, "end_header")
         if not _starts_with(r.data, "ply") or end < 0:
             raise r.err("not a PLY file")
@@ -206,7 +269,7 @@ struct _Header(Movable):
 
 
 def _type_code(r: ByteReader, t: String) raises -> Int:
-    """The code of a PLY scalar type name."""
+    """Returns the code of a PLY scalar type name."""
     if t == "char" or t == "int8":
         return _INT8
     if t == "uchar" or t == "uint8":
@@ -227,6 +290,7 @@ def _type_code(r: ByteReader, t: String) raises -> Int:
 
 
 def _type_size(t: Int) -> Int:
+    """Returns the size in bytes of a scalar type code's values."""
     if t == _FLOAT64:
         return 8
     if t >= _INT32:
@@ -242,7 +306,7 @@ def _type_size(t: Int) -> Int:
 
 
 def _real(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
-    """One scalar of type `t`, as a double."""
+    """Reads one scalar of type `t`, as a double."""
     if ascii:
         var x = r.float_()
         if t == _FLOAT32:
@@ -256,7 +320,7 @@ def _real(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
 
 
 def _int(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
-    """One scalar of integer type `t`."""
+    """Reads one scalar of integer type `t`."""
     if ascii:
         return r.int_()
     if t == _UINT8:
@@ -275,8 +339,10 @@ def _int(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
 
 
 def _count(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
-    """A list's length, of integer type `t`. Binary counts are read as
-    unsigned whatever their declared sign, as happly reads them."""
+    """Reads a list's length, of integer type `t`.
+
+    Binary counts are read as unsigned whatever their declared sign, as
+    happly reads them."""
     if ascii:
         return r.int_()
     var size = _type_size(t)
@@ -290,7 +356,7 @@ def _count(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
 
 
 def _skip(mut r: ByteReader, ascii: Bool, prop: _Property) raises:
-    """Move past one property's value, or all of a list's items."""
+    """Moves past one property's value, or all of a list's items."""
     var n = _count(r, ascii, prop.count_type) if prop.is_list else 1
     if ascii:
         for _ in range(n):
@@ -307,6 +373,7 @@ def _read_vertices(
     element: _Element,
     mut positions: List[Vector3],
 ) raises:
+    """Reads the vertex element's positions into `positions`."""
     # the coordinate (0, 1, 2) each property holds, or -1
     var axis = List[Int](length=len(element.properties), fill=-1)
     var found = 0
@@ -341,6 +408,7 @@ def _read_faces(
     element: _Element,
     mut faces: List[List[Int]],
 ) raises:
+    """Reads the face element's vertex index lists into `faces`."""
     # happly looks for vertex_indices first, then vertex_index
     var index = -1
     for name in ["vertex_indices", "vertex_index"]:
@@ -369,7 +437,8 @@ def _read_faces(
 
 
 def _find(data: List[Byte], word: StringLiteral) -> Int:
-    """Offset of the first occurrence of `word` in `data`, or -1."""
+    """Returns the offset of the first occurrence of `word` in `data`, or
+    -1."""
     var w = word.as_bytes()
     for i in range(len(data) - len(w) + 1):
         var found = True
@@ -383,6 +452,7 @@ def _find(data: List[Byte], word: StringLiteral) -> Int:
 
 
 def _starts_with(data: List[Byte], word: StringLiteral) -> Bool:
+    """Returns whether `data` starts with `word`."""
     var w = word.as_bytes()
     if len(data) < len(w):
         return False

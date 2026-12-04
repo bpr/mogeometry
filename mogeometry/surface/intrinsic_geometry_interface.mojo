@@ -6,41 +6,42 @@
 # (c) 2017-2019 Nicholas Sharp and the geometry-central contributors); see
 # NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Intrinsic geometry (`mogeometry.surface.intrinsic_geometry_interface`)
-=====================================================================
-The quantities a surface's metric determines: edge lengths, face areas,
-vertex dual areas, corner angles, angle sums and scaled angles, Gaussian
-curvatures, cotan weights, length scales, the tangent-space vectors and
-transport, the cotan Laplacian and mass matrices, the DEC operators
-(`d0`, `d1`, the Hodge stars), the connection Laplacians, and the
-Crouzeix-Raviart operators (molina `CSRMatrix`es, rows and columns by the
-dense `vertex_indices()`, `edge_indices()`, or `face_indices()`; the
-connection Laplacians, complex in geometry-central, in real form, two
-rows and columns per element: see
-`mogeometry.utilities.linear_algebra_utilities`). `IntrinsicGeometry`
-is the trait (geometry-central's `IntrinsicGeometryInterface`);
-`EdgeLengthGeometry` and `VertexPositionGeometry` realize it.
+"""Computes the quantities a surface's metric determines.
+
+These are edge lengths, face areas, vertex dual areas, corner angles,
+angle sums and scaled angles, Gaussian curvatures, cotan weights, length
+scales, the tangent-space vectors and transport, the cotan Laplacian and
+mass matrices, the DEC operators (`d0`, `d1`, the Hodge stars), the
+connection Laplacians, and the Crouzeix-Raviart operators (molina
+`CSRMatrix`es, rows and columns by the dense `vertex_indices()`,
+`edge_indices()`, or `face_indices()`; the connection Laplacians,
+complex in geometry-central, in real form, two rows and columns per
+element: see `mogeometry.utilities.linear_algebra_utilities`).
+`IntrinsicGeometry` is the trait (geometry-central's
+`IntrinsicGeometryInterface`); `EdgeLengthGeometry` and
+`VertexPositionGeometry` conform to it.
 
 Each quantity is also a function of the quantities it is computed from
 (`compute_face_areas(mesh, edge_lengths)`), with geometry-central's
 formulas and order of operations. Faces must be triangles; the functions
 raise otherwise (geometry-central's `GC_SAFETY_ASSERT`).
 
-Differences from geometry-central: see `base_geometry_interface`; and
-`compute_halfedge_vectors_in_vertex` orbits a vertex through the
-halfedge before each one in its face, so it works on polygons (with
-the scaled corner angles of a `VertexPositionGeometry`).
-geometry-central's steps two halfedges ahead, which is the previous one
-only in a triangle, so on polygons it walks across faces instead of
-around the vertex, and its vectors, and the vertex tangent bases built
-from them, are wrong. On triangles the two agree.
-`compute_halfedge_vectors_in_face` places each face's third vertex at
+*Differences from geometry-central:* see `base_geometry_interface`; and
+`compute_halfedge_vectors_in_face()` places each face's third vertex at
 the law of cosines' offset, `(l_ab^2 - l_bc^2 + l_ca^2) / (2 l_ab)`, not
 geometry-central's `sqrt(l_ca^2 - h^2)`, which loses half its digits
 near a right angle at the first vertex (and, with fused multiply-adds,
 put the vertices of an axis-aligned grid's right triangles 1e-9 off the
 axis).
+
+*Where geometry-central is wrong:* `compute_halfedge_vectors_in_vertex()`
+orbits a vertex through the halfedge before each one in its face, so it
+works on polygons (with the scaled corner angles of a
+`VertexPositionGeometry`). geometry-central's steps two halfedges ahead,
+which is the previous one only in a triangle, so on polygons it walks
+across faces instead of around the vertex, and its vectors, and the
+vertex tangent bases built from them, are wrong. On triangles the two
+agree.
 """
 
 from std.math import acos, sqrt
@@ -70,25 +71,26 @@ from mogeometry.utilities.utilities import PI, clamp
 from mogeometry.utilities.vector2 import Vector2
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The computations
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 @always_inline
 def _max0(x: Float64) -> Float64:
-    """`std::max(0., x)`: 0 for NaN."""
+    """Returns `std::max(0., x)`: 0 for NaN."""
     return x if 0.0 < x else 0.0
 
 
 def _triangles_only(context: StaticString) -> Error:
+    """Returns the error for a face that is not a triangle."""
     return Error(String(context, ": faces must be triangular"))
 
 
 def compute_face_areas(
     mesh: ManifoldSurfaceMesh, edge_lengths: EdgeData[Float64]
 ) raises -> FaceData[Float64]:
-    """Each face's area from its edge lengths (Heron's formula).
+    """Computes each face's area from its edge lengths (Heron's formula).
 
     Args:
         mesh: The mesh (triangles).
@@ -98,7 +100,7 @@ def compute_face_areas(
         The area of each face.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var areas = FaceData[Float64](mesh, 0.0)
     for f in mesh.faces():
@@ -119,8 +121,8 @@ def compute_face_areas(
 def compute_vertex_dual_areas(
     mesh: ManifoldSurfaceMesh, face_areas: FaceData[Float64]
 ) -> VertexData[Float64]:
-    """Each vertex's barycentric dual area: a third of the area of each
-    face around it.
+    """Computes each vertex's barycentric dual area: a third of the area
+    of each face around it.
 
     Args:
         mesh: The mesh.
@@ -140,7 +142,8 @@ def compute_vertex_dual_areas(
 def compute_corner_angles(
     mesh: ManifoldSurfaceMesh, edge_lengths: EdgeData[Float64]
 ) raises -> CornerData[Float64]:
-    """Each corner's angle from the edge lengths (the law of cosines).
+    """Computes each corner's angle from the edge lengths (the law of
+    cosines).
 
     Args:
         mesh: The mesh (triangles).
@@ -150,7 +153,7 @@ def compute_corner_angles(
         The angle at each corner, in radians.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var angles = CornerData[Float64](mesh, 0.0)
     for c in mesh.corners():
@@ -170,7 +173,7 @@ def compute_corner_angles(
 def compute_vertex_angle_sums(
     mesh: ManifoldSurfaceMesh, corner_angles: CornerData[Float64]
 ) -> VertexData[Float64]:
-    """The sum of the corner angles at each vertex.
+    """Computes the sum of the corner angles at each vertex.
 
     Args:
         mesh: The mesh.
@@ -190,8 +193,8 @@ def compute_corner_scaled_angles(
     corner_angles: CornerData[Float64],
     vertex_angle_sums: VertexData[Float64],
 ) -> CornerData[Float64]:
-    """The corner angles scaled so that they sum to 2 pi around each
-    interior vertex, and to pi around each boundary vertex.
+    """Computes the corner angles scaled so that they sum to 2 pi around
+    each interior vertex, and to pi around each boundary vertex.
 
     Args:
         mesh: The mesh.
@@ -216,7 +219,7 @@ def compute_corner_scaled_angles(
 def compute_vertex_gaussian_curvatures(
     mesh: ManifoldSurfaceMesh, vertex_angle_sums: VertexData[Float64]
 ) -> VertexData[Float64]:
-    """Each vertex's angle defect, 2 pi minus its angle sum (an
+    """Computes each vertex's angle defect, 2 pi minus its angle sum (an
     integrated Gaussian curvature); zero at boundary vertices.
 
     Args:
@@ -236,8 +239,8 @@ def compute_vertex_gaussian_curvatures(
 def compute_face_gaussian_curvatures(
     mesh: ManifoldSurfaceMesh, corner_scaled_angles: CornerData[Float64]
 ) raises -> FaceData[Float64]:
-    """Each face's sum of scaled angles minus pi (the Gaussian curvature
-    of the face in the flattened metric).
+    """Computes each face's sum of scaled angles minus pi (the Gaussian
+    curvature of the face in the flattened metric).
 
     Args:
         mesh: The mesh (triangles).
@@ -247,7 +250,7 @@ def compute_face_gaussian_curvatures(
         The Gaussian curvature of each face.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var k = FaceData[Float64](mesh, 0.0)
     for f in mesh.faces():
@@ -269,7 +272,8 @@ def _halfedge_cotan(
     face_areas: FaceData[Float64],
     h: Halfedge,
 ) raises -> Float64:
-    """Half the cotangent of the angle opposite interior halfedge `h`."""
+    """Returns half the cotangent of the angle opposite interior halfedge
+    `h`."""
     var he = h
     var l_ij = edge_lengths[mesh.edge(he)]
     he = mesh.next(he)
@@ -289,8 +293,8 @@ def compute_halfedge_cotan_weights(
     edge_lengths: EdgeData[Float64],
     face_areas: FaceData[Float64],
 ) raises -> HalfedgeData[Float64]:
-    """Half the cotangent of the angle opposite each interior halfedge;
-    zero for exterior halfedges.
+    """Computes half the cotangent of the angle opposite each interior
+    halfedge; zero for exterior halfedges.
 
     Args:
         mesh: The mesh (triangles).
@@ -301,7 +305,7 @@ def compute_halfedge_cotan_weights(
         The cotan weight of each halfedge.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var w = HalfedgeData[Float64](mesh, 0.0)
     for h in mesh.interior_halfedges():
@@ -314,8 +318,8 @@ def compute_edge_cotan_weights(
     edge_lengths: EdgeData[Float64],
     face_areas: FaceData[Float64],
 ) raises -> EdgeData[Float64]:
-    """The sum of the halfedge cotan weights of each edge (the cotan
-    Laplacian's off-diagonal weights).
+    """Computes the sum of the halfedge cotan weights of each edge (the
+    cotan Laplacian's off-diagonal weights).
 
     Args:
         mesh: The mesh (triangles).
@@ -326,7 +330,7 @@ def compute_edge_cotan_weights(
         The cotan weight of each edge.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var w = EdgeData[Float64](mesh, 0.0)
     for e in mesh.edges():
@@ -340,7 +344,8 @@ def compute_edge_cotan_weights(
 def compute_shape_length_scale(
     mesh: ManifoldSurfaceMesh, face_areas: FaceData[Float64]
 ) -> Float64:
-    """The square root of the total area, a length scale of the shape.
+    """Computes the square root of the total area, a length scale of the
+    shape.
 
     Args:
         mesh: The mesh.
@@ -358,7 +363,7 @@ def compute_shape_length_scale(
 def compute_mesh_length_scale(
     mesh: ManifoldSurfaceMesh, edge_lengths: EdgeData[Float64]
 ) -> Float64:
-    """The mean edge length, a length scale of the mesh.
+    """Computes the mean edge length, a length scale of the mesh.
 
     Args:
         mesh: The mesh.
@@ -378,9 +383,9 @@ def compute_halfedge_vectors_in_face(
     edge_lengths: EdgeData[Float64],
     face_areas: FaceData[Float64],
 ) raises -> HalfedgeData[Vector2]:
-    """Each interior halfedge as a vector in its face's tangent plane,
-    where the face's first halfedge points along the x axis; undefined
-    (NaN) for exterior halfedges.
+    """Computes each interior halfedge as a vector in its face's tangent
+    plane, where the face's first halfedge points along the x axis;
+    undefined (NaN) for exterior halfedges.
 
     Args:
         mesh: The mesh (triangles).
@@ -391,7 +396,7 @@ def compute_halfedge_vectors_in_face(
         The vector of each halfedge.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var vecs = HalfedgeData[Vector2](mesh, Vector2.zero())
     for f in mesh.faces():
@@ -407,7 +412,7 @@ def compute_halfedge_vectors_in_face(
         # The altitude from C, and the offset of its foot from A.
         var h = 2.0 * face_areas[f] / l_ab
         # the offset of the foot by the law of cosines, signed, as
-        # geometry-central's layoutTriangleVertex: its sqrt(l_ca^2 - h^2)
+        # geometry-central's layout_triangle_vertex: its sqrt(l_ca^2 - h^2)
         # loses half the digits near a right angle at A (a vertex 1e-9
         # off the axis in a grid of right triangles)
         var w = (l_ab * l_ab - l_bc * l_bc + l_ca * l_ca) / (2.0 * l_ab)
@@ -423,9 +428,9 @@ def compute_halfedge_vectors_in_face(
 def compute_transport_vectors_across_halfedge(
     mesh: ManifoldSurfaceMesh, halfedge_vectors_in_face: HalfedgeData[Vector2]
 ) -> HalfedgeData[Vector2]:
-    """The rotation (a unit complex number) taking a tangent vector of
-    each halfedge's face to the face across it; undefined (NaN) on
-    boundary edges.
+    """Computes the rotation (a unit complex number) taking a tangent
+    vector of each halfedge's face to the face across it; undefined (NaN)
+    on boundary edges.
 
     Args:
         mesh: The mesh.
@@ -454,9 +459,9 @@ def compute_halfedge_vectors_in_vertex(
     edge_lengths: EdgeData[Float64],
     corner_scaled_angles: CornerData[Float64],
 ) -> HalfedgeData[Vector2]:
-    """Each halfedge as a vector in its tail vertex's tangent plane,
-    where the vertex's first halfedge points along the x axis and angles
-    are the scaled corner angles.
+    """Computes each halfedge as a vector in its tail vertex's tangent
+    plane, where the vertex's first halfedge points along the x axis and
+    angles are the scaled corner angles.
 
     Args:
         mesh: The mesh.
@@ -491,8 +496,8 @@ def compute_transport_vectors_along_halfedge(
     mesh: ManifoldSurfaceMesh,
     halfedge_vectors_in_vertex: HalfedgeData[Vector2],
 ) -> HalfedgeData[Vector2]:
-    """The rotation (a unit complex number) taking a tangent vector at
-    each halfedge's tail vertex to its tip vertex.
+    """Computes the rotation (a unit complex number) taking a tangent
+    vector at each halfedge's tail vertex to its tip vertex.
 
     Args:
         mesh: The mesh.
@@ -519,10 +524,12 @@ def compute_cotan_laplacian(
     vertex_indices: VertexData[Int],
     edge_cotan_weights: EdgeData[Float64],
 ) raises -> CSRMatrix:
-    """The cotan Laplacian, the `n_vertices x n_vertices` matrix with
-    `-w` at `(i, j)` and `w` added to `(i, i)` and `(j, j)` for each edge
-    `ij` of cotan weight `w`: positive semidefinite (where the weights are
-    positive), the sign of geometry-central's (and of `d0^T star1 d0`).
+    """Builds the cotan Laplacian.
+
+    It is the `n_vertices x n_vertices` matrix with `-w` at `(i, j)` and
+    `w` added to `(i, i)` and `(j, j)` for each edge `ij` of cotan weight
+    `w`: positive semidefinite (where the weights are positive), the sign
+    of geometry-central's (and of `d0^T star1 d0`).
 
     Args:
         mesh: The mesh.
@@ -533,7 +540,7 @@ def compute_cotan_laplacian(
         The Laplacian.
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does (an index out of range).
+        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
     """
     var n = mesh.n_vertices()
     var m = 4 * mesh.n_edges()
@@ -563,8 +570,8 @@ def compute_cotan_laplacian(
 def compute_vertex_lumped_mass_matrix(
     mesh: ManifoldSurfaceMesh, vertex_dual_areas: VertexData[Float64]
 ) raises -> CSRMatrix:
-    """The diagonal matrix of the vertex dual areas, in the order of
-    `vertex_indices()`.
+    """Builds the diagonal matrix of the vertex dual areas, in the order
+    of `vertex_indices()`.
 
     Args:
         mesh: The mesh.
@@ -574,7 +581,7 @@ def compute_vertex_lumped_mass_matrix(
         The lumped mass matrix.
 
     Raises:
-        Does not raise in practice (`CSRMatrix.diag`).
+        Error: If molina's `CSRMatrix.diag()` does (not in practice).
     """
     var d = List[Float64](capacity=mesh.n_vertices())
     for v in mesh.vertices():
@@ -587,9 +594,10 @@ def compute_vertex_galerkin_mass_matrix(
     vertex_indices: VertexData[Int],
     face_areas: FaceData[Float64],
 ) raises -> CSRMatrix:
-    """The mass matrix of piecewise linear functions on vertices: each
-    triangle of area `A` adds `A / 6` to its vertices' diagonal entries
-    and `A / 12` to the entries between them.
+    """Builds the mass matrix of piecewise linear functions on vertices.
+
+    Each triangle of area `A` adds `A / 6` to its vertices' diagonal
+    entries and `A / 12` to the entries between them.
 
     Args:
         mesh: The mesh (triangles).
@@ -600,7 +608,7 @@ def compute_vertex_galerkin_mass_matrix(
         The Galerkin mass matrix.
 
     Raises:
-        If a face is not a triangle.
+        Error: If a face is not a triangle.
     """
     var n = mesh.n_vertices()
     var m = 9 * mesh.n_faces()
@@ -639,8 +647,8 @@ def compute_face_galerkin_mass_matrix(
     face_indices: FaceData[Int],
     face_areas: FaceData[Float64],
 ) raises -> CSRMatrix:
-    """The mass matrix of piecewise constant functions on faces: the
-    diagonal matrix of the face areas.
+    """Builds the mass matrix of piecewise constant functions on faces:
+    the diagonal matrix of the face areas.
 
     Args:
         mesh: The mesh.
@@ -651,7 +659,7 @@ def compute_face_galerkin_mass_matrix(
         The Galerkin mass matrix on faces.
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does (an index out of range).
+        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
     """
     var n = mesh.n_faces()
     var rows = List[Int](capacity=n)
@@ -663,10 +671,12 @@ def compute_face_galerkin_mass_matrix(
 
 
 def _diagonal(values: List[Float64]) raises -> CSRMatrix:
+    """Returns the diagonal matrix of `values`."""
     return CSRMatrix.diag(values)
 
 
 def _inverses(values: List[Float64]) -> List[Float64]:
+    """Returns one over each of `values`."""
     var out = List[Float64](capacity=len(values))
     for x in values:
         out.append(1.0 / x)
@@ -682,7 +692,7 @@ def compute_dec_operators(
     edge_cotan_weights: EdgeData[Float64],
     face_areas: FaceData[Float64],
 ) raises -> DECOperators:
-    """The DEC operators (see `DECOperators`): `d0`, `d1`, and the
+    """Builds the DEC operators (see `DECOperators`): `d0`, `d1`, and the
     diagonal Hodge stars from the dual areas, cotan weights, and face
     areas, with their inverses.
 
@@ -699,7 +709,7 @@ def compute_dec_operators(
         The operators.
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does (an index out of range).
+        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
     """
     var n_v = mesh.n_vertices()
     var n_e = mesh.n_edges()
@@ -759,13 +769,15 @@ def compute_vertex_connection_laplacian(
     edge_cotan_weights: EdgeData[Float64],
     transport_vectors_along_halfedge: HalfedgeData[Vector2],
 ) raises -> CSRMatrix:
-    """The connection Laplacian on vertex tangent vectors, in real form:
-    the complex `n_vertices x n_vertices` matrix with the cotan weight `w`
-    of each edge `ij` added to `(i, i)` and `(j, j)`, and `-w r` at
-    `(i, j)`, where `r` is the transport from `j`'s tangent space to `i`'s
-    (along the halfedge `ji`). It is Hermitian positive semidefinite
-    (where the weights are positive); its real form, `2 n_vertices`
-    square, is symmetric.
+    """Builds the connection Laplacian on vertex tangent vectors, in real
+    form.
+
+    It is the complex `n_vertices x n_vertices` matrix with the cotan
+    weight `w` of each edge `ij` added to `(i, i)` and `(j, j)`, and
+    `-w r` at `(i, j)`, where `r` is the transport from `j`'s tangent
+    space to `i`'s (along the halfedge `ji`). It is Hermitian positive
+    semidefinite (where the weights are positive); its real form,
+    `2 n_vertices` square, is symmetric.
 
     Args:
         mesh: The mesh.
@@ -778,7 +790,7 @@ def compute_vertex_connection_laplacian(
         The Laplacian in real form (`ComplexTriplets.to_real`).
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does (an index out of range).
+        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
     """
     var t = ComplexTriplets(capacity=2 * mesh.n_halfedges())
     for he in mesh.halfedges():
@@ -797,12 +809,14 @@ def compute_face_connection_laplacian(
     face_indices: FaceData[Int],
     transport_vectors_across_halfedge: HalfedgeData[Vector2],
 ) raises -> CSRMatrix:
-    """The connection Laplacian on face tangent vectors, in real form: the
-    complex `n_faces x n_faces` matrix with, for each face `i`, its number
-    of interior neighbors at `(i, i)` and `-r` at `(i, j)` for each
-    neighbor `j`, where `r` is the transport from `j`'s tangent space to
-    `i`'s. Every weight is 1, as in geometry-central (whose code marks
-    them as still to be worked out).
+    """Builds the connection Laplacian on face tangent vectors, in real
+    form.
+
+    It is the complex `n_faces x n_faces` matrix with, for each face `i`,
+    its number of interior neighbors at `(i, i)` and `-r` at `(i, j)` for
+    each neighbor `j`, where `r` is the transport from `j`'s tangent
+    space to `i`'s. Every weight is 1, as in geometry-central (whose code
+    marks them as still to be worked out).
 
     Args:
         mesh: The mesh.
@@ -814,7 +828,7 @@ def compute_face_connection_laplacian(
         The Laplacian in real form (`ComplexTriplets.to_real`).
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does (an index out of range).
+        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
     """
     var t = ComplexTriplets(capacity=4 * mesh.n_faces())
     for f in mesh.faces():
@@ -839,12 +853,14 @@ def compute_crouzeix_raviart_laplacian(
     edge_indices: EdgeData[Int],
     halfedge_cotan_weights: HalfedgeData[Float64],
 ) raises -> CSRMatrix:
-    """The Laplacian of Crouzeix-Raviart (nonconforming, edge-midpoint)
-    elements, `n_edges x n_edges`: in each triangle, for the two edges
-    beside the corner opposite halfedge `h` (`next(h)` and
-    `next(next(h))`), `-4 w` at the pair and `4 w` added to each diagonal,
-    with `w` the halfedge cotan weight of `h` (half the cotangent of the
-    angle between them). Positive semidefinite, as the cotan Laplacian.
+    """Builds the Laplacian of Crouzeix-Raviart (nonconforming,
+    edge-midpoint) elements.
+
+    It is `n_edges x n_edges`: in each triangle, for the two edges beside
+    the corner opposite halfedge `h` (`next(h)` and `next(next(h))`),
+    `-4 w` at the pair and `4 w` added to each diagonal, with `w` the
+    halfedge cotan weight of `h` (half the cotangent of the angle between
+    them). Positive semidefinite, as the cotan Laplacian.
 
     Args:
         mesh: The mesh (triangles).
@@ -855,8 +871,8 @@ def compute_crouzeix_raviart_laplacian(
         The Laplacian.
 
     Raises:
-        If a face is not a triangle, or molina's `CSRMatrix.from_coo`
-        raises.
+        Error: If a face is not a triangle, or molina's
+            `CSRMatrix.from_coo()` raises.
     """
     var m = 4 * mesh.n_interior_halfedges()
     var rows = List[Int](capacity=m)
@@ -892,9 +908,9 @@ def compute_crouzeix_raviart_mass_matrix(
     edge_indices: EdgeData[Int],
     face_areas: FaceData[Float64],
 ) raises -> CSRMatrix:
-    """The lumped mass matrix of Crouzeix-Raviart elements: the diagonal
-    `n_edges x n_edges` matrix of a third of the area of each edge's
-    faces (one or two).
+    """Builds the lumped mass matrix of Crouzeix-Raviart elements: the
+    diagonal `n_edges x n_edges` matrix of a third of the area of each
+    edge's faces (one or two).
 
     Args:
         mesh: The mesh.
@@ -905,7 +921,7 @@ def compute_crouzeix_raviart_mass_matrix(
         The mass matrix.
 
     Raises:
-        If molina's `CSRMatrix.from_coo` does (an index out of range).
+        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
     """
     var m = 2 * mesh.n_edges()
     var rows = List[Int](capacity=m)
@@ -926,18 +942,19 @@ def compute_crouzeix_raviart_connection_laplacian(
     face_areas: FaceData[Float64],
     edge_lengths: EdgeData[Float64],
 ) raises -> CSRMatrix:
-    """The connection Laplacian of Crouzeix-Raviart elements, on tangent
-    vectors at edge midpoints, in real form: as
-    `compute_crouzeix_raviart_laplacian`, with the off-diagonal entry of
-    each pair of edges `i`, `j` in a triangle multiplied by the rotation
-    between their tangent spaces, `s (-cos t + i sin t)` (`t` the angle
-    between the edges, `s` -1 where their halfedges point opposite ways
-    around the face), and its conjugate at `(j, i)`. Hermitian; its real
-    form, `2 n_edges` square, is symmetric.
+    """Builds the connection Laplacian of Crouzeix-Raviart elements, on
+    tangent vectors at edge midpoints, in real form.
 
-    This is geometry-central's `crouzeixRaviartConnectionLaplacian`, the
-    complex version; its signed heat method builds a real one in another
-    layout.
+    It is as `compute_crouzeix_raviart_laplacian()`, with the off-diagonal
+    entry of each pair of edges `i`, `j` in a triangle multiplied by the
+    rotation between their tangent spaces, `s (-cos t + i sin t)` (`t` the
+    angle between the edges, `s` -1 where their halfedges point opposite
+    ways around the face), and its conjugate at `(j, i)`. Hermitian; its
+    real form, `2 n_edges` square, is symmetric.
+
+    This is geometry-central's `crouzeix_raviart_connection_laplacian`,
+    the complex version; its signed heat method builds a real one in
+    another layout.
 
     Args:
         mesh: The mesh (triangles).
@@ -950,8 +967,8 @@ def compute_crouzeix_raviart_connection_laplacian(
         The Laplacian in real form (`ComplexTriplets.to_real`).
 
     Raises:
-        If a face is not a triangle, or molina's `CSRMatrix.from_coo`
-        raises.
+        Error: If a face is not a triangle, or molina's
+            `CSRMatrix.from_coo()` raises.
     """
     var t = ComplexTriplets(capacity=4 * mesh.n_interior_halfedges())
     for f in mesh.faces():
@@ -985,223 +1002,767 @@ def compute_crouzeix_raviart_connection_laplacian(
     return t.to_real(n, n)
 
 
-def intrinsic_dependencies(q: Int) -> UInt64:
-    """What each intrinsic quantity is computed from, as geometry-central
-    computes it from edge lengths (realizations may override).
+def intrinsic_dependencies(quantity: Int) -> UInt64:
+    """Returns what each intrinsic quantity is computed from, as
+    geometry-central computes it from edge lengths (realizations may
+    override).
 
     Args:
-        q: The quantity.
+        quantity: The quantity.
 
     Returns:
         The bit mask of its dependencies.
     """
-    comptime Q = Quantity
-    if q == Q.FACE_AREAS:
-        return depends(Q.EDGE_LENGTHS)
-    if q == Q.VERTEX_DUAL_AREAS:
-        return depends(Q.FACE_AREAS)
-    if q == Q.CORNER_ANGLES:
-        return depends(Q.EDGE_LENGTHS)
-    if q == Q.VERTEX_ANGLE_SUMS:
-        return depends(Q.CORNER_ANGLES)
-    if q == Q.CORNER_SCALED_ANGLES:
-        return depends(Q.CORNER_ANGLES, Q.VERTEX_ANGLE_SUMS)
-    if q == Q.VERTEX_GAUSSIAN_CURVATURES:
-        return depends(Q.VERTEX_ANGLE_SUMS)
-    if q == Q.FACE_GAUSSIAN_CURVATURES:
-        return depends(Q.CORNER_SCALED_ANGLES)
-    if q == Q.HALFEDGE_COTAN_WEIGHTS or q == Q.EDGE_COTAN_WEIGHTS:
-        return depends(Q.EDGE_LENGTHS, Q.FACE_AREAS)
-    if q == Q.SHAPE_LENGTH_SCALE:
-        return depends(Q.FACE_AREAS)
-    if q == Q.MESH_LENGTH_SCALE:
-        return depends(Q.EDGE_LENGTHS)
-    if q == Q.HALFEDGE_VECTORS_IN_FACE:
-        return depends(Q.EDGE_LENGTHS, Q.FACE_AREAS)
-    if q == Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
-        return depends(Q.HALFEDGE_VECTORS_IN_FACE)
-    if q == Q.HALFEDGE_VECTORS_IN_VERTEX:
-        return depends(Q.EDGE_LENGTHS, Q.CORNER_SCALED_ANGLES)
-    if q == Q.TRANSPORT_VECTORS_ALONG_HALFEDGE:
-        return depends(Q.HALFEDGE_VECTORS_IN_VERTEX)
-    if q == Q.COTAN_LAPLACIAN:
-        return depends(Q.VERTEX_INDICES, Q.EDGE_COTAN_WEIGHTS)
-    if q == Q.VERTEX_LUMPED_MASS_MATRIX:
-        return depends(Q.VERTEX_DUAL_AREAS)
-    if q == Q.VERTEX_GALERKIN_MASS_MATRIX:
-        return depends(Q.VERTEX_INDICES, Q.FACE_AREAS)
-    if q == Q.FACE_GALERKIN_MASS_MATRIX:
-        return depends(Q.FACE_INDICES, Q.FACE_AREAS)
-    if q == Q.DEC_OPERATORS:
+    if quantity == Quantity.FACE_AREAS:
+        return depends(Quantity.EDGE_LENGTHS)
+    if quantity == Quantity.VERTEX_DUAL_AREAS:
+        return depends(Quantity.FACE_AREAS)
+    if quantity == Quantity.CORNER_ANGLES:
+        return depends(Quantity.EDGE_LENGTHS)
+    if quantity == Quantity.VERTEX_ANGLE_SUMS:
+        return depends(Quantity.CORNER_ANGLES)
+    if quantity == Quantity.CORNER_SCALED_ANGLES:
+        return depends(Quantity.CORNER_ANGLES, Quantity.VERTEX_ANGLE_SUMS)
+    if quantity == Quantity.VERTEX_GAUSSIAN_CURVATURES:
+        return depends(Quantity.VERTEX_ANGLE_SUMS)
+    if quantity == Quantity.FACE_GAUSSIAN_CURVATURES:
+        return depends(Quantity.CORNER_SCALED_ANGLES)
+    if (
+        quantity == Quantity.HALFEDGE_COTAN_WEIGHTS
+        or quantity == Quantity.EDGE_COTAN_WEIGHTS
+    ):
+        return depends(Quantity.EDGE_LENGTHS, Quantity.FACE_AREAS)
+    if quantity == Quantity.SHAPE_LENGTH_SCALE:
+        return depends(Quantity.FACE_AREAS)
+    if quantity == Quantity.MESH_LENGTH_SCALE:
+        return depends(Quantity.EDGE_LENGTHS)
+    if quantity == Quantity.HALFEDGE_VECTORS_IN_FACE:
+        return depends(Quantity.EDGE_LENGTHS, Quantity.FACE_AREAS)
+    if quantity == Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
+        return depends(Quantity.HALFEDGE_VECTORS_IN_FACE)
+    if quantity == Quantity.HALFEDGE_VECTORS_IN_VERTEX:
+        return depends(Quantity.EDGE_LENGTHS, Quantity.CORNER_SCALED_ANGLES)
+    if quantity == Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE:
+        return depends(Quantity.HALFEDGE_VECTORS_IN_VERTEX)
+    if quantity == Quantity.COTAN_LAPLACIAN:
+        return depends(Quantity.VERTEX_INDICES, Quantity.EDGE_COTAN_WEIGHTS)
+    if quantity == Quantity.VERTEX_LUMPED_MASS_MATRIX:
+        return depends(Quantity.VERTEX_DUAL_AREAS)
+    if quantity == Quantity.VERTEX_GALERKIN_MASS_MATRIX:
+        return depends(Quantity.VERTEX_INDICES, Quantity.FACE_AREAS)
+    if quantity == Quantity.FACE_GALERKIN_MASS_MATRIX:
+        return depends(Quantity.FACE_INDICES, Quantity.FACE_AREAS)
+    if quantity == Quantity.DEC_OPERATORS:
         return depends(
-            Q.VERTEX_INDICES,
-            Q.EDGE_INDICES,
-            Q.FACE_INDICES,
-            Q.VERTEX_DUAL_AREAS,
-            Q.EDGE_COTAN_WEIGHTS,
-            Q.FACE_AREAS,
+            Quantity.VERTEX_INDICES,
+            Quantity.EDGE_INDICES,
+            Quantity.FACE_INDICES,
+            Quantity.VERTEX_DUAL_AREAS,
+            Quantity.EDGE_COTAN_WEIGHTS,
+            Quantity.FACE_AREAS,
         )
-    if q == Q.VERTEX_CONNECTION_LAPLACIAN:
+    if quantity == Quantity.VERTEX_CONNECTION_LAPLACIAN:
         return depends(
-            Q.VERTEX_INDICES,
-            Q.EDGE_COTAN_WEIGHTS,
-            Q.TRANSPORT_VECTORS_ALONG_HALFEDGE,
+            Quantity.VERTEX_INDICES,
+            Quantity.EDGE_COTAN_WEIGHTS,
+            Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE,
         )
-    if q == Q.FACE_CONNECTION_LAPLACIAN:
-        return depends(Q.FACE_INDICES, Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE)
-    if q == Q.CROUZEIX_RAVIART_LAPLACIAN:
-        return depends(Q.EDGE_INDICES, Q.HALFEDGE_COTAN_WEIGHTS)
-    if q == Q.CROUZEIX_RAVIART_MASS_MATRIX:
-        return depends(Q.EDGE_INDICES, Q.FACE_AREAS)
-    if q == Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+    if quantity == Quantity.FACE_CONNECTION_LAPLACIAN:
         return depends(
-            Q.EDGE_INDICES,
-            Q.HALFEDGE_COTAN_WEIGHTS,
-            Q.FACE_AREAS,
-            Q.EDGE_LENGTHS,
+            Quantity.FACE_INDICES, Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE
         )
-    return base_dependencies(q)
+    if quantity == Quantity.CROUZEIX_RAVIART_LAPLACIAN:
+        return depends(Quantity.EDGE_INDICES, Quantity.HALFEDGE_COTAN_WEIGHTS)
+    if quantity == Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
+        return depends(Quantity.EDGE_INDICES, Quantity.FACE_AREAS)
+    if quantity == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+        return depends(
+            Quantity.EDGE_INDICES,
+            Quantity.HALFEDGE_COTAN_WEIGHTS,
+            Quantity.FACE_AREAS,
+            Quantity.EDGE_LENGTHS,
+        )
+    return base_dependencies(quantity)
 
 
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 # The interface
-# ===------------------------------------------------------------------------=== #
+# ===----------------------------------------------------------------------=== #
 
 
 trait IntrinsicGeometry(BaseGeometry):
-    """A geometry that knows lengths, areas, and angles (all of whose
-    faces must be triangles): geometry-central's
-    `IntrinsicGeometryInterface`. Algorithms that need only the metric
-    take `[G: IntrinsicGeometry]`.
+    """Represents a geometry that knows lengths, areas, and angles (all
+    of whose faces must be triangles): geometry-central's
+    `IntrinsicGeometryInterface`.
+
+    It refines `BaseGeometry`. Algorithms that need only the metric take
+    a `Some[IntrinsicGeometry]` (or a `[GeometryType: IntrinsicGeometry]`
+    parameter where the type is used again).
     """
 
-    def _compute_intrinsic[q: Int](mut self) raises:
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def edge_lengths[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] EdgeData[Float64]:
+        """Returns the length of each edge (`Quantity.EDGE_LENGTHS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the lengths.
+        """
+        self._check[Quantity.EDGE_LENGTHS]()
+        return widen[origin](self._cache().edge_lengths.unsafe_value())
+
+    def face_areas[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Float64]:
+        """Returns the area of each face (`Quantity.FACE_AREAS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the areas.
+        """
+        self._check[Quantity.FACE_AREAS]()
+        return widen[origin](self._cache().face_areas.unsafe_value())
+
+    def vertex_dual_areas[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Float64]:
+        """Returns the barycentric dual area of each vertex
+        (`Quantity.VERTEX_DUAL_AREAS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the areas.
+        """
+        self._check[Quantity.VERTEX_DUAL_AREAS]()
+        return widen[origin](self._cache().vertex_dual_areas.unsafe_value())
+
+    def corner_angles[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CornerData[Float64]:
+        """Returns the angle at each corner, in radians
+        (`Quantity.CORNER_ANGLES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the angles.
+        """
+        self._check[Quantity.CORNER_ANGLES]()
+        return widen[origin](self._cache().corner_angles.unsafe_value())
+
+    def vertex_angle_sums[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Float64]:
+        """Returns the sum of the corner angles at each vertex
+        (`Quantity.VERTEX_ANGLE_SUMS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the sums.
+        """
+        self._check[Quantity.VERTEX_ANGLE_SUMS]()
+        return widen[origin](self._cache().vertex_angle_sums.unsafe_value())
+
+    def corner_scaled_angles[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CornerData[Float64]:
+        """Returns the corner angles scaled to sum to 2 pi at interior vertices
+        and pi at boundary vertices (`Quantity.CORNER_SCALED_ANGLES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the angles.
+        """
+        self._check[Quantity.CORNER_SCALED_ANGLES]()
+        return widen[origin](self._cache().corner_scaled_angles.unsafe_value())
+
+    def vertex_gaussian_curvatures[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] VertexData[Float64]:
+        """Returns the angle defect at each vertex, zero at boundary vertices
+        (`Quantity.VERTEX_GAUSSIAN_CURVATURES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the curvatures.
+        """
+        self._check[Quantity.VERTEX_GAUSSIAN_CURVATURES]()
+        return widen[origin](
+            self._cache().vertex_gaussian_curvatures.unsafe_value()
+        )
+
+    def face_gaussian_curvatures[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] FaceData[Float64]:
+        """Returns the sum of each face's scaled angles minus pi
+        (`Quantity.FACE_GAUSSIAN_CURVATURES`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the curvatures.
+        """
+        self._check[Quantity.FACE_GAUSSIAN_CURVATURES]()
+        return widen[origin](
+            self._cache().face_gaussian_curvatures.unsafe_value()
+        )
+
+    def halfedge_cotan_weights[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Float64]:
+        """Returns half the cotangent of the angle opposite each interior
+        halfedge, zero for exterior ones
+        (`Quantity.HALFEDGE_COTAN_WEIGHTS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the weights.
+        """
+        self._check[Quantity.HALFEDGE_COTAN_WEIGHTS]()
+        return widen[origin](
+            self._cache().halfedge_cotan_weights.unsafe_value()
+        )
+
+    def edge_cotan_weights[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] EdgeData[Float64]:
+        """Returns the sum of each edge's halfedge cotan weights
+        (`Quantity.EDGE_COTAN_WEIGHTS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the weights.
+        """
+        self._check[Quantity.EDGE_COTAN_WEIGHTS]()
+        return widen[origin](self._cache().edge_cotan_weights.unsafe_value())
+
+    def shape_length_scale(self) -> Float64:
+        """Returns the square root of the total area
+        (`Quantity.SHAPE_LENGTH_SCALE`).
+
+        Returns:
+            The length scale.
+        """
+        self._check[Quantity.SHAPE_LENGTH_SCALE]()
+        return self._cache().shape_length_scale
+
+    def mesh_length_scale(self) -> Float64:
+        """Returns the mean edge length (`Quantity.MESH_LENGTH_SCALE`).
+
+        Returns:
+            The length scale.
+        """
+        self._check[Quantity.MESH_LENGTH_SCALE]()
+        return self._cache().mesh_length_scale
+
+    def halfedge_vectors_in_face[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Vector2]:
+        """Returns each interior halfedge as a vector in its face's tangent
+        plane; NaN for exterior halfedges
+        (`Quantity.HALFEDGE_VECTORS_IN_FACE`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the vectors.
+        """
+        self._check[Quantity.HALFEDGE_VECTORS_IN_FACE]()
+        return widen[origin](
+            self._cache().halfedge_vectors_in_face.unsafe_value()
+        )
+
+    def transport_vectors_across_halfedge[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Vector2]:
+        """Returns the rotation taking a tangent vector of each halfedge's
+        face to the face across it; NaN on boundary edges
+        (`Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the rotations.
+        """
+        self._check[Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE]()
+        return widen[origin](
+            self._cache().transport_vectors_across_halfedge.unsafe_value()
+        )
+
+    def halfedge_vectors_in_vertex[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Vector2]:
+        """Returns each halfedge as a vector in its tail vertex's tangent plane
+        (`Quantity.HALFEDGE_VECTORS_IN_VERTEX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the vectors.
+        """
+        self._check[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
+        return widen[origin](
+            self._cache().halfedge_vectors_in_vertex.unsafe_value()
+        )
+
+    def transport_vectors_along_halfedge[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] HalfedgeData[Vector2]:
+        """Returns the rotation taking a tangent vector at each halfedge's tail
+        vertex to its tip vertex
+        (`Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the rotations.
+        """
+        self._check[Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE]()
+        return widen[origin](
+            self._cache().transport_vectors_along_halfedge.unsafe_value()
+        )
+
+    # Operators.
+
+    def cotan_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the cotan Laplacian, rows and columns by `vertex_indices()`
+        (`Quantity.COTAN_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.COTAN_LAPLACIAN]()
+        return widen[origin](self._cache().cotan_laplacian.unsafe_value())
+
+    def vertex_lumped_mass_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the diagonal matrix of the vertex dual areas
+        (`Quantity.VERTEX_LUMPED_MASS_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
+        return widen[origin](
+            self._cache().vertex_lumped_mass_matrix.unsafe_value()
+        )
+
+    def vertex_galerkin_mass_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the mass matrix of piecewise linear functions on vertices
+        (`Quantity.VERTEX_GALERKIN_MASS_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
+        return widen[origin](
+            self._cache().vertex_galerkin_mass_matrix.unsafe_value()
+        )
+
+    def face_galerkin_mass_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the diagonal matrix of the face areas, rows and columns by
+        `face_indices()` (`Quantity.FACE_GALERKIN_MASS_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.FACE_GALERKIN_MASS_MATRIX]()
+        return widen[origin](
+            self._cache().face_galerkin_mass_matrix.unsafe_value()
+        )
+
+    def dec_operators[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] DECOperators:
+        """Returns all eight DEC operators (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to them.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](self._cache().dec_operators.unsafe_value())
+
+    def hodge0[origin: ImmOrigin](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the vertex Hodge star: the barycentric dual areas
+        (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](self._cache().dec_operators.unsafe_value().hodge0)
+
+    def hodge0_inverse[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns one over `hodge0()`'s entries (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](
+            self._cache().dec_operators.unsafe_value().hodge0_inverse
+        )
+
+    def hodge1[origin: ImmOrigin](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the edge Hodge star: the cotan weights
+        (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](self._cache().dec_operators.unsafe_value().hodge1)
+
+    def hodge1_inverse[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns one over `hodge1()`'s entries (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](
+            self._cache().dec_operators.unsafe_value().hodge1_inverse
+        )
+
+    def hodge2[origin: ImmOrigin](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the face Hodge star: one over the face areas
+        (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](self._cache().dec_operators.unsafe_value().hodge2)
+
+    def hodge2_inverse[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns one over `hodge2()`'s entries (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](
+            self._cache().dec_operators.unsafe_value().hodge2_inverse
+        )
+
+    def d0[origin: ImmOrigin](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the coboundary on vertices, edges x vertices
+        (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](self._cache().dec_operators.unsafe_value().d0)
+
+    def d1[origin: ImmOrigin](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the coboundary on edges, faces x edges
+        (`Quantity.DEC_OPERATORS`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.DEC_OPERATORS]()
+        return widen[origin](self._cache().dec_operators.unsafe_value().d1)
+
+    def vertex_connection_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the connection Laplacian on vertex tangent vectors, in real
+        form: rows and columns `2i` (real part) and `2i + 1` (imaginary
+        part) for the vertex of index `i`
+        (`Quantity.VERTEX_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.VERTEX_CONNECTION_LAPLACIAN]()
+        return widen[origin](
+            self._cache().vertex_connection_laplacian.unsafe_value()
+        )
+
+    def face_connection_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the connection Laplacian on face tangent vectors, in real
+        form: rows and columns `2i` and `2i + 1` for the face of index `i`
+        (`Quantity.FACE_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.FACE_CONNECTION_LAPLACIAN]()
+        return widen[origin](
+            self._cache().face_connection_laplacian.unsafe_value()
+        )
+
+    def crouzeix_raviart_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the Crouzeix-Raviart Laplacian, rows and columns by
+        `edge_indices()` (`Quantity.CROUZEIX_RAVIART_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.CROUZEIX_RAVIART_LAPLACIAN]()
+        return widen[origin](
+            self._cache().crouzeix_raviart_laplacian.unsafe_value()
+        )
+
+    def crouzeix_raviart_mass_matrix[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the Crouzeix-Raviart (lumped) mass matrix, rows and
+        columns by `edge_indices()` (`Quantity.CROUZEIX_RAVIART_MASS_MATRIX`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.CROUZEIX_RAVIART_MASS_MATRIX]()
+        return widen[origin](
+            self._cache().crouzeix_raviart_mass_matrix.unsafe_value()
+        )
+
+    def crouzeix_raviart_connection_laplacian[
+        origin: ImmOrigin
+    ](ref[origin] self) -> ref[origin] CSRMatrix:
+        """Returns the Crouzeix-Raviart connection Laplacian, in real form: rows
+        and columns `2i` and `2i + 1` for the edge of index `i`
+        (`Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN`).
+
+        Parameters:
+            origin: The geometry's origin.
+
+        Returns:
+            A reference to the matrix.
+        """
+        self._check[Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
+        return widen[origin](
+            self._cache().crouzeix_raviart_connection_laplacian.unsafe_value()
+        )
+
+    # ===------------------------------------------------------------------=== #
+    # Private methods
+    # ===------------------------------------------------------------------=== #
+
+    def _compute_intrinsic[quantity: Int](mut self) raises:
         """Computes an intrinsic (or base) quantity from edge lengths.
 
         Parameters:
-            q: The quantity.
+            quantity: The quantity.
 
         Raises:
-            If a face is not a triangle, or `q` is the edge lengths
-            (which a realization provides).
+            Error: If a face is not a triangle, or the quantity is the edge
+                lengths (which a realization provides).
         """
-        comptime Q = Quantity
-        comptime if q == Q.EDGE_LENGTHS:
+        comptime if quantity == Quantity.EDGE_LENGTHS:
             raise Error("edge lengths are given by the realization")
-        elif q == Q.FACE_AREAS:
+        elif quantity == Quantity.FACE_AREAS:
             var r = compute_face_areas(
                 self.mesh(), self._cache().edge_lengths.unsafe_value()
             )
             self._cache().face_areas = r^
-        elif q == Q.VERTEX_DUAL_AREAS:
+        elif quantity == Quantity.VERTEX_DUAL_AREAS:
             var r = compute_vertex_dual_areas(
                 self.mesh(), self._cache().face_areas.unsafe_value()
             )
             self._cache().vertex_dual_areas = r^
-        elif q == Q.CORNER_ANGLES:
+        elif quantity == Quantity.CORNER_ANGLES:
             var r = compute_corner_angles(
                 self.mesh(), self._cache().edge_lengths.unsafe_value()
             )
             self._cache().corner_angles = r^
-        elif q == Q.VERTEX_ANGLE_SUMS:
+        elif quantity == Quantity.VERTEX_ANGLE_SUMS:
             var r = compute_vertex_angle_sums(
                 self.mesh(), self._cache().corner_angles.unsafe_value()
             )
             self._cache().vertex_angle_sums = r^
-        elif q == Q.CORNER_SCALED_ANGLES:
+        elif quantity == Quantity.CORNER_SCALED_ANGLES:
             var r = compute_corner_scaled_angles(
                 self.mesh(),
                 self._cache().corner_angles.unsafe_value(),
                 self._cache().vertex_angle_sums.unsafe_value(),
             )
             self._cache().corner_scaled_angles = r^
-        elif q == Q.VERTEX_GAUSSIAN_CURVATURES:
+        elif quantity == Quantity.VERTEX_GAUSSIAN_CURVATURES:
             var r = compute_vertex_gaussian_curvatures(
                 self.mesh(), self._cache().vertex_angle_sums.unsafe_value()
             )
             self._cache().vertex_gaussian_curvatures = r^
-        elif q == Q.FACE_GAUSSIAN_CURVATURES:
+        elif quantity == Quantity.FACE_GAUSSIAN_CURVATURES:
             var r = compute_face_gaussian_curvatures(
                 self.mesh(), self._cache().corner_scaled_angles.unsafe_value()
             )
             self._cache().face_gaussian_curvatures = r^
-        elif q == Q.HALFEDGE_COTAN_WEIGHTS:
+        elif quantity == Quantity.HALFEDGE_COTAN_WEIGHTS:
             var r = compute_halfedge_cotan_weights(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().halfedge_cotan_weights = r^
-        elif q == Q.EDGE_COTAN_WEIGHTS:
+        elif quantity == Quantity.EDGE_COTAN_WEIGHTS:
             var r = compute_edge_cotan_weights(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().edge_cotan_weights = r^
-        elif q == Q.SHAPE_LENGTH_SCALE:
+        elif quantity == Quantity.SHAPE_LENGTH_SCALE:
             var r = compute_shape_length_scale(
                 self.mesh(), self._cache().face_areas.unsafe_value()
             )
             self._cache().shape_length_scale = r
-        elif q == Q.MESH_LENGTH_SCALE:
+        elif quantity == Quantity.MESH_LENGTH_SCALE:
             var r = compute_mesh_length_scale(
                 self.mesh(), self._cache().edge_lengths.unsafe_value()
             )
             self._cache().mesh_length_scale = r
-        elif q == Q.HALFEDGE_VECTORS_IN_FACE:
+        elif quantity == Quantity.HALFEDGE_VECTORS_IN_FACE:
             var r = compute_halfedge_vectors_in_face(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().halfedge_vectors_in_face = r^
-        elif q == Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
+        elif quantity == Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
             var r = compute_transport_vectors_across_halfedge(
                 self.mesh(),
                 self._cache().halfedge_vectors_in_face.unsafe_value(),
             )
             self._cache().transport_vectors_across_halfedge = r^
-        elif q == Q.HALFEDGE_VECTORS_IN_VERTEX:
+        elif quantity == Quantity.HALFEDGE_VECTORS_IN_VERTEX:
             var r = compute_halfedge_vectors_in_vertex(
                 self.mesh(),
                 self._cache().edge_lengths.unsafe_value(),
                 self._cache().corner_scaled_angles.unsafe_value(),
             )
             self._cache().halfedge_vectors_in_vertex = r^
-        elif q == Q.TRANSPORT_VECTORS_ALONG_HALFEDGE:
+        elif quantity == Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE:
             var r = compute_transport_vectors_along_halfedge(
                 self.mesh(),
                 self._cache().halfedge_vectors_in_vertex.unsafe_value(),
             )
             self._cache().transport_vectors_along_halfedge = r^
-        elif q == Q.COTAN_LAPLACIAN:
+        elif quantity == Quantity.COTAN_LAPLACIAN:
             var r = compute_cotan_laplacian(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
                 self._cache().edge_cotan_weights.unsafe_value(),
             )
             self._cache().cotan_laplacian = r^
-        elif q == Q.VERTEX_LUMPED_MASS_MATRIX:
+        elif quantity == Quantity.VERTEX_LUMPED_MASS_MATRIX:
             var r = compute_vertex_lumped_mass_matrix(
                 self.mesh(), self._cache().vertex_dual_areas.unsafe_value()
             )
             self._cache().vertex_lumped_mass_matrix = r^
-        elif q == Q.VERTEX_GALERKIN_MASS_MATRIX:
+        elif quantity == Quantity.VERTEX_GALERKIN_MASS_MATRIX:
             var r = compute_vertex_galerkin_mass_matrix(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().vertex_galerkin_mass_matrix = r^
-        elif q == Q.FACE_GALERKIN_MASS_MATRIX:
+        elif quantity == Quantity.FACE_GALERKIN_MASS_MATRIX:
             var r = compute_face_galerkin_mass_matrix(
                 self.mesh(),
                 self._cache().face_indices.unsafe_value(),
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().face_galerkin_mass_matrix = r^
-        elif q == Q.DEC_OPERATORS:
+        elif quantity == Quantity.DEC_OPERATORS:
             var r = compute_dec_operators(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1212,7 +1773,7 @@ trait IntrinsicGeometry(BaseGeometry):
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().dec_operators = r^
-        elif q == Q.VERTEX_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.VERTEX_CONNECTION_LAPLACIAN:
             var r = compute_vertex_connection_laplacian(
                 self.mesh(),
                 self._cache().vertex_indices.unsafe_value(),
@@ -1220,28 +1781,28 @@ trait IntrinsicGeometry(BaseGeometry):
                 self._cache().transport_vectors_along_halfedge.unsafe_value(),
             )
             self._cache().vertex_connection_laplacian = r^
-        elif q == Q.FACE_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.FACE_CONNECTION_LAPLACIAN:
             var r = compute_face_connection_laplacian(
                 self.mesh(),
                 self._cache().face_indices.unsafe_value(),
                 self._cache().transport_vectors_across_halfedge.unsafe_value(),
             )
             self._cache().face_connection_laplacian = r^
-        elif q == Q.CROUZEIX_RAVIART_LAPLACIAN:
+        elif quantity == Quantity.CROUZEIX_RAVIART_LAPLACIAN:
             var r = compute_crouzeix_raviart_laplacian(
                 self.mesh(),
                 self._cache().edge_indices.unsafe_value(),
                 self._cache().halfedge_cotan_weights.unsafe_value(),
             )
             self._cache().crouzeix_raviart_laplacian = r^
-        elif q == Q.CROUZEIX_RAVIART_MASS_MATRIX:
+        elif quantity == Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
             var r = compute_crouzeix_raviart_mass_matrix(
                 self.mesh(),
                 self._cache().edge_indices.unsafe_value(),
                 self._cache().face_areas.unsafe_value(),
             )
             self._cache().crouzeix_raviart_mass_matrix = r^
-        elif q == Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+        elif quantity == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
             var r = compute_crouzeix_raviart_connection_laplacian(
                 self.mesh(),
                 self._cache().edge_indices.unsafe_value(),
@@ -1251,496 +1812,4 @@ trait IntrinsicGeometry(BaseGeometry):
             )
             self._cache().crouzeix_raviart_connection_laplacian = r^
         else:
-            self._compute_base[q]()
-
-    # === Quantities
-
-    def edge_lengths[o: ImmOrigin](ref[o] self) -> ref[o] EdgeData[Float64]:
-        """The length of each edge (`Quantity.EDGE_LENGTHS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the lengths.
-        """
-        self._check[Quantity.EDGE_LENGTHS]()
-        return widen[o](self._cache().edge_lengths.unsafe_value())
-
-    def face_areas[o: ImmOrigin](ref[o] self) -> ref[o] FaceData[Float64]:
-        """The area of each face (`Quantity.FACE_AREAS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the areas.
-        """
-        self._check[Quantity.FACE_AREAS]()
-        return widen[o](self._cache().face_areas.unsafe_value())
-
-    def vertex_dual_areas[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Float64]:
-        """The barycentric dual area of each vertex
-        (`Quantity.VERTEX_DUAL_AREAS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the areas.
-        """
-        self._check[Quantity.VERTEX_DUAL_AREAS]()
-        return widen[o](self._cache().vertex_dual_areas.unsafe_value())
-
-    def corner_angles[o: ImmOrigin](ref[o] self) -> ref[o] CornerData[Float64]:
-        """The angle at each corner, in radians
-        (`Quantity.CORNER_ANGLES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the angles.
-        """
-        self._check[Quantity.CORNER_ANGLES]()
-        return widen[o](self._cache().corner_angles.unsafe_value())
-
-    def vertex_angle_sums[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Float64]:
-        """The sum of the corner angles at each vertex
-        (`Quantity.VERTEX_ANGLE_SUMS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the sums.
-        """
-        self._check[Quantity.VERTEX_ANGLE_SUMS]()
-        return widen[o](self._cache().vertex_angle_sums.unsafe_value())
-
-    def corner_scaled_angles[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CornerData[Float64]:
-        """The corner angles scaled to sum to 2 pi at interior vertices
-        and pi at boundary vertices (`Quantity.CORNER_SCALED_ANGLES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the angles.
-        """
-        self._check[Quantity.CORNER_SCALED_ANGLES]()
-        return widen[o](self._cache().corner_scaled_angles.unsafe_value())
-
-    def vertex_gaussian_curvatures[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] VertexData[Float64]:
-        """The angle defect at each vertex, zero at boundary vertices
-        (`Quantity.VERTEX_GAUSSIAN_CURVATURES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the curvatures.
-        """
-        self._check[Quantity.VERTEX_GAUSSIAN_CURVATURES]()
-        return widen[o](self._cache().vertex_gaussian_curvatures.unsafe_value())
-
-    def face_gaussian_curvatures[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] FaceData[Float64]:
-        """The sum of each face's scaled angles minus pi
-        (`Quantity.FACE_GAUSSIAN_CURVATURES`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the curvatures.
-        """
-        self._check[Quantity.FACE_GAUSSIAN_CURVATURES]()
-        return widen[o](self._cache().face_gaussian_curvatures.unsafe_value())
-
-    def halfedge_cotan_weights[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] HalfedgeData[Float64]:
-        """Half the cotangent of the angle opposite each interior
-        halfedge, zero for exterior ones
-        (`Quantity.HALFEDGE_COTAN_WEIGHTS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the weights.
-        """
-        self._check[Quantity.HALFEDGE_COTAN_WEIGHTS]()
-        return widen[o](self._cache().halfedge_cotan_weights.unsafe_value())
-
-    def edge_cotan_weights[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] EdgeData[Float64]:
-        """The sum of each edge's halfedge cotan weights
-        (`Quantity.EDGE_COTAN_WEIGHTS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the weights.
-        """
-        self._check[Quantity.EDGE_COTAN_WEIGHTS]()
-        return widen[o](self._cache().edge_cotan_weights.unsafe_value())
-
-    def shape_length_scale(self) -> Float64:
-        """The square root of the total area
-        (`Quantity.SHAPE_LENGTH_SCALE`).
-
-        Returns:
-            The length scale.
-        """
-        self._check[Quantity.SHAPE_LENGTH_SCALE]()
-        return self._cache().shape_length_scale
-
-    def mesh_length_scale(self) -> Float64:
-        """The mean edge length (`Quantity.MESH_LENGTH_SCALE`).
-
-        Returns:
-            The length scale.
-        """
-        self._check[Quantity.MESH_LENGTH_SCALE]()
-        return self._cache().mesh_length_scale
-
-    def halfedge_vectors_in_face[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] HalfedgeData[Vector2]:
-        """Each interior halfedge as a vector in its face's tangent
-        plane; NaN for exterior halfedges
-        (`Quantity.HALFEDGE_VECTORS_IN_FACE`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the vectors.
-        """
-        self._check[Quantity.HALFEDGE_VECTORS_IN_FACE]()
-        return widen[o](self._cache().halfedge_vectors_in_face.unsafe_value())
-
-    def transport_vectors_across_halfedge[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] HalfedgeData[Vector2]:
-        """The rotation taking a tangent vector of each halfedge's face to
-        the face across it; NaN on boundary edges
-        (`Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the rotations.
-        """
-        self._check[Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE]()
-        return widen[o](
-            self._cache().transport_vectors_across_halfedge.unsafe_value()
-        )
-
-    def halfedge_vectors_in_vertex[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] HalfedgeData[Vector2]:
-        """Each halfedge as a vector in its tail vertex's tangent plane
-        (`Quantity.HALFEDGE_VECTORS_IN_VERTEX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the vectors.
-        """
-        self._check[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
-        return widen[o](self._cache().halfedge_vectors_in_vertex.unsafe_value())
-
-    def transport_vectors_along_halfedge[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] HalfedgeData[Vector2]:
-        """The rotation taking a tangent vector at each halfedge's tail
-        vertex to its tip vertex
-        (`Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the rotations.
-        """
-        self._check[Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE]()
-        return widen[o](
-            self._cache().transport_vectors_along_halfedge.unsafe_value()
-        )
-
-    # === Operators
-
-    def cotan_laplacian[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The cotan Laplacian, rows and columns by `vertex_indices()`
-        (`Quantity.COTAN_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.COTAN_LAPLACIAN]()
-        return widen[o](self._cache().cotan_laplacian.unsafe_value())
-
-    def vertex_lumped_mass_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The diagonal matrix of the vertex dual areas
-        (`Quantity.VERTEX_LUMPED_MASS_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
-        return widen[o](self._cache().vertex_lumped_mass_matrix.unsafe_value())
-
-    def vertex_galerkin_mass_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The mass matrix of piecewise linear functions on vertices
-        (`Quantity.VERTEX_GALERKIN_MASS_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
-        return widen[o](
-            self._cache().vertex_galerkin_mass_matrix.unsafe_value()
-        )
-
-    def face_galerkin_mass_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The diagonal matrix of the face areas, rows and columns by
-        `face_indices()` (`Quantity.FACE_GALERKIN_MASS_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.FACE_GALERKIN_MASS_MATRIX]()
-        return widen[o](self._cache().face_galerkin_mass_matrix.unsafe_value())
-
-    def dec_operators[o: ImmOrigin](ref[o] self) -> ref[o] DECOperators:
-        """All eight DEC operators (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to them.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](self._cache().dec_operators.unsafe_value())
-
-    def hodge0[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The vertex Hodge star: the barycentric dual areas (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](self._cache().dec_operators.unsafe_value().hodge0)
-
-    def hodge0_inverse[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """One over `hodge0()`'s entries (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](
-            self._cache().dec_operators.unsafe_value().hodge0_inverse
-        )
-
-    def hodge1[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The edge Hodge star: the cotan weights (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](self._cache().dec_operators.unsafe_value().hodge1)
-
-    def hodge1_inverse[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """One over `hodge1()`'s entries (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](
-            self._cache().dec_operators.unsafe_value().hodge1_inverse
-        )
-
-    def hodge2[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The face Hodge star: one over the face areas (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](self._cache().dec_operators.unsafe_value().hodge2)
-
-    def hodge2_inverse[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """One over `hodge2()`'s entries (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](
-            self._cache().dec_operators.unsafe_value().hodge2_inverse
-        )
-
-    def d0[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The coboundary on vertices (edges x vertices) (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](self._cache().dec_operators.unsafe_value().d0)
-
-    def d1[o: ImmOrigin](ref[o] self) -> ref[o] CSRMatrix:
-        """The coboundary on edges (faces x edges) (`Quantity.DEC_OPERATORS`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.DEC_OPERATORS]()
-        return widen[o](self._cache().dec_operators.unsafe_value().d1)
-
-    def vertex_connection_laplacian[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The connection Laplacian on vertex tangent vectors, in real
-        form: rows and columns `2i` (real part) and `2i + 1` (imaginary
-        part) for the vertex of index `i`
-        (`Quantity.VERTEX_CONNECTION_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.VERTEX_CONNECTION_LAPLACIAN]()
-        return widen[o](
-            self._cache().vertex_connection_laplacian.unsafe_value()
-        )
-
-    def face_connection_laplacian[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The connection Laplacian on face tangent vectors, in real form:
-        rows and columns `2i` and `2i + 1` for the face of index `i`
-        (`Quantity.FACE_CONNECTION_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.FACE_CONNECTION_LAPLACIAN]()
-        return widen[o](self._cache().face_connection_laplacian.unsafe_value())
-
-    def crouzeix_raviart_laplacian[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The Crouzeix-Raviart Laplacian, rows and columns by
-        `edge_indices()` (`Quantity.CROUZEIX_RAVIART_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.CROUZEIX_RAVIART_LAPLACIAN]()
-        return widen[o](self._cache().crouzeix_raviart_laplacian.unsafe_value())
-
-    def crouzeix_raviart_mass_matrix[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The Crouzeix-Raviart (lumped) mass matrix, rows and columns by
-        `edge_indices()` (`Quantity.CROUZEIX_RAVIART_MASS_MATRIX`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.CROUZEIX_RAVIART_MASS_MATRIX]()
-        return widen[o](
-            self._cache().crouzeix_raviart_mass_matrix.unsafe_value()
-        )
-
-    def crouzeix_raviart_connection_laplacian[
-        o: ImmOrigin
-    ](ref[o] self) -> ref[o] CSRMatrix:
-        """The Crouzeix-Raviart connection Laplacian, in real form: rows
-        and columns `2i` and `2i + 1` for the edge of index `i`
-        (`Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN`).
-
-        Parameters:
-            o: The geometry's origin.
-
-        Returns:
-            A reference to the matrix.
-        """
-        self._check[Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
-        return widen[o](
-            self._cache().crouzeix_raviart_connection_laplacian.unsafe_value()
-        )
+            self._compute_base[quantity]()

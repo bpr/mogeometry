@@ -19,8 +19,8 @@ test-release = { cmd = "bash tests/run_all.sh", env = { MOJO_FLAGS = "-D ASSERT=
 package = "mkdir -p build && mojo precompile mogeometry -o build/mogeometry.mojoc"
 format = "mojo format mogeometry tests benchmarks"
 # the element-handle experiment (docs/plan.md; results in AGENTS.md)
-bench-handles = "mojo run -D ASSERT=none -I . benchmarks/handles.mojo"
-bench-vector3 = "mojo run -D ASSERT=none -I . benchmarks/vector3_layout.mojo"
+bench-handles = "mojo run -D ASSERT=none -I . benchmarks/bench_handles.mojo"
+bench-vector3 = "mojo run -D ASSERT=none -I . benchmarks/bench_vector3_layout.mojo"
 # MojoDEC's DEC operators on the geometry meshes (needs ../MojoDEC)
 ref-mojodec = "bash tests/data/build_mojodec_reference.sh"
 # `pixi run doc-check [--update | --list PATTERN]`: doc string warnings

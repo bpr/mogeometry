@@ -5,9 +5,8 @@
 # 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
 # geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Geodesic distance by the heat method (`mogeometry.surface.heat_method_distance`)
-================================================================================
+"""Computes geodesic distance on a triangle mesh by the heat method.
+
 Crane, Weischedel, and Wardetzky's heat method ("Geodesics in Heat",
 2013; "The Heat Method for Distance Computation", 2017): heat flowed from
 the sources for a short time `t` has a gradient pointing away from them;
@@ -15,16 +14,7 @@ normalizing it gives the gradient of the distance, which a Poisson solve
 integrates. `HeatMethodDistanceSolver` factors the two systems once
 (the heat operator `M + t L` and the shifted Laplacian `L + 1e-6 I`,
 with molina's `SparseCholesky`), so each distance costs two triangular
-solves and a pass over the faces.
-
-```mojo
-var solver = HeatMethodDistanceSolver(geom)
-var d = solver.compute_distance(geom, v)            # from a vertex
-var d2 = solver.compute_distance(geom, [v, w])      # from the nearer
-var p = SurfacePoint(f, Vector3(0.2, 0.3, 0.5))
-var d3 = solver.compute_distance(geom, p)           # from a point
-var d4 = heat_method_distance(geom, v)              # one-off
-```
+solves and a pass over the faces; `heat_method_distance()` is a one-off.
 
 The time is `t_coef` times the mean edge length squared; larger values
 give smoother, less accurate distances. With `use_robust_laplacian`,
@@ -35,16 +25,27 @@ poor triangles. Distances are shifted so that the sources sit at zero
 (a source inside a face at the distance its face's vertices have from
 it in the plane of the face).
 
-Differences from geometry-central: the solver copies what each solve
+*Differences from geometry-central:* the solver copies what each solve
 needs (the per-face vectors and cotan weights of the geometry it was
 built from) instead of keeping a reference to the geometry, so
-`compute_distance` takes the geometry (for its edge lengths, to place
-the sources), and `compute_distance_rhs` takes nothing but the
+`compute_distance()` takes the geometry (for its edge lengths, to place
+the sources), and `compute_distance_rhs()` takes nothing but the
 right-hand side. Its geometry must be the one the solver was built
 from, unchanged since. A non-manifold mesh's tufted cover is not built
 (meshes here are manifold). The robust Laplacian works on meshes with
-boundary, where geometry-central's `flipToDelaunay` throws (see
+boundary, where geometry-central's `flip_to_delaunay` throws (see
 `simple_idt`).
+
+Examples:
+
+```mojo
+var solver = HeatMethodDistanceSolver(geom)
+var d = solver.compute_distance(geom, v)  # from a vertex
+var d2 = solver.compute_distance(geom, [v, w])  # from the nearer
+var p = SurfacePoint(f, Vector3(0.2, 0.3, 0.5))
+var d3 = solver.compute_distance(geom, p)  # from a point
+var d4 = heat_method_distance(geom, v)  # one-off
+```
 """
 
 from std.math import sqrt
@@ -53,23 +54,25 @@ from molina import CSRMatrix, RealArray, SparseCholesky, real_vector
 
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
-from mogeometry.surface.halfedge_element_types import Vertex, VertexData
+from mogeometry.surface.halfedge_element_types import (
+    EdgeData,
+    Vertex,
+    VertexData,
+)
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.surface.intrinsic_mollification import mollify_intrinsic
+from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.simple_idt import flip_to_delaunay
 from mogeometry.surface.surface_point import SurfacePoint
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
 
-def heat_method_distance[
-    G: IntrinsicGeometry
-](mut geom: G, v: Vertex) raises -> VertexData[Float64]:
-    """The geodesic distance from one vertex, by the heat method with the
-    default options (one solver, used once).
-
-    Parameters:
-        G: The geometry type.
+def heat_method_distance(
+    mut geom: Some[IntrinsicGeometry], v: Vertex
+) raises -> VertexData[Float64]:
+    """Returns the geodesic distance from one vertex, by the heat method
+    with the default options (one solver, used once).
 
     Args:
         geom: The geometry of a triangle mesh.
@@ -79,7 +82,7 @@ def heat_method_distance[
         The distance at each vertex.
 
     Raises:
-        If a face is not a triangle, or a system does not factor.
+        Error: If a face is not a triangle, or a system does not factor.
     """
     var solver = HeatMethodDistanceSolver(geom)
     return solver.compute_distance(geom, v)
@@ -87,9 +90,10 @@ def heat_method_distance[
 
 @fieldwise_init
 struct _Systems(Movable):
-    """What the solver keeps from the geometry it is built on."""
+    """Holds what the solver keeps from the geometry it is built on."""
 
     var short_time: Float64
+    """The time heat flows for."""
     var heat: SparseCholesky
     """`M + t L`."""
     var poisson: SparseCholesky
@@ -103,9 +107,11 @@ struct _Systems(Movable):
     """The halfedge cotan weights, in the same order."""
 
 
-def _systems[
-    G: IntrinsicGeometry
-](mut geom: G, t_coef: Float64) raises -> _Systems:
+def _systems(
+    mut geom: Some[IntrinsicGeometry], t_coef: Float64
+) raises -> _Systems:
+    """Factors the heat and Poisson systems of a geometry and copies its
+    per-face data."""
     comptime Q = Quantity
     ref mesh = geom.mesh()
 
@@ -160,9 +166,9 @@ def _systems[
 
 
 def _bary_distance(b1: Vector3, b2: Vector3, lengths: Vector3) -> Float64:
-    """The distance between two points of a triangle given by barycentric
-    coordinates, from its edge lengths (Schindler and Chen, "Barycentric
-    Coordinates in Olympiad Geometry", 2012, 3.2)."""
+    """Returns the distance between two points of a triangle given by
+    barycentric coordinates, from its edge lengths (Schindler and Chen,
+    "Barycentric Coordinates in Olympiad Geometry", 2012, 3.2)."""
     var b = b2 - b1
     var d2 = 0.0
     for i in range(3):
@@ -173,9 +179,15 @@ def _bary_distance(b1: Vector3, b2: Vector3, lengths: Vector3) -> Float64:
 
 
 struct HeatMethodDistanceSolver(Movable):
-    """Geodesic distance by the heat method, with the two linear systems
-    factored once for repeated solves: geometry-central's
-    `HeatMethodDistanceSolver`."""
+    """Solves for geodesic distance by the heat method, with the two linear
+    systems factored once for repeated solves.
+
+    This is geometry-central's `HeatMethodDistanceSolver`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
 
     var t_coef: Float64
     """The time step, as a multiple of the mean edge length squared."""
@@ -185,39 +197,40 @@ struct HeatMethodDistanceSolver(Movable):
     var short_time: Float64
     """The time heat flows for: `t_coef * mean_edge_length^2`."""
     var _n_vertices: Int
+    """The number of vertices of the mesh the solver was built on."""
     var _s: _Systems
     """The factored systems and the per-face data."""
 
-    def __init__[
-        G: IntrinsicGeometry
-    ](
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(
         out self,
-        mut geom: G,
+        mut geom: Some[IntrinsicGeometry],
         t_coef: Float64 = 1.0,
         use_robust_laplacian: Bool = False,
     ) raises:
         """Builds and factors the heat and Poisson systems.
 
-        Parameters:
-            G: The geometry type.
-
         Args:
             geom: The geometry of a triangle mesh (its quantities are
                 required and unrequired; the solver keeps no reference).
             t_coef: The time step, as a multiple of the mean edge length
-                squared.
+                squared (defaults to 1).
             use_robust_laplacian: Build the systems on the intrinsic
                 Delaunay triangulation of the edge lengths mollified by
-                1e-5 of the mean edge length.
+                1e-5 of the mean edge length (defaults to False).
 
         Raises:
-            If a face is not a triangle, or a system does not factor.
+            Error: If a face is not a triangle, or a system does not
+                factor.
         """
         var systems: _Systems
         if use_robust_laplacian:
             geom.require[Quantity.EDGE_LENGTHS]()
-            var mesh = geom.mesh().copy()
-            var lengths = geom.edge_lengths().copy()
+            var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+            var lengths = EdgeData[Float64](copy=geom.edge_lengths())
             geom.unrequire[Quantity.EDGE_LENGTHS]()
             mollify_intrinsic(mesh, lengths, 1e-5)
             _ = flip_to_delaunay(mesh, lengths)
@@ -231,13 +244,14 @@ struct HeatMethodDistanceSolver(Movable):
         self._n_vertices = geom.mesh().n_vertices()
         self._s = systems^
 
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, source: Vertex) raises -> VertexData[Float64]:
-        """The distance from a vertex.
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
 
-        Parameters:
-            G: The geometry type.
+    def compute_distance(
+        self, mut geom: Some[IntrinsicGeometry], source: Vertex
+    ) raises -> VertexData[Float64]:
+        """Returns the distance from a vertex.
 
         Args:
             geom: The geometry the solver was built from.
@@ -247,17 +261,14 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex (0 at the source).
 
         Raises:
-            If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices.
         """
         return self.compute_distance(geom, [SurfacePoint(source)])
 
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, sources: List[Vertex]) raises -> VertexData[Float64]:
-        """The distance from the nearest of several vertices.
-
-        Parameters:
-            G: The geometry type.
+    def compute_distance(
+        self, mut geom: Some[IntrinsicGeometry], sources: List[Vertex]
+    ) raises -> VertexData[Float64]:
+        """Returns the distance from the nearest of several vertices.
 
         Args:
             geom: The geometry the solver was built from.
@@ -267,20 +278,17 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices.
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
             points.append(SurfacePoint(v))
         return self.compute_distance(geom, points)
 
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, source: SurfacePoint) raises -> VertexData[Float64]:
-        """The distance from a point on the surface.
-
-        Parameters:
-            G: The geometry type.
+    def compute_distance(
+        self, mut geom: Some[IntrinsicGeometry], source: SurfacePoint
+    ) raises -> VertexData[Float64]:
+        """Returns the distance from a point on the surface.
 
         Args:
             geom: The geometry the solver was built from.
@@ -290,23 +298,20 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices.
         """
         return self.compute_distance(geom, [source])
 
-    def compute_distance[
-        G: IntrinsicGeometry
-    ](self, mut geom: G, sources: List[SurfacePoint]) raises -> VertexData[
-        Float64
-    ]:
-        """The distance from the nearest of several points on the
-        surface. Heat starts at each point's face's vertices, in
-        proportion to its barycentric coordinates; the result is shifted
-        so that the sources' vertices are, on average (weighted alike),
-        at their distance from the source in its face.
+    def compute_distance(
+        self, mut geom: Some[IntrinsicGeometry], sources: List[SurfacePoint]
+    ) raises -> VertexData[Float64]:
+        """Returns the distance from the nearest of several points on the
+        surface.
 
-        Parameters:
-            G: The geometry type.
+        Heat starts at each point's face's vertices, in proportion to its
+        barycentric coordinates; the result is shifted so that the
+        sources' vertices are, on average (weighted alike), at their
+        distance from the source in its face.
 
         Args:
             geom: The geometry the solver was built from.
@@ -316,7 +321,7 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices.
         """
         comptime Q = Quantity
         ref mesh = geom.mesh()
@@ -380,10 +385,12 @@ struct HeatMethodDistanceSolver(Movable):
         return out^
 
     def compute_distance_rhs(self, rhs: RealArray) raises -> RealArray:
-        """The distance from heat placed by hand: flows `rhs` (by dense
-        vertex index) for the solver's time, normalizes its gradient in
-        each face, and integrates it. Not shifted: the distance is
-        defined up to a constant, here the one `L + 1e-6 I` picks.
+        """Returns the distance from heat placed by hand.
+
+        Flows `rhs` (by dense vertex index) for the solver's time,
+        normalizes its gradient in each face, and integrates it. The
+        result is not shifted: the distance is defined up to a constant,
+        here the one `L + 1e-6 I` picks.
 
         Args:
             rhs: The initial heat at each vertex.
@@ -392,7 +399,7 @@ struct HeatMethodDistanceSolver(Movable):
             The unshifted distance at each vertex.
 
         Raises:
-            If `rhs` has the wrong length.
+            Error: If `rhs` has the wrong length.
         """
         if len(rhs) != self._n_vertices:
             raise Error(

@@ -5,33 +5,33 @@
 # License, Copyright (c) 2017-2019 Nicholas Sharp and the geometry-central
 # contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
-"""
-Intrinsic Delaunay triangulation by flips (`mogeometry.surface.simple_idt`)
-===========================================================================
-`flip_to_delaunay` flips the edges of a triangle mesh with edge lengths
+"""Builds the intrinsic Delaunay triangulation of a triangle mesh by edge
+flips.
+
+`flip_to_delaunay()` flips the edges of a triangle mesh with edge lengths
 until every edge is intrinsically Delaunay (its cotan weight is not
 negative), giving each flipped edge the length of the new diagonal in
 the flat quadrilateral of its two triangles. The cotan Laplacian of the
 result is then an M-matrix (Bobenko and Springborn's intrinsic Delaunay
 triangulation). The signpost and integer-coordinate triangulations
 (layer 6) do the same while tracking the original mesh; this one keeps
-only the lengths.
+only the lengths. `FlipType.HYPERBOLIC` uses Ptolemy's relation and the
+hyperbolic Delaunay criterion instead (for uniformization).
 
-```mojo
-var mesh = geom.mesh().copy()
-var lengths = geom.edge_lengths().copy()
-var n_flips = flip_to_delaunay(mesh, lengths)
-var idt = EdgeLengthGeometry(mesh^, lengths^)
-```
-
-`FlipType.HYPERBOLIC` uses Ptolemy's relation and the hyperbolic
-Delaunay criterion instead (for uniformization).
-
-Differences from geometry-central: boundary edges are never flipped.
+*Differences from geometry-central:* boundary edges are never flipped.
 geometry-central's loop throws "boundary" on the first boundary edge in
 its queue (the commented-out line above the throw returns false
 instead), so it fails on every mesh with boundary. The orientation
 check for non-oriented meshes is dropped: a manifold mesh is oriented.
+
+Examples:
+
+```mojo
+var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+var n_flips = flip_to_delaunay(mesh, lengths)
+var idt = EdgeLengthGeometry(mesh^, lengths^)
+```
 """
 
 from std.math import isfinite
@@ -51,25 +51,42 @@ from mogeometry.utilities.vector2 import Vector2
 
 
 struct FlipType(Equatable, ImplicitlyCopyable, Writable):
-    """The geometry `flip_to_delaunay` flips in."""
+    """Selects the geometry `flip_to_delaunay()` flips in."""
 
-    var _code: UInt8
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
 
     comptime EUCLIDEAN = FlipType(0)
     """Flat triangles; the Delaunay criterion is the cotan weight."""
     comptime HYPERBOLIC = FlipType(1)
     """Ideal hyperbolic triangles (Penner coordinates); Ptolemy flips."""
 
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _code: UInt8
+    """The member's code."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
     def __init__(out self, code: UInt8):
-        """A flip type from its code; use the named members instead.
+        """Makes a flip type from its code; use the named members instead.
 
         Args:
             code: 0 or 1.
         """
         self._code = code
 
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
     def __eq__(self, other: Self) -> Bool:
-        """Whether two flip types are the same.
+        """Returns whether two flip types are the same.
 
         Args:
             other: The other flip type.
@@ -78,6 +95,10 @@ struct FlipType(Equatable, ImplicitlyCopyable, Writable):
             True if they are equal.
         """
         return self._code == other._code
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
 
     def write_to(self, mut writer: Some[Writer]):
         """Writes the flip type's name.
@@ -94,6 +115,7 @@ def _flipped_edge_length(
     he: Halfedge,
     flip_type: FlipType,
 ) -> Float64:
+    """Returns the length the edge of `he` would have after a flip."""
     var a1 = mesh.next(he)
     var a2 = mesh.next(a1)
     var b0 = mesh.twin(he)
@@ -116,6 +138,7 @@ def _flipped_edge_length(
 def _face_area(
     mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64], f: Face
 ) -> Float64:
+    """Returns the area of a face from its edge lengths."""
     var he = mesh.halfedge(f)
     var a = lengths[mesh.edge(he)]
     he = mesh.next(he)
@@ -128,6 +151,8 @@ def _face_area(
 def _halfedge_cotan_weight(
     mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64], he: Halfedge
 ) -> Float64:
+    """Returns half the cotangent of the angle opposite `he` (0 on the
+    boundary)."""
     if not mesh.is_interior(he):
         return 0.0
     var n = mesh.next(he)
@@ -146,6 +171,7 @@ def _should_flip(
     flip_type: FlipType,
     delaunay_eps: Float64,
 ) -> Bool:
+    """Returns whether an interior edge fails the Delaunay criterion."""
     if mesh.is_boundary(e):
         return False
     var h = mesh.halfedge(e)
@@ -173,6 +199,7 @@ def _flip_if_not_delaunay(
     flip_type: FlipType,
     delaunay_eps: Float64,
 ) -> Bool:
+    """Flips an edge that is not Delaunay, and returns whether it did."""
     if not _should_flip(mesh, lengths, e, flip_type, delaunay_eps):
         return False
     var new_length = _flipped_edge_length(
@@ -193,26 +220,27 @@ def flip_to_delaunay(
     flip_type: FlipType = FlipType.EUCLIDEAN,
     delaunay_eps: Float64 = 1e-6,
 ) raises -> Int:
-    """Flips edges until every interior edge is Delaunay: its cotan weight
-    (or, for `HYPERBOLIC`, its hyperbolic score) is at least
-    `-delaunay_eps`. Edges are checked in a queue, starting with every
-    edge in mesh order; the four edges around a flipped one are queued
-    again.
+    """Flips edges until every interior edge is Delaunay.
+
+    An edge is Delaunay when its cotan weight (or, for `HYPERBOLIC`, its
+    hyperbolic score) is at least `-delaunay_eps`. Edges are checked in a
+    queue, starting with every edge in mesh order; the four edges around
+    a flipped one are queued again.
 
     Args:
         mesh: The triangle mesh; its edges are flipped (edge indices are
             kept).
         edge_lengths: The length of each edge; flipped edges get their new
             lengths.
-        flip_type: The geometry to flip in.
+        flip_type: The geometry to flip in (defaults to `EUCLIDEAN`).
         delaunay_eps: How negative a weight may be and still count as
-            Delaunay.
+            Delaunay (defaults to 1e-6).
 
     Returns:
         The number of flips made.
 
     Raises:
-        If `edge_lengths` cannot be synced to the mesh.
+        Error: If `edge_lengths` cannot be synced to the mesh.
     """
     edge_lengths.sync(mesh)
     var queue = List[Edge]()

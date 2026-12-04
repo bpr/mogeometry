@@ -41,7 +41,8 @@ and the signed heat method (with `BarycentricVector`), geodesic
 tracing (`trace_geodesic`), the fast marching method
 (`fmm_distance`), exact geodesics (`GeodesicAlgorithmExact`, MMP;
 `vertex_geodesic_distance_within_radius`, by unfolding), and boundary
-first flattening (`BFF`, `parameterize_bff`).
+first flattening (`BFF`, `parameterize_bff`), and uniformization
+(`uniformize_disk`, `parameterize_disk`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -185,7 +186,7 @@ Record each decision here, with its reason, when it is made.
   extract and one blend, so no call site changed. `dot`, `norm2`, and
   `sum` multiply as a vector but add `x + y + z` in order, keeping
   geometry-central's order of operations (`reduce_add` drifted 35
-  roundoffs on the utilities reference). `benchmarks/vector3_layout.mojo`
+  roundoffs on the utilities reference). `benchmarks/bench_vector3_layout.mojo`
   (`pixi run bench-vector3`) measured the shipping `compute_*` kernels
   with each layout on a 1M-face torus (i7-10875H; 2026-12-01; median of
   three runs, whose spread was up to 2x): in grid order SIMD was 2 to
@@ -205,7 +206,7 @@ Record each decision here, with its reason, when it is made.
   navigation goes through the mesh: `mesh.next(h)`, `mesh.twin(h)`,
   `mesh.vertex(h)`, `for h in mesh.outgoing_halfedges(v)`.
   geometry-central's handles carry a mesh pointer (`h.twin().vertex()`);
-  `benchmarks/handles.mojo` (`pixi run bench-handles`) measured both
+  `benchmarks/bench_handles.mojo` (`pixi run bench-handles`) measured both
   styles in Mojo, with safe `Pointer`s, on a torus of 1M faces
   (i7-10875H; 2026-11-18):
   - Bare indices ran as fast as raw array code in every kernel (one-ring
@@ -284,7 +285,7 @@ Record each decision here, with its reason, when it is made.
   storage type is one module-level constant (`comptime MESH_INDEX =
   DType.int32`), private behind the mesh methods, which widen every
   read to `Int`; switching all meshes to 64-bit is a one-line change.
-  `benchmarks/handles.mojo` also runs the raw and index kernels on a
+  `benchmarks/bench_handles.mojo` also runs the raw and index kernels on a
   copy of the mesh whose arrays hold `Int32`. Three runs on the
   1M-face torus (i7-10875H; 2026-11-18), grid order: one-ring sums 20
   to 25% faster, navigation only 25 to 40%, face areas 5 to 20%, cotan
@@ -436,14 +437,25 @@ Record each decision here, with its reason, when it is made.
 
 ## Coding standards
 
+- Follow the Mojo standard library's style guide and doc string style
+  guide, as `docs/writing-docs.md` restates them for this project:
+  `snake_case` names and no camelCase anywhere in Mojo code, doc
+  strings, comments, or messages (geometry-central's names are written
+  `snake_case` too: its `getDistance` is `get_distance`); `Some[Trait]`
+  for a type parameter inferred once, descriptive parameter names
+  otherwise; copies through the copy initializer
+  (`List[Int](copy=values)`); banner sections in large structs;
+  benchmarks named `bench_*.mojo`.
 - Use American spelling everywhere (code, comments, doc strings, docs,
   commit messages): "-ize", not "-ise" (`normalize`, `initialize`).
 - Return a small struct with named fields rather than a tuple, and an
   enum-like struct with `comptime` members rather than a Bool or String
   flag.
-- Public symbols get Google-style doc strings (`Args:`, `Parameters:`,
-  `Returns:`, `Raises:`; see `docs/writing-docs.md`). The doc-check
-  warning count must not get worse than `docs/docstring-baseline.txt`.
+- Public symbols get doc strings in the stdlib's form: a verb-phrase
+  summary, then `Parameters:`, `Args:`, `Returns:`, `Raises:`
+  (`Error: If ...`), and the other sections in the guide's order,
+  `Examples:` last (see `docs/writing-docs.md`). The doc-check warning
+  count must not get worse than `docs/docstring-baseline.txt`.
 
 ## Testing
 
@@ -639,6 +651,19 @@ Record each decision here, with its reason, when it is made.
   the two maps inverse to each other and Gauss-Bonnet, a constant scale
   factor scaling the flattening, orientation kept, a single triangle;
   input that is not a connected triangulated disk raises.
+- Uniformization reference data (`tests/data/uniformize/`) is, on the
+  BFF disks, `uniformize_disk` without flips (the lengths), and whether
+  it runs with flips and `parameterize_disk` does: geometry-central's
+  throw "boundary" on every disk (its flips throw at a boundary edge),
+  and without flips its spherical cap's lengths become NaN (the port
+  raises, naming the triangle). Lengths within 1024 roundoffs of the
+  largest (observed 6.3). Where geometry-central threw, and in the
+  exact-answer tests: interior angle sums `2 pi` (to 1e-12), boundary
+  lengths kept exactly, the layout realizing every face's lengths (to
+  1e-12 of the largest) with its orientation, a flat Delaunay lattice
+  laid out as itself, the unflipped result conformal (one scale factor
+  per vertex, zero on the boundary), and an `EdgeLengthGeometry` giving
+  the same.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
