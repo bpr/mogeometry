@@ -94,6 +94,16 @@ from mogeometry.surface.halfedge_element_types import (
     Vertex,
     VertexData,
 )
+from mogeometry.surface.exact_geodesics import (
+    GEODESIC_INF,
+    SMALLEST_INTERVAL_RATIO,
+    ClosestSource,
+    EdgeInterval,
+    ExactGeodesicStatistics,
+    GeodesicAlgorithmExact,
+    TraceBackResult,
+    exact_geodesic_distance,
+)
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,
     fmm_distance,

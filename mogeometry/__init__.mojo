@@ -24,7 +24,7 @@ operators (`require[Quantity.X]()`; `mogeometry.surface`), and
 `MutationManager`; of the algorithms, `SurfacePoint`, intrinsic
 mollification and Delaunay flips, the heat method distance, the vector
 heat method, direction fields, the signed heat method, geodesic
-tracing, and the fast marching method.
+tracing, the fast marching method, and exact geodesics (MMP).
 `docs/plan.md` gives the order of the rest.
 """
 
@@ -55,6 +55,12 @@ from mogeometry.surface import (
     HalfedgeData,
     HeatMethodDistanceSolver,
     InitialDistance,
+    ClosestSource,
+    EdgeInterval,
+    ExactGeodesicStatistics,
+    GeodesicAlgorithmExact,
+    TraceBackResult,
+    exact_geodesic_distance,
     IntrinsicGeometry,
     LevelSetConstraint,
     LogMapStrategy,

@@ -27,3 +27,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------
+
+geometry-central's exact geodesics (exact_geodesics.h and .cpp,
+exact_geodesic_helpers.h, .ipp, and .cpp), which
+mogeometry/surface/exact_geodesics.mojo follows, modify Danil Kirsanov's
+geodesic library (https://code.google.com/p/geodesic/), under the MIT
+License above (the same text) with this notice:
+
+Copyright (C) 2008 Danil Kirsanov, MIT License

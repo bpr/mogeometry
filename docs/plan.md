@@ -94,8 +94,12 @@ library is about 40,000 lines of C++.
    `trim_trace_result`, the barycentric coordinate helpers), and the
    fast marching method (`fmm_distance`; signed distance with a new
    sign rule, since geometry-central's puts vertices on the wrong side
-   of most curves).
-   *Next:* exact geodesics (MMP).
+   of most curves), and exact geodesics (`GeodesicAlgorithmExact`, MMP:
+   distance, closest sources, traced paths, log maps, and gradients at
+   any point; geometry-central's maximum distance, which never stopped
+   it, and its log map at edge sources fixed).
+   *Next:* the polyhedral geodesics within a radius
+   (`exact_polyhedral_geodesics`, small), then parameterization (BFF).
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

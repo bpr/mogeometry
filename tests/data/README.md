@@ -17,6 +17,7 @@ each with the C++ driver that wrote it:
 | `signed_heat/` | `signed_heat/reference.cpp` | `tests/test_signed_heat.mojo` |
 | `trace_geodesic/` | `trace_geodesic/reference.cpp` | `tests/test_trace_geodesic.mojo` |
 | `fast_marching/` | `fast_marching/reference.cpp` | `tests/test_fast_marching.mojo` |
+| `exact_geodesics/` | `exact_geodesics/reference.cpp` | `tests/test_exact_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -190,6 +191,20 @@ vertices on the wrong side in 20 of the 36 signed queries that run, and
 the port's signed method differs from its (see the port's doc string);
 the test checks each signed result's sides and compares the positive
 side where geometry-central's sides are right.
+
+`exact_geodesics/reference.txt` holds, for the same five meshes,
+`GeodesicAlgorithmExact` queries around the same vertex as `signed_heat`
+(and a second, deep vertex two thirds of the way through the vertices):
+from the vertex, an edge point, a face point, four sources at once, two
+vertices, and on the wavy grid a boundary vertex. Each is followed by
+the distance and closest source at every vertex (every tenth on spot),
+then, at probes (every few vertices, a point on every few edges and in
+every few faces, and the sources), the distance and closest source, the
+traced path (at every third probe), the log map, and the gradient. A log
+map is flagged `dup` where geometry-central's path ends with the source
+twice, a rounding error apart, so that its direction is that of an empty
+segment. A last query stops at two points, and only their distances are
+written.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

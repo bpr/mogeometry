@@ -38,8 +38,8 @@ and `MutationManager`; and the start of layer 4 (algorithms on fixed
 meshes): `SurfacePoint`, intrinsic mollification, `flip_to_delaunay`,
 the heat method distance, the vector heat method, direction fields,
 and the signed heat method (with `BarycentricVector`), geodesic
-tracing (`trace_geodesic`), and the fast marching method
-(`fmm_distance`).
+tracing (`trace_geodesic`), the fast marching method
+(`fmm_distance`), and exact geodesics (`GeodesicAlgorithmExact`, MMP).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -590,6 +590,26 @@ Record each decision here, with its reason, when it is made.
   loops through faces around regions on a grid, bob, and spot (every
   vertex on its side; reversed, exactly negated); a loop around a torus's
   tube; a flat torus from edge lengths.
+- Exact geodesics reference data (`tests/data/exact_geodesics/`) is,
+  per mesh, `GeodesicAlgorithmExact` from a vertex, an edge point, a face
+  point, four sources at once, and a boundary vertex: the distance and
+  closest source at vertices, edge points, and face points, traced
+  paths, log maps, and gradients; and a stop point. Distances within 64
+  roundoffs of the query's largest (observed 3.4); path points within
+  4096 (observed 843: each crossing is a line meeting an edge); log maps
+  and gradients within 64 times their conditioning (their direction is
+  a path's last or first segment's; observed 28). The port fixes
+  geometry-central where it is wrong (`exact_geodesics`' doc string):
+  its paths to an edge source sometimes end with the source twice, a
+  rounding error apart, and its log map there points along the edge
+  (the driver flags those, and the test checks only their length); its
+  maximum distance never stops the propagation. One path differs, a tie
+  on the symmetric torus (both paths checked equally long). Every path
+  the port traces is checked: consecutive points in one face, its length
+  the distance. Exact answers: Euclidean distance, straight paths, log
+  maps, and gradients on a flat grid; paths around a reflex boundary
+  corner; through a flat saddle; a cube's corners; a flat torus from
+  edge lengths; several sources; stopping at a distance or a point.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
