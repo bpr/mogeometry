@@ -116,6 +116,7 @@ from mogeometry.surface.exact_geodesics import (
 from mogeometry.surface.exact_polyhedral_geodesics import (
     vertex_geodesic_distance_within_radius,
 )
+from mogeometry.surface.marching_triangles import marching_triangles
 from mogeometry.surface.parameterize import parameterize_disk
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (

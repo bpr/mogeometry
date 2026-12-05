@@ -42,7 +42,8 @@ tracing (`trace_geodesic`), the fast marching method
 (`fmm_distance`), exact geodesics (`GeodesicAlgorithmExact`, MMP;
 `vertex_geodesic_distance_within_radius`, by unfolding), and boundary
 first flattening (`BFF`, `parameterize_bff`), and uniformization
-(`uniformize_disk`, `parameterize_disk`).
+(`uniformize_disk`, `parameterize_disk`), and marching triangles
+(`marching_triangles`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -665,6 +666,20 @@ Record each decision here, with its reason, when it is made.
   laid out as itself, the unflipped result conformal (one scale factor
   per vertex, zero on the boundary), and an `EdgeLengthGeometry` giving
   the same.
+- Marching triangles reference data (`tests/data/marching_triangles/`)
+  is `marching_triangles` on the five exact geodesics meshes for a
+  smooth function and the same quantized to quarters (so that vertices
+  and whole edges lie on the iso value), three iso values each, with the
+  functions' values; and two squares with their diagonal on the iso
+  value. Where no segment runs along an edge, the curves must be
+  geometry-central's point for point and bit for bit (every smooth
+  query). Otherwise geometry-central is wrong along such edges (the
+  module's doc string: repeated, back and forth, reversed), and the test
+  compares the segments once those mistakes are undone. Plus
+  geometry-central's three GoogleTest cases, and exact answers: the
+  iso-edge cases, a circle on a grid (closed, counterclockwise around
+  the smaller values, on the iso value), negating the function reverses
+  the curves, values that are not finite.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

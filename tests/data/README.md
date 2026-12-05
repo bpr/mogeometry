@@ -20,6 +20,7 @@ each with the C++ driver that wrote it:
 | `exact_geodesics/` | `exact_geodesics/reference.cpp` | `tests/test_exact_geodesics.mojo` |
 | `bff/` | `bff/reference.cpp` | `tests/test_boundary_first_flattening.mojo` |
 | `uniformize/` | `uniformize/reference.cpp` | `tests/test_uniformize.mojo` |
+| `marching_triangles/` | `marching_triangles/reference.cpp` | `tests/test_marching_triangles.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -234,6 +235,15 @@ without edge flips (the lengths, by edge index, and the largest change
 of each of its 50 steps, which it prints and the driver captures), and
 the errors of `uniformize_disk` with flips and of `parameterize_disk`,
 which throw "boundary" on every disk.
+
+`marching_triangles/reference.txt` holds, for the five exact geodesics
+meshes, two vertex functions (smooth, of the positions scaled to the
+bounding box; and that rounded to quarters, so that vertices and edges
+lie exactly on the iso value) and `marching_triangles` of each at three
+iso values; and two squares with values `0, -1, 0, 1` and `0, 1, 0, 2`
+(their diagonal on the iso value 0, its other vertices on opposite
+sides, then on the same side), where geometry-central returns a curve
+twice and a curve along the edge and back.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

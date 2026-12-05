@@ -62,6 +62,7 @@ from mogeometry.surface import (
     parameterize_bff_from_exterior_angles,
     parameterize_bff_from_scale_factors,
     parameterize_disk,
+    marching_triangles,
     uniformize_disk,
     IntrinsicGeometry,
     LevelSetConstraint,

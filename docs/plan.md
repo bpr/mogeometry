@@ -104,9 +104,10 @@ library is about 40,000 lines of C++.
    sign and the 1e-12 shift of its blocks fixed), and uniformization
    and disk parameterization (`uniformize_disk`, `parameterize_disk`;
    geometry-central's throw on every disk, at its flips' first boundary
-   edge).
-   *Next,* smallest and most self-contained first: marching triangles
-   (level-set curves as `SurfacePoint`s), the mesh graph algorithms
+   edge), and marching triangles (`marching_triangles`; its segments
+   along an edge on the iso value repeated, back and forth, and
+   reversed in geometry-central, fixed).
+   *Next,* smallest and most self-contained first: the mesh graph algorithms
    (`shortest_edge_path`, `vertex_dijkstra_distance_within_radius`;
    its spanning trees take the pre-2020 `Geometry<Euclidean>` API, to
    check whether they still build), surface centers (Karcher means, on
