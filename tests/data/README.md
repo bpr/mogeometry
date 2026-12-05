@@ -21,6 +21,7 @@ each with the C++ driver that wrote it:
 | `bff/` | `bff/reference.cpp` | `tests/test_boundary_first_flattening.mojo` |
 | `uniformize/` | `uniformize/reference.cpp` | `tests/test_uniformize.mojo` |
 | `marching_triangles/` | `marching_triangles/reference.cpp` | `tests/test_marching_triangles.mojo` |
+| `mesh_graph_algorithms/` | `mesh_graph_algorithms/reference.cpp` | `tests/test_mesh_graph_algorithms.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -244,6 +245,15 @@ iso values; and two squares with values `0, -1, 0, 1` and `0, 1, 0, 2`
 (their diagonal on the iso value 0, its other vertices on opposite
 sides, then on the same side), where geometry-central returns a curve
 twice and a curve along the edge and back.
+
+`mesh_graph_algorithms/reference.txt` holds, for the five exact
+geodesics meshes, `shortest_edge_path` from a deep vertex to every
+fortieth of the vertices and to itself, and
+`vertex_dijkstra_distance_within_radius` from it at 0.5, 2, and 5 mean
+edge lengths and an infinite radius; and on two triangles apart, a path
+between them (empty), a path to itself, and a ball. geometry-central's
+`minimal_spanning_tree` and `spanning_tree_between_vertices` do not
+link, so they have no data.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

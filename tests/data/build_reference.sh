@@ -51,6 +51,7 @@ declare -A SOURCES=(
     [bff]="$MESH $GEOMETRY $S/boundary_first_flattening.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/qr_solvers.cpp $GC/src/utilities/elementary_geometry.cpp"
     [uniformize]="$MESH $GEOMETRY $S/uniformize.cpp $S/parameterize.cpp $S/simple_idt.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/qr_solvers.cpp $GC/src/utilities/elementary_geometry.cpp"
     [marching_triangles]="$MESH $GEOMETRY $S/marching_triangles.cpp $S/barycentric_vector.cpp $S/surface_point.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
+    [mesh_graph_algorithms]="$MESH $GEOMETRY $S/mesh_graph_algorithms.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [manager]="$MESH $GEOMETRY $S/mutation_manager.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
 )
 mkdir -p tests/data/meshio/files

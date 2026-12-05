@@ -106,11 +106,11 @@ library is about 40,000 lines of C++.
    geometry-central's throw on every disk, at its flips' first boundary
    edge), and marching triangles (`marching_triangles`; its segments
    along an edge on the iso value repeated, back and forth, and
-   reversed in geometry-central, fixed).
-   *Next,* smallest and most self-contained first: the mesh graph algorithms
-   (`shortest_edge_path`, `vertex_dijkstra_distance_within_radius`;
-   its spanning trees take the pre-2020 `Geometry<Euclidean>` API, to
-   check whether they still build), surface centers (Karcher means, on
+   reversed in geometry-central, fixed), and the mesh graph algorithms
+   (`shortest_edge_path`, `vertex_dijkstra_distance_within_radius`, and
+   `minimal_spanning_tree` and `spanning_tree_between_vertices`, which
+   geometry-central declares but does not define).
+   *Next,* smallest and most self-contained first: surface centers (Karcher means, on
    the vector heat method), the polygon mesh heat solver (on the polygon
    operators), stripe patterns, then the ray tracer (a BVH in place of
    nanort; it also gives `SimplePolygonMesh` its outward orientation).

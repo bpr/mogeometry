@@ -42,8 +42,9 @@ tracing (`trace_geodesic`), the fast marching method
 (`fmm_distance`), exact geodesics (`GeodesicAlgorithmExact`, MMP;
 `vertex_geodesic_distance_within_radius`, by unfolding), and boundary
 first flattening (`BFF`, `parameterize_bff`), and uniformization
-(`uniformize_disk`, `parameterize_disk`), and marching triangles
-(`marching_triangles`).
+(`uniformize_disk`, `parameterize_disk`), marching triangles
+(`marching_triangles`), and the mesh graph algorithms (shortest edge
+paths, Dijkstra balls, spanning trees).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -680,6 +681,18 @@ Record each decision here, with its reason, when it is made.
   iso-edge cases, a circle on a grid (closed, counterclockwise around
   the smaller values, on the iso value), negating the function reverses
   the curves, values that are not finite.
+- Mesh graph reference data (`tests/data/mesh_graph_algorithms/`) is
+  `shortest_edge_path` from a deep vertex to every few vertices and
+  `vertex_dijkstra_distance_within_radius` at four radii on the five
+  exact geodesics meshes, and an unreachable path and a path to itself
+  on two triangles apart. Paths must be geometry-central's halfedge for
+  halfedge (or, in a tie the lengths' last bits break otherwise, as
+  long; none so far); distances within 16 roundoffs (observed 0). Its
+  spanning trees are declared but not defined, so the port's are checked
+  against exact answers: the minimal tree's weight equals Prim's, the
+  pruned tree joins the required vertices with only them as leaves.
+  Plus edge distances on a grid (`min(i, j) sqrt 2 + |i - j|`), two
+  components, and the edge lengths released after each call.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

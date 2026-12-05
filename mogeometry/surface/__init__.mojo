@@ -117,6 +117,12 @@ from mogeometry.surface.exact_polyhedral_geodesics import (
     vertex_geodesic_distance_within_radius,
 )
 from mogeometry.surface.marching_triangles import marching_triangles
+from mogeometry.surface.mesh_graph_algorithms import (
+    minimal_spanning_tree,
+    shortest_edge_path,
+    spanning_tree_between_vertices,
+    vertex_dijkstra_distance_within_radius,
+)
 from mogeometry.surface.parameterize import parameterize_disk
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
