@@ -111,10 +111,12 @@ library is about 40,000 lines of C++.
    `minimal_spanning_tree` and `spanning_tree_between_vertices`, which
    geometry-central declares but does not define), and surface centers
    (`find_center`; deterministic starts instead of geometry-central's
-   random one).
-   *Next,* smallest and most self-contained first: the polygon mesh heat
-   solver (on the polygon operators), stripe patterns, then the ray tracer (a BVH in place of
-   nanort; it also gives `SimplePolygonMesh` its outward orientation).
+   random one), and the polygon mesh heat solver
+   (`PolygonMeshHeatSolver`; on the port's polygon connection Laplacian,
+   and with its singular solves grounded).
+   *Next,* smallest and most self-contained first: stripe patterns, then
+   the ray tracer (a BVH in place of nanort; it also gives
+   `SimplePolygonMesh` its outward orientation).
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling and the transfer functions go with layer 6.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

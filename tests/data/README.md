@@ -23,6 +23,7 @@ each with the C++ driver that wrote it:
 | `marching_triangles/` | `marching_triangles/reference.cpp` | `tests/test_marching_triangles.mojo` |
 | `mesh_graph_algorithms/` | `mesh_graph_algorithms/reference.cpp` | `tests/test_mesh_graph_algorithms.mojo` |
 | `surface_centers/` | `surface_centers/reference.cpp` | `tests/test_surface_centers.mojo` |
+| `polygon_mesh_heat_solver/` | `polygon_mesh_heat_solver/reference.cpp` | `tests/test_polygon_mesh_heat_solver.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -263,6 +264,18 @@ and p = 1 by vector heat log maps, and the cluster with p = 2 by affine
 local ones: each query's nonzero weights and five runs' centers (face,
 barycentric coordinates, position), the random generator reseeded with
 0 to 4 before each, since geometry-central starts from a random vertex.
+
+`polygon_mesh_heat_solver/reference.txt` holds, for a wavy quad grid, a
+grid of rows of hexagons, triangles, and quads, a quad torus, and
+bob_small, `PolygonMeshHeatSolver`'s distance, scalar extension,
+transport (with geometry-central's tangent basis at each source, in
+which the vectors are given, and the results in 3D), and signed distance
+to closed and open vertex curves by each level-set constraint, at two
+time steps. The solver runs on `FixedGeometry`, a `VertexPositionGeometry`
+whose connection Laplacian couples every pair of a face's vertices, and
+the signed distance by a copy with grounded solves, each followed by
+geometry-central's own (`raw`, or `raw threw`); the driver's header
+says why.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

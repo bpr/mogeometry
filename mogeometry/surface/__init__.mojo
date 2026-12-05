@@ -125,6 +125,7 @@ from mogeometry.surface.mesh_graph_algorithms import (
 )
 from mogeometry.surface.parameterize import parameterize_disk
 from mogeometry.surface.surface_centers import find_center
+from mogeometry.surface.polygon_mesh_heat_solver import PolygonMeshHeatSolver
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,

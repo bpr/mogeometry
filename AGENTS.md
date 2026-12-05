@@ -45,7 +45,8 @@ first flattening (`BFF`, `parameterize_bff`), and uniformization
 (`uniformize_disk`, `parameterize_disk`), marching triangles
 (`marching_triangles`), and the mesh graph algorithms (shortest edge
 paths, Dijkstra balls, spanning trees), and surface centers
-(`find_center`).
+(`find_center`), and the polygon mesh heat solver
+(`PolygonMeshHeatSolver`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -710,6 +711,26 @@ Record each decision here, with its reason, when it is made.
   vertex, a weighted mean of two vertices, a geometric median against
   Weiszfeld's iteration in the plane (all within half an edge);
   repeated vertices as weights, determinism, and errors.
+- Polygon heat reference data (`tests/data/polygon_mesh_heat_solver/`)
+  is every query of `PolygonMeshHeatSolver` (distance, scalar
+  extension, transport, signed distance by each constraint, open and
+  closed curves) on a wavy quad grid, a mix of hexagons, quads, and
+  triangles, a quad torus, and bob_small. geometry-central's connection
+  Laplacian drops the quads' and hexagons' diagonal couplings, and its
+  `NONE` and `MULTIPLE` solves are singular (`MULTIPLE` throws on every
+  mesh), so the driver runs its solver on a geometry whose connection
+  Laplacian couples every pair, and its signed distance with grounded
+  solves; its own signed distance is recorded too, and matches where it
+  did not throw. Tolerances in roundoffs of the query's largest value
+  (the polygon operators already differ by thousands): 65536 for
+  scalars (observed 12,172) and signed distance (8,912), 262144 for
+  transport (55,920), compared in 3D since the codes' tangent bases
+  differ on polygons. Exact answers: transport parallel on a flat mixed
+  mesh, and converging to the exact transport from a sphere's pole
+  (worst 1.27, 0.60, 0.15 degrees at 8, 12, 24 rings; geometry-central's
+  is off by 150 degrees on average); signed distance to a line on a flat
+  mixed mesh exact by every constraint; level sets of `MULTIPLE`;
+  distance near Euclidean; repeated sources; two components.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

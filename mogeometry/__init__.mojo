@@ -64,6 +64,7 @@ from mogeometry.surface import (
     parameterize_disk,
     marching_triangles,
     find_center,
+    PolygonMeshHeatSolver,
     minimal_spanning_tree,
     shortest_edge_path,
     spanning_tree_between_vertices,
