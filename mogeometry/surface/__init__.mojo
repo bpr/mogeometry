@@ -139,11 +139,26 @@ from mogeometry.surface.stripe_patterns import (
     compute_stripe_pattern_polylines,
     extract_polylines_from_stripe_pattern,
 )
+from mogeometry.surface.quadric_error_simplification import (
+    Quadric,
+    quadric_error_simplify,
+)
+from mogeometry.surface.remeshing import (
+    RemeshBoundaryCondition,
+    RemeshOptions,
+    RemeshSmoothStyle,
+    adjust_edge_lengths,
+    fix_delaunay,
+    remesh,
+    smooth_by_circumcenter,
+    smooth_by_laplacian,
+)
 from mogeometry.surface.subdivide import (
     catmull_clark_subdivide,
     linear_subdivide,
     loop_subdivide,
 )
+from mogeometry.surface.surgery import CutMesh, cut_along_edges
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,

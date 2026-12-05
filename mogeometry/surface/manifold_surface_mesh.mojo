@@ -39,8 +39,9 @@ lists), so queries geometry-central answers in general (`is_manifold`,
 (geometry-central throws from `GC_SAFETY_ASSERT`, or skips the check when
 built with `NGC_SAFETY_CHECKS`). In the mutations, `connect_vertices()`,
 `insert_vertex()`, and `triangulate()` raise in a boundary loop;
-`separate_edge()` raises (as geometry-central throws) when both ends are on
-the boundary. `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
+`separate_edge()` handles an edge with both ends on the boundary, which
+geometry-central throws on as not implemented (joining two boundary loops,
+or splitting one). `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
 renumberings (`set_renumbering_history()`): geometry-central's containers
 are permuted by callbacks instead. A mutation that would outgrow
 `MESH_INDEX` raises. Not yet ported: the construction from a twin list,
@@ -55,7 +56,17 @@ one vertex of the removed face; both are right only for triangles (on
 other faces the first never returns). Here both handle any polygon, and
 agree with it on triangles. Those two also leave geometry-central's
 interior halfedge count (and `n_corners`) off by the halfedges that move
-to the boundary; here the count stays right. After `compress()`,
+to the boundary; here the count stays right. Its
+`collapse_edge_triangular` of a boundary edge whose interior halfedge
+leaves an ear collapses the triangle's third edge instead, removing its
+third vertex (not an end of the edge) and leaving the ear in that vertex's
+place, so that a caller placing the returned vertex (its `MutationManager`)
+moves the wrong one: remeshing and simplifying a flat square pulled a
+corner across it. Here the ear itself is removed, and the edge's other end
+survives. Its `validate_connectivity` bounds the gap between the faces and
+the boundary loops by the number of live loops, so it rejects a mesh with
+a deleted loop (one `separate_edge` joined into another) below the
+last; here it uses the number of loop slots. After `compress()`,
 geometry-central gives `BoundaryLoopData` the loops' renumbering backward,
 so with two or more loops their values are reversed; here each value stays
 with its loop.
@@ -2429,6 +2440,13 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         where it was: a new boundary loop if neither end is on the
         boundary, or a new copy of the boundary end if one is.
 
+        If both ends are on the boundary, each is split in two, and the
+        cut joins their boundary loops into one (if they differ) or splits
+        their loop in two (if it is the same; the surface may fall into two
+        components). The new copy of an end takes the side of its fan
+        holding the edge's halfedge leaving it: `halfedge(e)`'s side at its
+        tail, its twin's at its tip.
+
         Args:
             e: An edge not on the boundary.
 
@@ -2437,8 +2455,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             were (each interior, with an exterior twin).
 
         Raises:
-            Error: If `e` is on the boundary, both its ends are (not
-                implemented, as in geometry-central), or the mesh would outgrow
+            Error: If `e` is on the boundary, or a loop (its ends the same
+                vertex) at a boundary vertex, or the mesh would outgrow
                 `MESH_INDEX`.
         """
         if self.is_boundary(e):
@@ -2449,12 +2467,11 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var v_b = self.vertex(self.twin(he))
         var v_b_boundary = self.is_boundary(v_b)
         if v_a_boundary and v_b_boundary:
-            # geometry-central: merging boundary loops or splitting off a
-            # component is not implemented
-            raise Error(
-                "separate_edge: not implemented for an edge between two"
-                " boundary vertices"
-            )
+            if v_a == v_b:
+                raise Error(
+                    "separate_edge: the edge is a loop at a boundary vertex"
+                )
+            return self._separate_between_boundaries(he)
         # swap so that vertex(he) is the boundary one, if one is
         var swap_ab = False
         if v_b_boundary and not v_a_boundary:
@@ -2634,6 +2651,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         Args:
             e: An edge whose faces are triangles.
 
+        A boundary edge whose interior halfedge leaves an ear (a boundary
+        vertex with one triangle) removes the ear, its triangle, and its
+        other edge; the triangle's third edge becomes a boundary edge.
+
         Returns:
             The surviving vertex, or the null `Vertex()` if the collapse
             would make the mesh nonmanifold (a "pinch": the ends share a
@@ -2660,8 +2681,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             var he_a0 = self.halfedge(e)
             var edge = e
             if self.degree(self.vertex(he_a0)) == 2:
-                he_a0 = self.next(self.next(he_a0))
-                edge = self.edge(he_a0)
+                # the tail is an ear (one triangle): remove it, the tip
+                # surviving (geometry-central collapses the triangle's
+                # third edge instead, removing its third vertex)
+                return self._remove_ear(he_a0)
             # part of a 'pinch' triangle?
             if self.next(self.next(self.next(self.twin(he_a0)))) == self.twin(
                 he_a0
@@ -2790,6 +2813,131 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._delete_vertex(v_a)
         self._delete_face(f_a)
         self._delete_face(f_b)
+        return v_b
+
+    def _separate_between_boundaries(
+        mut self, he: Halfedge
+    ) raises -> SeparatedEdge:
+        """Cuts the mesh along an interior edge with both ends on the
+        boundary (geometry-central's unimplemented cases): see
+        `separate_edge`."""
+        var he_t = self.twin(he)
+        var v_a = self.vertex(he)
+        var v_b = self.vertex(he_t)
+        var same_loop = self.face(self.twin(self.halfedge(v_a))) == self.face(
+            self.twin(self.halfedge(v_b))
+        )
+        # a new loop first: growing the face storage moves the loops
+        var new_loop = Face()
+        if same_loop:
+            new_loop = self._new_boundary_loop()
+        var f_b = self.face(he_t)
+        var he_t_next = self.next(he_t)
+        var he_t_prev = self.prev_orbit_face(he_t)
+        var in_a = self.twin(self.halfedge(v_a))  # exterior, into v_a
+        var out_a = self.next(in_a)  # exterior, out of v_a
+        var in_b = self.twin(self.halfedge(v_b))
+        var out_b = self.next(in_b)
+        var loop_a = self.face(in_a)
+        var loop_b = self.face(in_b)
+        # the halfedges leaving each new copy, gathered before any change:
+        # at v_a, he and its side of the fan to the boundary; at v_b, the
+        # side of he_t (which itself goes to the other side)
+        var fan_a = List[Halfedge]()
+        var cur = he
+        while True:
+            fan_a.append(cur)
+            if cur == out_a:
+                break
+            cur = self.twin(self.prev_orbit_face(cur))
+        var fan_b = List[Halfedge]()
+        cur = he_t
+        while cur != out_b:
+            cur = self.twin(self.prev_orbit_face(cur))
+            fan_b.append(cur)
+
+        var he_n1 = self._new_edge_triple(True)
+        var he_n2 = self.twin(he_n1)
+        var v_na = self._new_vertex()
+        var v_nb = self._new_vertex()
+        self._n_interior_halfedges_count -= 1  # he_t joins the boundary
+
+        # he_n1 takes he_t's place in f_b
+        self._set_next(he_t_prev, he_n1)
+        self._set_next(he_n1, he_t_next)
+        self._set_face(he_n1, f_b)
+        self._set_halfedge(f_b, he_n1)
+        # the boundary runs in_a, he_n2, out_b ... in_b, he_t, out_a
+        self._set_next(in_a, he_n2)
+        self._set_next(he_n2, out_b)
+        self._set_next(in_b, he_t)
+        self._set_next(he_t, out_a)
+        for h in fan_a:
+            self._set_vertex(h, v_na)
+        for h in fan_b:
+            self._set_vertex(h, v_nb)
+        self._set_vertex(he_n1, v_nb)
+        self._set_vertex(he_n2, v_a)
+        self._set_halfedge(v_na, he)
+        self._set_halfedge(v_nb, he_n1)
+
+        if same_loop:
+            # two loops: loop_a keeps the one through he_n2
+            self._set_loop(he_n2, loop_a)
+            self._set_loop(he_t, new_loop)
+        else:
+            # one loop, loop_a; loop_b is deleted
+            self._set_loop(he_t, loop_a)
+            self._f_halfedge_arr[loop_b.index()] = _Index(INVALID_IND)
+            self._n_boundary_loops_count -= 1
+            self._is_compressed = False
+        _ = self._ensure_edge_has_interior_halfedge(self.edge(he))
+        _ = self._ensure_edge_has_interior_halfedge(self.edge(he_n1))
+        self._modification_tick += 1
+        return SeparatedEdge(self.halfedge(self.edge(he)), he_n1)
+
+    def _set_loop(mut self, start: Halfedge, loop: Face):
+        """Sets the face of every halfedge in `start`'s orbit to `loop`, and
+        `loop`'s halfedge to `start`."""
+        var cur = start
+        while True:
+            self._set_face(cur, loop)
+            cur = self.next(cur)
+            if cur == start:
+                break
+        self._set_halfedge(loop, start)
+
+    def _remove_ear(mut self, he_a0: Halfedge) -> Vertex:
+        """Collapses a boundary edge whose interior halfedge's tail is an
+        ear (a boundary vertex with one triangle): removes the tail, its
+        triangle, and its two edges; the triangle's third edge becomes a
+        boundary edge. Returns the tip, or `Vertex()` for a lone
+        triangle."""
+        var he_a1 = self.next(he_a0)
+        var he_a2 = self.next(he_a1)
+        if self.is_boundary(self.edge(he_a1)):
+            return Vertex()
+        var v_a = self.vertex(he_a0)
+        var v_b = self.vertex(he_a1)
+        var v_c = self.vertex(he_a2)
+        var f_a = self.face(he_a0)
+        var ext_ab = self.twin(he_a0)  # v_b -> v_a
+        var ext_ca = self.twin(he_a2)  # v_a -> v_c
+        var loop = self.face(ext_ab)
+        var before = self.prev_orbit_face(ext_ab)
+        var after = self.next(ext_ca)
+        self._set_next(before, he_a1)
+        self._set_next(he_a1, after)
+        self._set_face(he_a1, loop)
+        self._n_interior_halfedges_count -= 1
+        self._set_halfedge(loop, he_a1)
+        self._set_halfedge(v_c, self.twin(he_a1))
+        self._delete_edge_bundle(self.edge(he_a0))
+        self._delete_edge_bundle(self.edge(he_a2))
+        self._delete_vertex(v_a)
+        self._delete_face(f_a)
+        self._ensure_vertex_has_boundary_halfedge(v_b)
+        _ = self._ensure_edge_has_interior_halfedge(self.edge(he_a1))
         return v_b
 
     def remove_edge(mut self, e: Edge) raises -> Face:
@@ -3631,7 +3779,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or (
                 i >= self._n_faces_fill_count
                 and i
-                < self._n_faces_capacity_count - self._n_boundary_loops_count
+                < self._n_faces_capacity_count
+                - self._n_boundary_loops_fill_count
             )
         ):
             raise Error(msg, " - bad face reference")

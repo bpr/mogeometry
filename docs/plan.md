@@ -128,8 +128,23 @@ library is about 40,000 lines of C++.
    `loop_subdivide`; geometry-central's Catmull-Clark edge points and
    vertex rule are not Catmull and Clark's and it reads past its face
    data at a boundary, and its Loop smooths boundary vertices by the
-   interior rule and flips around its `MutationManager`: all fixed).
-   *Next:* the rest of layer 5, starting with remeshing.
+   interior rule and flips around its `MutationManager`: all fixed),
+   remeshing (`remesh`, `fix_delaunay`, the smoothing, and
+   `adjust_edge_lengths`; geometry-central's collapses ignore the
+   boundary condition, its Delaunay test is in single precision, its
+   stopping test depends on scale, and its curvature adaptation reads a
+   stale cache: all fixed), quadric error simplification
+   (`quadric_error_simplify`; geometry-central's point solve jumps toward
+   the axes where the quadric is singular, it has no boundary planes, its
+   staleness test depends on scale, and it folds faces: all fixed), and
+   surgery (`cut_along_edges`, along any set of edges: geometry-central's
+   cuts one tree inside the mesh). Two mesh fixes came with them:
+   `collapse_edge_triangular` at an ear removes the ear (geometry-central
+   removes another vertex, so its manager moves the wrong one), and
+   `separate_edge` handles an edge with both ends on the boundary.
+   *Next:* layer 5 is complete (intrinsic mollification came with layer
+   4); layer 6, intrinsic triangulations, starting with the signpost
+   triangulation.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling and the transfer functions go with layer 6.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

@@ -369,6 +369,7 @@ struct Labels(Movable):
 def test_scripts_match_geometry_central() raises:
     var n_ops = 0
     var n_states = 0
+    var n_between = 0
     for script in _scripts():
         var mesh = ManifoldSurfaceMesh(script.faces)
         var labels = Labels(mesh)
@@ -382,6 +383,30 @@ def test_scripts_match_geometry_central() raises:
                 labels.check(mesh, step, context)
             elif step.name == "label":
                 labels = Labels(mesh)
+            elif (
+                step.name == "separate"
+                and step.threw
+                and not mesh.is_boundary(Edge(step.args[0]))
+            ):
+                # geometry-central throws "not implemented" on an edge
+                # between two boundary vertices; the port separates it,
+                # checked on a copy so that the script can go on
+                n_ops += 1
+                var e = Edge(step.args[0])
+                assert_true(
+                    mesh.is_boundary(mesh.first_vertex(e))
+                    and mesh.is_boundary(mesh.second_vertex(e)),
+                    context,
+                )
+                var trial = ManifoldSurfaceMesh(copy=mesh)
+                var nv = trial.n_vertices()
+                try:
+                    _ = trial.separate_edge(e)
+                    trial.validate_connectivity()
+                except err:
+                    raise Error(String(context, ": ", err))
+                assert_equal(trial.n_vertices(), nv + 2, context)
+                n_between += 1
             else:
                 n_ops += 1
                 var threw = False
@@ -396,7 +421,15 @@ def test_scripts_match_geometry_central() raises:
                     raise Error(context + ": geometry-central threw")
                 if not threw:
                     _same(context, "results", got, step.results)
-    print("replayed", n_ops, "operations,", n_states, "states")
+    print(
+        "replayed",
+        n_ops,
+        "operations,",
+        n_states,
+        "states;",
+        n_between,
+        "separations between boundary vertices (geometry-central threw)",
+    )
     assert_true(n_ops > 9000)
 
 
@@ -713,19 +746,83 @@ def test_separate_edge_on_polygons() raises:
 def test_separate_edge_errors() raises:
     var mesh = _grid(4, 4, True)
     var boundary = Edge()
-    var between = Edge()  # interior, both ends on the boundary
     for e in mesh.edges():
         if mesh.is_boundary(e):
             boundary = e
-        elif mesh.is_boundary(mesh.first_vertex(e)) and mesh.is_boundary(
-            mesh.second_vertex(e)
-        ):
-            between = e
     with assert_raises(contains="boundary edge"):
         _ = mesh.separate_edge(boundary)
-    with assert_raises(contains="not implemented"):
-        _ = mesh.separate_edge(between)
     mesh.validate_connectivity()
+
+
+def _torus_mesh(n: Int, m: Int) raises -> ManifoldSurfaceMesh:
+    """A triangulated torus, `n` by `m` vertices."""
+    var f = List[List[Int]]()
+    for i in range(n):
+        for j in range(m):
+            var a = i * m + j
+            var b = ((i + 1) % n) * m + j
+            var c = ((i + 1) % n) * m + (j + 1) % m
+            var d = i * m + (j + 1) % m
+            f.append([a, b, c])
+            f.append([a, c, d])
+    return ManifoldSurfaceMesh(f)
+
+
+def _check_cut(
+    mesh: ManifoldSurfaceMesh,
+    v: Int,
+    e: Int,
+    loops: Int,
+    components: Int,
+    chi: Int,
+) raises:
+    mesh.validate_connectivity()
+    assert_equal(mesh.n_vertices(), v)
+    assert_equal(mesh.n_edges(), e)
+    assert_equal(mesh.n_boundary_loops(), loops)
+    assert_equal(mesh.n_connected_components(), components)
+    assert_equal(mesh.euler_characteristic(), chi)
+    assert_equal(mesh.n_interior_halfedges(), _interior_count(mesh))
+
+
+def test_separate_edge_between_boundaries() raises:
+    # Both ends on the boundary (geometry-central throws "not implemented"):
+    # each end splits in two
+
+    # one loop, the surface split: a grid's corner triangle cut off
+    var grid = _grid(4, 4, True)
+    var e = grid.connecting_edge(Vertex(2), Vertex(7))
+    var nv = grid.n_vertices()
+    var ne = grid.n_edges()
+    var cut = grid.separate_edge(e)
+    _check_cut(grid, nv + 2, ne + 1, 2, 2, 4)  # two disks (loops as faces)
+    for h in [cut.halfedge, cut.twin]:
+        assert_true(grid.is_interior(h))
+        assert_false(grid.is_interior(grid.twin(h)))
+
+    # one loop, the surface not split: a torus cut around its tube, edge
+    # by edge (the last edge joins two boundary vertices of one loop)
+    var torus = _torus_mesh(6, 5)
+    nv = torus.n_vertices()
+    ne = torus.n_edges()
+    for j in range(5):
+        _ = torus.separate_edge(
+            torus.connecting_edge(Vertex(j), Vertex((j + 1) % 5))
+        )
+    _check_cut(torus, nv + 5, ne + 5, 2, 1, 2)  # an annulus
+
+    # two loops joined: an annulus (inner ring 0..5, outer 6..11) cut
+    # along a radial edge becomes a disk
+    var f = List[List[Int]]()
+    for k in range(6):
+        var k1 = (k + 1) % 6
+        f.append([k, 6 + k, 6 + k1])
+        f.append([k, 6 + k1, k1])
+    var annulus = ManifoldSurfaceMesh(f)
+    nv = annulus.n_vertices()
+    ne = annulus.n_edges()
+    _ = annulus.separate_edge(annulus.connecting_edge(Vertex(0), Vertex(6)))
+    _check_cut(annulus, nv + 2, ne + 1, 1, 1, 2)
 
 
 def test_remove_face_along_boundary_on_quads() raises:
@@ -773,6 +870,57 @@ def test_mutation_errors() raises:
         _ = quads.remove_vertex(corner)
     quads.validate_connectivity()
     assert_true(quads.is_compressed())
+
+
+def test_collapse_at_an_ear() raises:
+    # In a 4 x 4 triangulated grid, corner 3 is an ear (one triangle, 2 3
+    # 7). Collapsing boundary edge 3 7, whose interior halfedge leaves the
+    # ear, removes the ear: 7 survives, 2 stays, and 2 7 becomes a boundary
+    # edge (geometry-central removes vertex 2 instead, leaving 3 in its
+    # place)
+    var mesh = _grid(4, 4, True)
+    var e = Edge()
+    for h in mesh.outgoing_halfedges(Vertex(3)):
+        if mesh.is_interior(h) and mesh.tip_vertex(h) == Vertex(7):
+            e = mesh.edge(h)
+    assert_true(e != Edge())
+    var nv = mesh.n_vertices()
+    var ne = mesh.n_edges()
+    var nf = mesh.n_faces()
+    var v = mesh.collapse_edge_triangular(e)
+    assert_equal(v, Vertex(7))
+    assert_true(mesh.is_dead(Vertex(3)))
+    assert_false(mesh.is_dead(Vertex(2)))
+    assert_equal(mesh.n_vertices(), nv - 1)
+    assert_equal(mesh.n_edges(), ne - 2)
+    assert_equal(mesh.n_faces(), nf - 1)
+    assert_equal(mesh.n_interior_halfedges(), _interior_count(mesh))
+    var e27 = mesh.connecting_edge(Vertex(2), Vertex(7))
+    assert_true(mesh.is_boundary(e27))
+    assert_true(mesh.is_boundary(Vertex(2)) and mesh.is_boundary(Vertex(7)))
+    assert_equal(mesh.n_boundary_loops(), 1)
+    var loop_length = 0
+    for _ in mesh.adjacent_halfedges(mesh.boundary_loop(0)):
+        loop_length += 1
+    assert_equal(loop_length, 11)
+    mesh.validate_connectivity()
+
+    # Through a manager, the survivor takes the position and the triangle's
+    # third vertex keeps its own
+    var ps = List[Vector3]()
+    for i in range(4):
+        for j in range(4):
+            ps.append(Vector3(Float64(i), Float64(j), 0))
+    var grid = _grid(4, 4, True)
+    var geom = make_manifold_surface_mesh_and_geometry(
+        grid.get_face_vertex_list(), ps
+    )
+    var e37 = geom.mesh().connecting_edge(Vertex(3), Vertex(7))
+    var mm = MutationManager()
+    var w = mm.collapse_edge(geom, e37, Vector3(0.5, 2.5, 0))
+    assert_equal(w, Vertex(7))
+    assert_true(geom.vertex_positions_mut()[Vertex(7)] == Vector3(0.5, 2.5, 0))
+    assert_true(geom.vertex_positions_mut()[Vertex(2)] == Vector3(0, 2, 0))
 
 
 def test_flip_refusals() raises:

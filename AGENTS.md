@@ -51,7 +51,9 @@ paths, Dijkstra balls, spanning trees), and surface centers
 and the ray tracer (`MeshRayTracer`, which also orients a
 `SimplePolygonMesh`'s faces outward); and the start of layer 5
 (mesh-changing algorithms): subdivision (`linear_subdivide`,
-`catmull_clark_subdivide`, `loop_subdivide`).
+`catmull_clark_subdivide`, `loop_subdivide`), remeshing (`remesh`),
+quadric error simplification (`quadric_error_simplify`), and surgery
+(`cut_along_edges`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -796,6 +798,44 @@ Record each decision here, with its reason, when it is made.
   characteristic, linear subdivision keeping the vertices and a flat
   area, an uncompressed input, the manager's policy (a split per edge, a
   flip per triangle) and constraints.
+- Remeshing reference data (`tests/data/remeshing/`) is `fix_delaunay`,
+  both smoothings under each boundary condition, `adjust_edge_lengths`,
+  and `remesh` (with curvature adaptation, fixed boundaries, Laplacian
+  smoothing) on five meshes, open and closed. geometry-central's
+  collapses ignore the boundary condition, its Delaunay test is in
+  single precision, its stopping test and its curvature adaptation are
+  wrong (`remeshing`'s doc string), so the driver records a corrected
+  copy of its code (and checks that its own smoothing and flips equal
+  the copy's bit for bit). Faces and edges must match exactly; positions
+  within 64 roundoffs of the mesh's size after one step (observed 1.1),
+  4096 after a whole remesh (observed 1.4). Exact answers: a fixed
+  boundary kept (every boundary vertex, the corners, the area), a flat
+  mesh kept flat, the Delaunay criterion after `fix_delaunay` (a regular
+  right-triangle grid not flipped), scale invariance, the target length
+  reached, curvature adaptation still refining in a second call, the
+  manager's policy and constraints.
+- Simplification reference data (`tests/data/quadric_error_simplification/`)
+  is `quadric_error_simplify` at two or three tolerances on five meshes
+  without symmetry (a symmetric mesh's mirror edges tie in exact
+  arithmetic, so roundoff orders them). geometry-central's point solve,
+  boundary, staleness test, and folds are wrong (the module's doc
+  string), so the driver records a corrected copy. Faces and edges must
+  match exactly; positions within 4096 roundoffs (each is a solve with
+  eigenvalues down to 1e-6 of the largest; observed 412). Exact answers:
+  the `Quadric` (planes, lines, points, rotated), a flat square keeping
+  its corners, plane, and area, a cube simplified to its eight corners,
+  an open boundary moving at most `sqrt(tol)`, no folds on spot, exact
+  invariance under scaling by powers of two, the manager.
+- Surgery reference data (`tests/data/surgery/`) is geometry-central's
+  own `cutAlongEdges` of twelve trees inside a grid, a torus, and
+  bob_small, compared exactly (faces, edges, loops, the interior
+  halfedges' parents). Exact answers for the cuts it cannot make: a
+  torus opened to a disk by a cut graph (the area kept through the
+  parents), a forest, a notch from the boundary, a chord splitting a
+  grid, boundary edges left alone. The two mesh fixes these needed are
+  in `tests/test_mutation.mojo`: the collapse at an ear, and
+  `separate_edge` between boundary vertices (also run where the mutation
+  scripts record geometry-central throwing, on a copy).
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

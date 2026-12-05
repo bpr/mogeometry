@@ -27,6 +27,9 @@ each with the C++ driver that wrote it:
 | `stripe_patterns/` | `stripe_patterns/reference.cpp` | `tests/test_stripe_patterns.mojo` |
 | `mesh_ray_tracer/` | `mesh_ray_tracer/reference.cpp` | `tests/test_mesh_ray_tracer.mojo` |
 | `subdivide/` | `subdivide/reference.cpp` | `tests/test_subdivide.mojo` |
+| `remeshing/` | `remeshing/reference.cpp` | `tests/test_remeshing.mojo` |
+| `quadric_error_simplification/` | `quadric_error_simplification/reference.cpp` | `tests/test_quadric_error_simplification.mojo` |
+| `surgery/` | `surgery/reference.cpp` | `tests/test_surgery.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -311,6 +314,30 @@ header lists them), since geometry-central's own are wrong there. Of
 geometry-central's own Loop subdivision, on the closed triangle meshes,
 it holds the faces; the driver checks that its positions equal the
 corrected copy's bit for bit.
+
+`remeshing/reference.txt` holds, for the wavy grid, a jittered flat
+square, a jittered torus, a spherical cap, and bob_small, each query's
+value (flips, mean movement, or whether anything changed), faces, edges,
+and positions: `fix_delaunay`, both smoothings under each boundary
+condition, `adjust_edge_lengths` three ways, and `remesh` three ways,
+from a copy of geometry-central's code with the port's corrections (the
+driver's header lists them). The driver checks that geometry-central's
+own smoothing and Delaunay flips equal the copy's bit for bit. Its
+meshes are a subclass of geometry-central's whose collapse at an ear
+removes the ear, as the port's does.
+
+`quadric_error_simplification/reference.txt` holds, for the wavy grid, a
+jittered torus, a spherical cap, bob_small, and bob_small after one Loop
+subdivision, the simplification at two or three tolerances (faces,
+edges, positions), from a corrected copy of geometry-central's code
+(likewise listed, and with the same ear collapse). The meshes have no
+symmetry: on a symmetric one (spot) mirror edges cost the same in exact
+arithmetic, so roundoff orders their collapses and the codes diverge.
+
+`surgery/reference.txt` holds geometry-central's own `cutAlongEdges` of
+trees of edges inside a grid, a torus, and bob_small (the cuts it
+handles): the cut mesh's faces, edges, number of boundary loops, and its
+interior halfedges' parents.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

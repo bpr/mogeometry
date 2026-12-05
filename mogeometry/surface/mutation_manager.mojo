@@ -15,9 +15,9 @@ and after each mutation.
 its constraints forbid (an edge that may not be split, a vertex that may
 not move, ...), and it calls a policy before and after each mutation, so
 that data the caller keeps on the mesh can follow it. geometry-central's
-Loop subdivision (`loop_subdivide`), remeshing, and simplification take
-one (the last two to be ported), so that their callers can constrain
-them and track their changes.
+Loop subdivision (`loop_subdivide`), remeshing (`remesh` and its parts),
+and simplification (`quadric_error_simplify`) take one, so that their
+callers can constrain them and track their changes.
 
 A policy is a struct conforming to `MutationPolicy`, whose methods do
 nothing unless overridden; it keeps whatever state it needs, including
