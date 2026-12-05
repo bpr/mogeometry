@@ -124,7 +124,12 @@ library is about 40,000 lines of C++.
    `SimplePolygonMesh.consistently_orient_faces` orienting outward by
    the even-odd rule, where geometry-central's random votes reverse flat
    patches and thick pipes and raise for polygons).
-   *Next:* layer 5, starting with subdivision.
+   Of layer 5: subdivision (`linear_subdivide`, `catmull_clark_subdivide`,
+   `loop_subdivide`; geometry-central's Catmull-Clark edge points and
+   vertex rule are not Catmull and Clark's and it reads past its face
+   data at a boundary, and its Loop smooths boundary vertices by the
+   interior rule and flips around its `MutationManager`: all fixed).
+   *Next:* the rest of layer 5, starting with remeshing.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling and the transfer functions go with layer 6.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

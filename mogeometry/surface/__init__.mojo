@@ -139,6 +139,11 @@ from mogeometry.surface.stripe_patterns import (
     compute_stripe_pattern_polylines,
     extract_polylines_from_stripe_pattern,
 )
+from mogeometry.surface.subdivide import (
+    catmull_clark_subdivide,
+    linear_subdivide,
+    loop_subdivide,
+)
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,

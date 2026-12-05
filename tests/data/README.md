@@ -26,6 +26,7 @@ each with the C++ driver that wrote it:
 | `polygon_mesh_heat_solver/` | `polygon_mesh_heat_solver/reference.cpp` | `tests/test_polygon_mesh_heat_solver.mojo` |
 | `stripe_patterns/` | `stripe_patterns/reference.cpp` | `tests/test_stripe_patterns.mojo` |
 | `mesh_ray_tracer/` | `mesh_ray_tracer/reference.cpp` | `tests/test_mesh_ray_tracer.mojo` |
+| `subdivide/` | `subdivide/reference.cpp` | `tests/test_subdivide.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -300,6 +301,16 @@ faces along and against their normals, with directions of length 1/4
 and 4, from beyond geometry-central's maximum distance, and aimed at
 vertices. The rays come from a seeded `std::mt19937` and are written
 out with the hits.
+
+`subdivide/reference.txt` holds, for an octahedron, the wavy grid, a
+jittered torus, bob_small, a quad cube, a disk of a pentagon, quads, and
+triangles, and a quad torus, each subdivision's faces, edges, and vertex
+positions: geometry-central's `linearSubdivide`, and copies of its
+Catmull-Clark and Loop code with the port's corrections (the driver's
+header lists them), since geometry-central's own are wrong there. Of
+geometry-central's own Loop subdivision, on the closed triangle meshes,
+it holds the faces; the driver checks that its positions equal the
+corrected copy's bit for bit.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

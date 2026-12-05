@@ -49,7 +49,9 @@ paths, Dijkstra balls, spanning trees), and surface centers
 (`PolygonMeshHeatSolver`), and stripe patterns
 (`compute_stripe_pattern`, `extract_polylines_from_stripe_pattern`),
 and the ray tracer (`MeshRayTracer`, which also orients a
-`SimplePolygonMesh`'s faces outward).
+`SimplePolygonMesh`'s faces outward); and the start of layer 5
+(mesh-changing algorithms): subdivision (`linear_subdivide`,
+`catmull_clark_subdivide`, `loop_subdivide`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -777,6 +779,23 @@ Record each decision here, with its reason, when it is made.
   cube, spot, and a thick pipe (which geometry-central turns inside
   out) from either orientation, a sphere inside another facing into the
   cavity, a deep bowl outward, a flat square and a hemisphere kept.
+- Subdivision reference data (`tests/data/subdivide/`) is linear,
+  Catmull-Clark, and Loop subdivision of seven meshes (triangles, quads,
+  mixed polygons; closed and open), with each result's faces, edges, and
+  positions. geometry-central's Catmull-Clark rules are not Catmull and
+  Clark's, its boundaries are wrong in both smoothing schemes, and its
+  Loop flips bypass the manager (`subdivide`'s doc string), so the
+  driver records copies of its code with those fixed. Faces and edges
+  must match exactly; positions within 16 roundoffs of the mesh's size
+  (observed 1.5). geometry-central's own Loop subdivision of the closed
+  meshes must give the same triangles (labeled otherwise). Exact
+  answers: the bicubic B-spline on a regular quad grid and the box
+  spline on a regular triangle grid (to 1e-14), affine invariance, a
+  disk and the annulus around it still sharing their boundary loop, a
+  straight boundary kept straight, element counts and the Euler
+  characteristic, linear subdivision keeping the vertices and a flat
+  area, an uncompressed input, the manager's policy (a split per edge, a
+  flip per triangle) and constraints.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
