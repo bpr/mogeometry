@@ -113,9 +113,12 @@ library is about 40,000 lines of C++.
    (`find_center`; deterministic starts instead of geometry-central's
    random one), and the polygon mesh heat solver
    (`PolygonMeshHeatSolver`; on the port's polygon connection Laplacian,
-   and with its singular solves grounded).
-   *Next,* smallest and most self-contained first: stripe patterns, then
-   the ray tracer (a BVH in place of nanort; it also gives
+   and with its singular solves grounded), and stripe patterns
+   (`compute_stripe_pattern`, `extract_polylines_from_stripe_pattern`;
+   its inverse iteration converged, each component solved on its own,
+   and its joining across singular faces made safe and extended to the
+   field's singularities).
+   *Next:* the ray tracer (a BVH in place of nanort; it also gives
    `SimplePolygonMesh` its outward orientation).
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling and the transfer functions go with layer 6.

@@ -46,7 +46,8 @@ first flattening (`BFF`, `parameterize_bff`), and uniformization
 (`marching_triangles`), and the mesh graph algorithms (shortest edge
 paths, Dijkstra balls, spanning trees), and surface centers
 (`find_center`), and the polygon mesh heat solver
-(`PolygonMeshHeatSolver`).
+(`PolygonMeshHeatSolver`), and stripe patterns
+(`compute_stripe_pattern`, `extract_polylines_from_stripe_pattern`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -731,6 +732,28 @@ Record each decision here, with its reason, when it is made.
   is off by 150 degrees on average); signed distance to a line on a flat
   mixed mesh exact by every constraint; level sets of `MULTIPLE`;
   distance near Euclidean; repeated sources; two components.
+- Stripe pattern reference data (`tests/data/stripe_patterns/`) is
+  `compute_stripe_pattern` of the smoothest line field (stripes six and
+  three edges apart, and varying) and of the curvature-aligned one on
+  the wavy grid, a jittered torus, bob_small, and spot, with
+  geometry-central's polylines of each pattern. The driver's pattern is
+  geometry-central's code with the port's two changes (its 20 steps of
+  inverse iteration run to convergence; the shift a multiple of the
+  mass), since geometry-central's is far from converged. The eigenvector
+  is determined up to its sign or a phase, so the values are compared
+  face by face (relative to the first corner, and the first corners'
+  offsets equal in size): within 1e-9 radians (observed 5.5e-11, spot);
+  faces where the field is singular are left out of the first check, as
+  a phase changes their values. The indices must match exactly (but in
+  those faces, where geometry-central's stripe index is arbitrary and the
+  port's 0). The polylines are the port's extraction of the reference
+  values: without joining singular faces, geometry-central's exactly
+  (points within 64 roundoffs, observed 1); with it, where
+  geometry-central's joining works (9 of 14 queries), geometry-central's
+  followed by the port's joins across the field's singularities. Exact
+  answers: plane waves on a flat cylinder (the field along the axis and
+  a helix: values exact to 1e-12), its ring-shaped stripes as polylines,
+  scale invariance, two components, polylines on spot.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

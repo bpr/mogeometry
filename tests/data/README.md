@@ -24,6 +24,7 @@ each with the C++ driver that wrote it:
 | `mesh_graph_algorithms/` | `mesh_graph_algorithms/reference.cpp` | `tests/test_mesh_graph_algorithms.mojo` |
 | `surface_centers/` | `surface_centers/reference.cpp` | `tests/test_surface_centers.mojo` |
 | `polygon_mesh_heat_solver/` | `polygon_mesh_heat_solver/reference.cpp` | `tests/test_polygon_mesh_heat_solver.mojo` |
+| `stripe_patterns/` | `stripe_patterns/reference.cpp` | `tests/test_stripe_patterns.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -276,6 +277,18 @@ whose connection Laplacian couples every pair of a face's vertices, and
 the signed distance by a copy with grounded solves, each followed by
 geometry-central's own (`raw`, or `raw threw`); the driver's header
 says why.
+
+`stripe_patterns/reference.txt` holds, for the wavy grid, a jittered
+torus, bob_small, and spot, stripe patterns of the smoothest line field
+with stripes six and three edges apart and with varying frequencies, and
+(wavy grid, bob) of the curvature-aligned field: the inputs, the value at
+every corner, the nonzero stripe and field indices, and
+geometry-central's polylines of those values, without and with joining
+across singular faces (or `unsafe` where its joining reads out of bounds,
+`crashed` where it fails an assertion: it runs in a child process). The
+pattern comes from a copy of geometry-central's code whose inverse
+iteration runs until it converges and whose shift is a multiple of the
+mass, as the port's; the driver's header says why.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
