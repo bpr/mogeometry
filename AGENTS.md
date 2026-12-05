@@ -47,7 +47,9 @@ first flattening (`BFF`, `parameterize_bff`), and uniformization
 paths, Dijkstra balls, spanning trees), and surface centers
 (`find_center`), and the polygon mesh heat solver
 (`PolygonMeshHeatSolver`), and stripe patterns
-(`compute_stripe_pattern`, `extract_polylines_from_stripe_pattern`).
+(`compute_stripe_pattern`, `extract_polylines_from_stripe_pattern`),
+and the ray tracer (`MeshRayTracer`, which also orients a
+`SimplePolygonMesh`'s faces outward).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -754,6 +756,27 @@ Record each decision here, with its reason, when it is made.
   answers: plane waves on a flat cylinder (the field along the axis and
   a helix: values exact to 1e-12), its ring-shaped stripes as polylines,
   scale invariance, two components, polylines on spot.
+- Ray tracer reference data (`tests/data/mesh_ray_tracer/`) is 500 rays
+  per mesh (a triangle, the wavy grid, a jittered torus, bob_small,
+  spot): from around the mesh in random directions, aimed at faces, from
+  faces along their normals, with directions of length 1/4 and 4, from
+  beyond geometry-central's maximum distance, and aimed exactly at
+  vertices, with geometry-central's hit for each. Hits must be in the
+  same face, the distance and the hit point within 32 roundoffs of the
+  ray's size (its origin's norm plus the mesh's diagonal; observed 5.2
+  and 4.8). geometry-central's `t` is in multiples of the direction (the
+  test scales it), and its rays end at 10 diagonals (the port's do not:
+  those hits are checked by tracing again from nearer). Aimed exactly at
+  a vertex, the faces there tie (another face is accepted if the point
+  agrees), and at a boundary or silhouette vertex either code may miss.
+  Exact answers: geometry-central's three GoogleTest cases, rays from
+  inside a closed convex mesh toward every vertex and edge midpoint all
+  hit (watertight), distances for any direction length, minimum and
+  maximum distances, ties to the smallest face, `to_surface_point`, and
+  a soup tracer equal to the geometry's. Outward orientation: a quad
+  cube, spot, and a thick pipe (which geometry-central turns inside
+  out) from either orientation, a sphere inside another facing into the
+  cavity, a deep bowl outward, a flat square and a hemisphere kept.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

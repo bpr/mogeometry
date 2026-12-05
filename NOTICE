@@ -37,3 +37,10 @@ geodesic library (https://code.google.com/p/geodesic/), under the MIT
 License above (the same text) with this notice:
 
 Copyright (C) 2008 Danil Kirsanov, MIT License
+
+mogeometry/surface/mesh_ray_tracer.mojo follows the watertight
+ray-triangle test of nanort (https://github.com/lighttransport/nanort),
+which geometry-central's ray tracer uses, under the MIT License above
+(the same text) with this notice:
+
+Copyright (c) 2015 - Present: Light Transport Entertainment Inc.

@@ -117,9 +117,14 @@ library is about 40,000 lines of C++.
    (`compute_stripe_pattern`, `extract_polylines_from_stripe_pattern`;
    its inverse iteration converged, each component solved on its own,
    and its joining across singular faces made safe and extended to the
-   field's singularities).
-   *Next:* the ray tracer (a BVH in place of nanort; it also gives
-   `SimplePolygonMesh` its outward orientation).
+   field's singularities), and the ray tracer (`MeshRayTracer`, its own
+   BVH in place of nanort, with nanort's watertight triangle test made
+   independent of multiply-add fusion; `t` a distance and no maximum,
+   where geometry-central's rays end at 10 diagonals; and
+   `SimplePolygonMesh.consistently_orient_faces` orienting outward by
+   the even-odd rule, where geometry-central's random votes reverse flat
+   patches and thick pipes and raise for polygons).
+   *Next:* layer 5, starting with subdivision.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling and the transfer functions go with layer 6.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

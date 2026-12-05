@@ -25,6 +25,7 @@ each with the C++ driver that wrote it:
 | `surface_centers/` | `surface_centers/reference.cpp` | `tests/test_surface_centers.mojo` |
 | `polygon_mesh_heat_solver/` | `polygon_mesh_heat_solver/reference.cpp` | `tests/test_polygon_mesh_heat_solver.mojo` |
 | `stripe_patterns/` | `stripe_patterns/reference.cpp` | `tests/test_stripe_patterns.mojo` |
+| `mesh_ray_tracer/` | `mesh_ray_tracer/reference.cpp` | `tests/test_mesh_ray_tracer.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -289,6 +290,16 @@ across singular faces (or `unsafe` where its joining reads out of bounds,
 pattern comes from a copy of geometry-central's code whose inverse
 iteration runs until it converges and whose shift is a multiple of the
 mass, as the port's; the driver's header says why.
+
+`mesh_ray_tracer/reference.txt` holds, for a single triangle, the wavy
+grid, a jittered torus, bob_small, and spot, 500 rays each and
+geometry-central's `MeshRayTracer` hit for each (distance, face,
+barycentric coordinates, or a miss): from points around the mesh in
+random directions, aimed at random points of faces, from points on
+faces along and against their normals, with directions of length 1/4
+and 4, from beyond geometry-central's maximum distance, and aimed at
+vertices. The rays come from a seeded `std::mt19937` and are written
+out with the hits.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

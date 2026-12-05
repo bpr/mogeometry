@@ -39,9 +39,19 @@ rounded, as C++'s `>> double` does).
   up to the C++ library).
 - `triangulate` splits the texture coordinates with the faces
   (geometry-central leaves them as they were, no longer lining up).
-- `consistently_orient_faces` does not try to make the faces point
-  outward, which needs the ray tracer of a later layer; it is
-  geometry-central's `consistently_orient_faces(false)`.
+- `consistently_orient_faces(outward_orient=True)` decides outward by
+  the even-odd rule along rays from deterministic points, and a patch's
+  faces vote only where the two sides' parities differ.
+  geometry-central's rays start from random points, and each votes for
+  the side whose ray goes farther before it hits the mesh (inward when
+  both escape). So it reverses a flat patch, and can turn a closed one
+  inside out: a thick pipe whose bore (a tenth of its outer radius) has
+  more faces than its outside, since across the bore is nearer than
+  through the wall (every run of geometry-central's turned an outward
+  pipe inward). And it builds its ray tracer from the polygons as they
+  are, so it raises for any mesh that is not all triangles. The port traces each
+  polygon's fan triangles, and casts rays from at most 256 faces of a
+  patch (geometry-central from all of them).
 - `read_mesh_from_file` returns the file type it used
   (geometry-central's overload with an output argument).
 - Not ported: reading from a C++ stream (use `from_bytes`).
@@ -57,8 +67,10 @@ var mesh = ManifoldSurfaceMesh(soup.polygons)
 
 from std.collections import Dict
 from std.hash import Hasher
+from std.math import floor, sqrt
 from std.memory import bitcast
 
+from mogeometry.surface.mesh_ray_tracer import MeshRayTracer
 from mogeometry.utilities.element import INVALID_IND
 from mogeometry.utilities.ply import read_ply
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
@@ -490,14 +502,29 @@ struct SimplePolygonMesh(Copyable, Movable):
         if self.has_parameterization():
             self.param_coordinates = params^
 
-    def consistently_orient_faces(mut self):
+    def consistently_orient_faces(mut self, outward_orient: Bool = True) raises:
         """Reverses faces so that each patch of faces joined by manifold
-        edges is consistently oriented.
+        edges is consistently oriented, and, by default, faces outward.
 
-        The patches are oriented greedily from each one's first face
-        (whose orientation is kept). A non-orientable patch is left with a
-        seam where neighbors disagree. Texture coordinates are reversed
-        with their faces.
+        The patches are oriented greedily from each one's first face. A
+        non-orientable patch is left with a seam where neighbors disagree.
+        Then, with `outward_orient`, each patch is reversed if its faces
+        point into the solid the mesh bounds: rays are cast both ways from
+        points on (up to 256 of) its faces, and a face votes for the side
+        whose ray crosses the mesh an even number of times (the outside, by
+        the even-odd rule) when the other side's crosses it an odd number;
+        the patch follows the majority. A closed patch inside another (a
+        cavity) thus faces inward, out of the solid between them. A patch
+        that gets no majority (a flat or open patch both sides of which
+        see the outside) keeps its first face's orientation. Texture
+        coordinates are reversed with their faces.
+
+        Args:
+            outward_orient: Whether to orient the patches outward.
+
+        Raises:
+            Error: With `outward_orient`, if a vertex index is out of range
+                or a vertex a face uses is not finite.
         """
         # each face side: its edge's vertices in order, its face, and its
         # place in the face
@@ -550,11 +577,14 @@ struct SimplePolygonMesh(Copyable, Movable):
             i = j
         # breadth first over each patch, flipping as needed
         var processed = List[Bool](length=len(self.polygons), fill=False)
+        var patch = List[Int](length=len(self.polygons), fill=0)
+        var n_patches = 0
         var queue_face = List[Int]()
         var queue_flip = List[Bool]()
         for first in range(len(self.polygons)):
             if processed[first]:
                 continue
+            n_patches += 1
             queue_face.clear()
             queue_flip.clear()
             queue_face.append(first)
@@ -567,6 +597,7 @@ struct SimplePolygonMesh(Copyable, Movable):
                 if processed[f]:
                     continue
                 processed[f] = True
+                patch[f] = n_patches - 1
                 if flip:
                     self.polygons[f].reverse()
                     if self.has_parameterization():
@@ -577,6 +608,14 @@ struct SimplePolygonMesh(Copyable, Movable):
                         continue
                     queue_face.append(g)
                     queue_flip.append(same[k] == flip)
+        if not outward_orient:
+            return
+        var votes = _outward_votes(self, patch, n_patches)
+        for f in range(len(self.polygons)):
+            if votes[patch[f]] < 0:
+                self.polygons[f].reverse()
+                if self.has_parameterization():
+                    self.param_coordinates[f].reverse()
 
     def read_mesh_from_file(
         mut self, filename: String, type: MeshFileType = MeshFileType.DETECT
@@ -1020,6 +1059,90 @@ def _binary_vector(mut r: ByteReader) raises -> Vector3:
     var y = Float64(r.binary[DType.float32]())
     var z = Float64(r.binary[DType.float32]())
     return Vector3(x, y, z)
+
+
+comptime _SAMPLED_FACES = 256
+"""How many faces of a patch `consistently_orient_faces` casts rays from,
+at most."""
+comptime _RAYS_PER_FACE = 4
+"""How many points of each such face it casts rays from (geometry-central's
+number)."""
+
+
+def _outward_votes(
+    mesh: SimplePolygonMesh, patch: List[Int], n_patches: Int
+) raises -> List[Int]:
+    """Returns each patch's votes for facing outward as it is (positive) or
+    reversed (negative), by the even-odd rule along rays cast both ways from
+    points on its faces (`consistently_orient_faces`).
+
+    The points are a low-discrepancy sequence (Roberts' R2) over each face's
+    fan triangles, so the result is deterministic; the rays go along the
+    polygon's area vector. A point whose rays cross a triangle exactly on
+    an edge or vertex does not vote.
+    """
+    ref polygons = mesh.polygons
+    ref coords = mesh.vertex_coordinates
+    var vertices = List[Int]()
+    var faces = List[Int]()
+    for f in range(len(polygons)):
+        ref poly = polygons[f]
+        for i in range(2, len(poly)):
+            vertices.append(poly[0])
+            vertices.append(poly[i - 1])
+            vertices.append(poly[i])
+            faces.append(f)
+    var tracer = MeshRayTracer(List[Vector3](copy=coords), vertices^, faces^)
+    var votes = List[Int](length=n_patches, fill=0)
+    var size = List[Int](length=n_patches, fill=0)
+    for f in range(len(polygons)):
+        size[patch[f]] += 1
+    var seen = List[Int](length=n_patches, fill=0)
+    var sample = 0
+    for f in range(len(polygons)):
+        var p = patch[f]
+        var stride = (size[p] + _SAMPLED_FACES - 1) // _SAMPLED_FACES
+        seen[p] += 1
+        if (seen[p] - 1) % stride != 0:
+            continue
+        ref poly = polygons[f]
+        var d = len(poly)
+        if d < 3:
+            continue
+        var p0 = coords[poly[0]]
+        var normal = Vector3.zero()
+        for i in range(2, d):
+            normal += (coords[poly[i - 1]] - p0).cross(coords[poly[i]] - p0)
+        if normal == Vector3.zero():
+            continue
+        for s in range(_RAYS_PER_FACE):
+            var j = 2 + s % (d - 2)
+            var p1 = coords[poly[j - 1]]
+            var p2 = coords[poly[j]]
+            # a fan triangle turned against the polygon (at a reflex
+            # corner) gives no points
+            if (p1 - p0).cross(p2 - p0).dot(normal) <= 0.0:
+                continue
+            var n = Float64(sample)
+            sample += 1
+            var r1 = 0.5 + n * 0.7548776662466927
+            var r2 = 0.5 + n * 0.5698402909980532
+            r1 -= floor(r1)
+            r2 -= floor(r2)
+            var root = (
+                (1.0 - sqrt(r1)) * p0
+                + (sqrt(r1) * (1.0 - r2)) * p1
+                + (sqrt(r1) * r2) * p2
+            )
+            var up = tracer._count_crossings(root, normal, f)
+            var down = tracer._count_crossings(root, -normal, f)
+            if up.ambiguous or down.ambiguous:
+                continue
+            if up.count % 2 == 0 and down.count % 2 == 1:
+                votes[p] += 1
+            elif up.count % 2 == 1 and down.count % 2 == 0:
+                votes[p] -= 1
+    return votes^
 
 
 def _orient(mesh: SimplePolygonMesh, mut face: List[Int], normal: Vector3):

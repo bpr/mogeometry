@@ -299,7 +299,7 @@ def test_clean_ups_match_geometry_central() raises:
         elif op == "triangulate":
             m.triangulate()
         elif op == "consistently_orient_faces":
-            m.consistently_orient_faces()
+            m.consistently_orient_faces(outward_orient=False)
         else:
             raise Error("unknown op " + op)
         check_simple(String(op, " on ", w[1]), m, w, 3)

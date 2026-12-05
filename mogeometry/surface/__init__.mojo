@@ -117,6 +117,11 @@ from mogeometry.surface.exact_polyhedral_geodesics import (
     vertex_geodesic_distance_within_radius,
 )
 from mogeometry.surface.marching_triangles import marching_triangles
+from mogeometry.surface.mesh_ray_tracer import (
+    MeshRayTracer,
+    RayHitResult,
+    to_surface_point,
+)
 from mogeometry.surface.mesh_graph_algorithms import (
     minimal_spanning_tree,
     shortest_edge_path,
