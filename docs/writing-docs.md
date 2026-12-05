@@ -23,13 +23,13 @@ alias, function, and method (dunders included) needs one.
   parameters; `SCREAMING_SNAKE_CASE` for module-level `comptime` values
   (`GEODESIC_INF`), `snake_case` for local ones. Private names start
   with `_`.
-- No camelCase anywhere in the library or its tests: code, doc strings,
-  comments, and messages. geometry-central's names are written in their
-  `snake_case` form (`vertex_geodesic_distance_within_radius`, not
-  `vertexGeodesicDistanceWithinRadius`), which for most functions is the
-  port's own name; its file names stay as they are (`exact_geodesics.h`).
-  Only the C++ reference drivers in `tests/data/` use geometry-central's
-  names, since they call its API.
+- No camelCase anywhere in the library, its tests, its drivers written
+  in Mojo, or the docs: code, doc strings, comments, and messages.
+  geometry-central's camel-case names are written in their `snake_case`
+  form (`vertex_geodesic_distance_within_radius`), which for most
+  functions is the port's own name; its file names stay as they are
+  (`exact_geodesics.h`). Only the C++ reference drivers in `tests/data/`
+  use geometry-central's names as they are, since they call its API.
 - Descriptive parameter names, not single letters: `[origin: ImmOrigin]`,
   `[quantity: Int]`, `[ElementType: Copyable]`. Type parameters come
   before value parameters.

@@ -1,4 +1,5 @@
-"""Reference DEC operators from MojoDEC, for tests/test_geometry.mojo.
+"""Writes MojoDEC's DEC operators on the geometry meshes, as reference data
+for tests/test_geometry.mojo.
 
 MojoDEC (a sibling checkout at ../MojoDEC) builds a `SimplicialComplex`
 from each triangle mesh of tests/data/geometry/reference.txt (the ones
@@ -40,14 +41,18 @@ from molina.sparse import CSRMatrix
 
 
 def _bits(x: Float64) -> String:
+    """Returns the bit pattern of `x` as a decimal integer."""
     return String(Int(bitcast[DType.int64](x)))
 
 
 def _float(word: StringSlice) raises -> Float64:
+    """Returns the double whose bit pattern is the decimal integer `word`."""
     return bitcast[DType.float64](Int64(atol(word)))
 
 
 def _matrix(name: String, a: CSRMatrix) -> String:
+    """Returns a matrix record: its name, its number of stored entries, and
+    each entry's row, column, and value."""
     var out = String(name, " ", a.nnz())
     for r in range(a.nrows):
         for p in range(a.indptr[r], a.indptr[r + 1]):
@@ -58,6 +63,8 @@ def _matrix(name: String, a: CSRMatrix) -> String:
 def _export(
     name: String, faces: List[List[Int]], positions: List[Float64]
 ) raises -> String:
+    """Returns one mesh's record: its simplices, Hodge stars, `d0`, `d1`,
+    and Laplacian, from MojoDEC's `SimplicialComplex`."""
     var nv = len(positions) // 3
     var vertices = real_array(nv, 3)
     for i in range(len(positions)):
@@ -84,13 +91,15 @@ def _export(
         out += "\n"
     out += _matrix("d0", sc[0].d) + "\n"
     out += _matrix("d1", sc[1].d) + "\n"
-    var d0 = sc[0].d.copy()
+    var d0 = CSRMatrix(copy=sc[0].d)
     var lap = d0.transpose() @ (CSRMatrix.diag(sc[1].star.values) @ d0)
     out += _matrix("laplacian", lap) + "\nend\n"
     return out
 
 
 def main() raises:
+    """Exports each unmutated triangle mesh of the reference file named by
+    the first argument to the file named by the second."""
     var args = argv()
     var text: String
     with open(String(args[1]), "r") as f:

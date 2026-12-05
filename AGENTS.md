@@ -228,8 +228,9 @@ Record each decision here, with its reason, when it is made.
     mesh is moved.
   The cost is wordier navigation (`mesh.vertex(mesh.twin(h))`), eased
   by iterators and by the mesh's compound queries (geometry-central's
-  `tipVertex`, `degree`, `isBoundary` become `mesh.tip_vertex(h)`,
-  `mesh.degree(v)`, `mesh.is_boundary(v)`). An index alone cannot tell
+  handle methods `h.tip_vertex()`, `v.degree()`, `v.is_boundary()`
+  become `mesh.tip_vertex(h)`, `mesh.degree(v)`, `mesh.is_boundary(v)`).
+  An index alone cannot tell
   which mesh it came from; the next two items are how that is checked.
 - **Compile-time branding was tried and rejected.** A handle can carry
   its mesh's origin as a zero-size parameter (`Halfedge[o: ImmOrigin]`,
@@ -277,7 +278,7 @@ Record each decision here, with its reason, when it is made.
 - **The manifold mesh only, for now.** The mesh is geometry-central's
   `ManifoldSurfaceMesh`: implicit twins (`twin(h) = h ^ 1`,
   `edge(h) = h / 2`), no sibling arrays, no runtime twin flag (its
-  general `SurfaceMesh` branches on `useImplicitTwinFlag` in every
+  general `SurfaceMesh` branches on `use_implicit_twin_flag` in every
   `twin`). Most of the course's algorithms need no more. Algorithms
   navigate only through mesh methods, so a general mesh can be added
   later as a second type with the same methods.
@@ -349,7 +350,7 @@ Record each decision here, with its reason, when it is made.
 - **Complex operators are real matrices of twice the size.** The
   connection Laplacians and the direction fields' and vector heat
   method's systems, complex in geometry-central, are real
-  `CSRMatrix`es in the layout of its `complexToReal`: `a + ib` at
+  `CSRMatrix`es in the layout of its `complex_to_real`: `a + ib` at
   `(i, j)` is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1`,
   columns `2j, 2j + 1`; a complex vector is `(re0, im0, re1, ...)`
   (`ComplexTriplets`, `complex_to_real`, `real_to_complex`,
@@ -441,7 +442,7 @@ Record each decision here, with its reason, when it is made.
   guide, as `docs/writing-docs.md` restates them for this project:
   `snake_case` names and no camelCase anywhere in Mojo code, doc
   strings, comments, or messages (geometry-central's names are written
-  `snake_case` too: its `getDistance` is `get_distance`); `Some[Trait]`
+  `snake_case` too, its `get_distance` for example); `Some[Trait]`
   for a type parameter inferred once, descriptive parameter names
   otherwise; copies through the copy initializer
   (`List[Int](copy=values)`); banner sections in large structs;

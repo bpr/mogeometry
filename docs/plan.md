@@ -13,9 +13,9 @@ library is about 40,000 lines of C++.
    `DisjointSets`, k-nearest neighbors (geometry-central wraps nanoflann;
    a kd-tree in Mojo).
    *Done:* `Vector2`, `Vector3`, `elementary_geometry` except
-   `triTriIntersection` (744 lines, `tri_tri_intersect.cpp`; no users
+   `tri_tri_intersection` (744 lines, `tri_tri_intersect.cpp`; no users
    before layer 5), and `utilities.h`'s `PI`, `clamp`,
-   `regularizeAngle`. *Deferred until a user needs them:* `Quaternion`,
+   `regularize_angle`. *Deferred until a user needs them:* `Quaternion`,
    `UnitVector3`, `DisjointSets`, the random-number helpers, and k-nearest
    neighbors (point clouds, layer 7; MojoDEC's `KDTree`,
    `mojodec.core.kd_tree`, may serve, after a check of its speed against
@@ -23,16 +23,16 @@ library is about 40,000 lines of C++.
 2. **Surface mesh** (`surface/surface_mesh`, `manifold_surface_mesh`,
    `halfedge_element_types`, `surface_mesh_factories`, `meshio`):
    the halfedge arrays, element handles and their navigation,
-   iteration (`vertices()`, `outgoingHalfedges()`, ...), the data
+   iteration (`vertices()`, `outgoing_halfedges()`, ...), the data
    containers (`MeshData<E, T>`: `VertexData`, `FaceData`, ...),
    construction from a polygon soup, `SimplePolygonMesh`, OBJ/PLY/OFF/STL
-   input and output, then the mutations (`flip`, `splitEdge`,
-   `collapseEdge`, `insertVertex`, ...) and `MutationManager`.
+   input and output, then the mutations (`flip`, `split_edge`,
+   `collapse_edge`, `insert_vertex`, ...) and `MutationManager`.
    *Done:* `ManifoldSurfaceMesh` from face lists (exactly
    geometry-central's element numbering), the handles with debug mesh
    tags, navigation, element ranges and navigation iterators, the
    whole-mesh queries (counts, Euler characteristic, genus, components,
-   index maps, `validateConnectivity`), `MeshData` and its `sync`, the
+   index maps, `validate_connectivity`), `MeshData` and its `sync`, the
    mutations (all of `ManifoldSurfaceMesh`'s, plus `flip`) and
    `compress()` with its renumbering log, and mesh files:
    `SimplePolygonMesh` (OBJ, PLY, STL, OFF in, OBJ out, and its
@@ -59,7 +59,7 @@ library is about 40,000 lines of C++.
    SIMD layout (Performance experiments); and on molina, the cotan
    Laplacian and the vertex (lumped, Galerkin) and face mass matrices,
    entry for entry geometry-central's (molina's `from_coo` sums
-   duplicates in insertion order, as Eigen's `setFromTriplets` does);
+   duplicates in insertion order, as Eigen's construction from triplets does);
    the DEC operators (`d0`, `d1`, the Hodge stars and their inverses),
    also checked against MojoDEC's; the vertex and face connection
    Laplacians in real form (Complex operators, below), and the
@@ -105,7 +105,16 @@ library is about 40,000 lines of C++.
    and disk parameterization (`uniformize_disk`, `parameterize_disk`;
    geometry-central's throw on every disk, at its flips' first boundary
    edge).
-   *Next:* the rest of layer 4.
+   *Next,* smallest and most self-contained first: marching triangles
+   (level-set curves as `SurfacePoint`s), the mesh graph algorithms
+   (`shortest_edge_path`, `vertex_dijkstra_distance_within_radius`;
+   its spanning trees take the pre-2020 `Geometry<Euclidean>` API, to
+   check whether they still build), surface centers (Karcher means, on
+   the vector heat method), the polygon mesh heat solver (on the polygon
+   operators), stripe patterns, then the ray tracer (a BVH in place of
+   nanort; it also gives `SimplePolygonMesh` its outward orientation).
+   The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
+   sampling and the transfer functions go with layer 6.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer
@@ -122,7 +131,7 @@ call molina's `CSRMatrix`, `SparseLDLT`/`SparseCholesky`, `cg`,
 builds the connection Laplacians, and solves the direction fields and
 the vector heat method, with `std::complex<double>` matrices. Here they
 are real `CSRMatrix`es of twice the size, in the layout of
-geometry-central's own `complexToReal`: an entry `a + ib` at `(i, j)`
+geometry-central's own `complex_to_real`: an entry `a + ib` at `(i, j)`
 is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1` and columns
 `2j, 2j + 1`, and a complex vector is `(re0, im0, re1, im1, ...)`.
 
@@ -141,11 +150,11 @@ is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1` and columns
 - `ComplexTriplets` (`mogeometry/utilities/linear_algebra_utilities`)
   collects complex triplets as geometry-central does and builds the
   real matrix; each complex triplet becomes four real ones, summed in
-  insertion order, so every entry matches `complexToReal` of
+  insertion order, so every entry matches `complex_to_real` of
   geometry-central's matrix. `complex_to_real` and `real_to_complex`
   convert vectors (`List[Vector2]`, as geometry-central uses `Vector2`
   for complex numbers).
-- The reference data stores `complexToReal` of each complex matrix, so
+- The reference data stores `complex_to_real` of each complex matrix, so
   the tests compare real matrices as for the other operators.
 - The signed heat method builds its own real matrices in another layout
   (all real parts, then all imaginary ones); it keeps that layout.
@@ -242,7 +251,7 @@ measure and where; the result and the decision go in AGENTS.md
   40% faster on a 1M-face mesh in grid order, 5 to 20% on face and
   edge kernels.
 - **Cached geometry.** geometry-central computes quantities on demand
-  (`requireEdgeLengths()`, then `geometry.edgeLengths`) and keeps them
+  (`require_edge_lengths()`, then `geometry.edge_lengths`) and keeps them
   until `unrequire`. MojoDEC caches nothing; here the cache is the
   library's API, so port it, with the dependency graph between
   quantities explicit. *Decided: the geometry owns its mesh; generic

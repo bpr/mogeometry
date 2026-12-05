@@ -117,8 +117,8 @@ gives the layout.
 
 `distance/reference.txt` holds, for each mesh (two generated, written
 as faces and positions; bob_small and spot, read by the test from
-`tests/meshes/`), the edge lengths after `mollifyIntrinsic` with two
-factors, the result of `flipToDelaunay` in both flip types on a copy
+`tests/meshes/`), the edge lengths after `mollify_intrinsic` with two
+factors, the result of `flip_to_delaunay` in both flip types on a copy
 (the flip count, the faces after, the lengths after, or `threw`: it
 throws on any mesh with boundary), and heat method distances (`case`:
 the time coefficient, the robust flag, and the sources, as vertices,
@@ -130,8 +130,8 @@ driver's header gives the layout.
 wavy grid, the jittered torus, and a 13 x 7 torus of revolution, which
 is Delaunay, so the vector heat operator is factored as definite; and
 bob_small and spot), whether it is Delaunay, then `VectorHeatMethodSolver`
-queries at two time steps: `extendScalar` and `transportTangentVectors`
-from vertices, edge points, and face points, and `computeLogMap` by each
+queries at two time steps: `extend_scalar` and `transport_tangent_vectors`
+from vertices, edge points, and face points, and `compute_log_map` by each
 strategy, each followed by the scalars or vectors at every vertex (every
 tenth on spot). The regular torus has odd sizes because on an even one
 a vertex sits exactly opposite the source, where the log map's radial
@@ -147,13 +147,13 @@ The smoothest fields are not geometry-central's functions' output:
 their 50 steps of inverse iteration from a random start are far from
 converged on most of these meshes, so the driver runs the same
 iteration (geometry-central's energies, copied, and its
-`smallestEigenvectorSquare`) for 4000 steps. On the regular torus the
+`smallest_eigenvector_square`) for 4000 steps. On the regular torus the
 smallest eigenvalue of the face energy for 4 directions is double, so
 that field is not determined and the test skips it.
 
 `signed_heat/reference.txt` holds, for the same five meshes, 22
-`SignedHeatSolver::computeDistance` queries run in order on one solver
-(the last two after `setDiffusionTimeCoefficient(0.5)`), around a vertex
+`SignedHeatSolver.compute_distance` queries run in order on one solver
+(the last two after `set_diffusion_time_coefficient(0.5)`), around a vertex
 whose neighbors are all interior: the ring of its neighbors as a signed
 curve (under each level-set constraint, a soft constraint, and with the
 normals preserved), a loop through its spokes' midpoints and the faces
@@ -167,14 +167,14 @@ queries whose level-set system is singular in exact arithmetic and came
 out exactly singular (three on the regular torus, one on bob_small).
 
 `trace_geodesic/reference.txt` holds, for the same five meshes, the
-result of `traceGeodesic` (end point, hit-boundary flag, length, ending
+result of `trace_geodesic` (end point, hit-boundary flag, length, ending
 direction, and for some the path) from three vertices (on the wavy grid
 one is a boundary corner), two edge points (one on a boundary edge), and
 two face points, in eight directions at half an edge, 3 edges, and 15
-edges (the mean length); a few long traces with `maxIters` 3 or every
+edges (the mean length); a few long traces with `max_iters` 3 or every
 fifth edge a barrier; three barycentric-form traces; and a trace along
 each edge out of one vertex, its path trimmed at the tip by
-`trimTraceResult`. From the boundary edge, traces pointing out of the
+`trim_trace_result`. From the boundary edge, traces pointing out of the
 mesh end where they start, and geometry-central's length there is an
 uninitialized value.
 
@@ -211,7 +211,7 @@ written.
 
 `exact_polyhedral_geodesics/reference.txt` holds, for the same five
 meshes and the wavy grid scaled by 1e-3 and by 1e6,
-`vertexGeodesicDistanceWithinRadius` from the same two deep vertices
+`vertex_geodesic_distance_within_radius` from the same two deep vertices
 (and a boundary vertex where there is a boundary) at radii of 0.7, 1.5,
 3, and 5 mean edge lengths: the vertices within the radius and their
 distances. Its line-side tolerance is not scale invariant: on the grid
@@ -226,13 +226,13 @@ Neumann-to-Dirichlet maps on those inputs. Since geometry-central's BFF
 shifts its blocks by 1e-12 and its Dirichlet-to-Neumann map takes `u`
 with the wrong sign, these come from `Unshifted`, a subclass in the
 driver that rebuilds the blocks without the shift, with `-u` passed to
-`dirichletToNeumann`; the `_as_is` queries are geometry-central
+`dirichlet_to_neumann`; the `_as_is` queries are geometry-central
 unchanged.
 
-`uniformize/reference.txt` holds, for the BFF disks, `uniformizeDisk`
+`uniformize/reference.txt` holds, for the BFF disks, `uniformize_disk`
 without edge flips (the lengths, by edge index, and the largest change
 of each of its 50 steps, which it prints and the driver captures), and
-the errors of `uniformizeDisk` with flips and of `parameterizeDisk`,
+the errors of `uniformize_disk` with flips and of `parameterize_disk`,
 which throw "boundary" on every disk.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
