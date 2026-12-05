@@ -44,7 +44,8 @@ tracing (`trace_geodesic`), the fast marching method
 first flattening (`BFF`, `parameterize_bff`), and uniformization
 (`uniformize_disk`, `parameterize_disk`), marching triangles
 (`marching_triangles`), and the mesh graph algorithms (shortest edge
-paths, Dijkstra balls, spanning trees).
+paths, Dijkstra balls, spanning trees), and surface centers
+(`find_center`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -693,6 +694,22 @@ Record each decision here, with its reason, when it is made.
   pruned tree joins the required vertices with only them as leaves.
   Plus edge distances on a grid (`min(i, j) sqrt 2 + |i - j|`), two
   components, and the edge lengths released after each call.
+- Surface centers reference data (`tests/data/surface_centers/`) is
+  `find_center` on the five exact geodesics meshes: the mean (p = 2)
+  and median (p = 1) of a cluster, a smooth bump of weights, and two
+  clusters apart, by vector heat log maps, and a cluster's mean by
+  affine log maps. geometry-central starts from a random vertex, so the
+  driver reseeds its generator and records five runs per query; they
+  land up to 2 apart on a torus 2.8 across. The port starts
+  deterministically (the module's doc string), so the test compares
+  quality: the port's sum, measured with the port's log maps, must not
+  exceed the best of the five runs' by more than the stopping rule
+  allows (the total weight times the mean edge length, or its square
+  for p = 2; observed 0.75 of that, and better than all five runs in 16
+  of 35 queries). Exact answers on a flat grid: points symmetric about a
+  vertex, a weighted mean of two vertices, a geometric median against
+  Weiszfeld's iteration in the plane (all within half an edge);
+  repeated vertices as weights, determinism, and errors.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

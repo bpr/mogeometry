@@ -109,10 +109,11 @@ library is about 40,000 lines of C++.
    reversed in geometry-central, fixed), and the mesh graph algorithms
    (`shortest_edge_path`, `vertex_dijkstra_distance_within_radius`, and
    `minimal_spanning_tree` and `spanning_tree_between_vertices`, which
-   geometry-central declares but does not define).
-   *Next,* smallest and most self-contained first: surface centers (Karcher means, on
-   the vector heat method), the polygon mesh heat solver (on the polygon
-   operators), stripe patterns, then the ray tracer (a BVH in place of
+   geometry-central declares but does not define), and surface centers
+   (`find_center`; deterministic starts instead of geometry-central's
+   random one).
+   *Next,* smallest and most self-contained first: the polygon mesh heat
+   solver (on the polygon operators), stripe patterns, then the ray tracer (a BVH in place of
    nanort; it also gives `SimplePolygonMesh` its outward orientation).
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling and the transfer functions go with layer 6.

@@ -63,6 +63,7 @@ from mogeometry.surface import (
     parameterize_bff_from_scale_factors,
     parameterize_disk,
     marching_triangles,
+    find_center,
     minimal_spanning_tree,
     shortest_edge_path,
     spanning_tree_between_vertices,

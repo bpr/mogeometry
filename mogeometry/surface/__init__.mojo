@@ -124,6 +124,7 @@ from mogeometry.surface.mesh_graph_algorithms import (
     vertex_dijkstra_distance_within_radius,
 )
 from mogeometry.surface.parameterize import parameterize_disk
+from mogeometry.surface.surface_centers import find_center
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,

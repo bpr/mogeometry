@@ -22,6 +22,7 @@ each with the C++ driver that wrote it:
 | `uniformize/` | `uniformize/reference.cpp` | `tests/test_uniformize.mojo` |
 | `marching_triangles/` | `marching_triangles/reference.cpp` | `tests/test_marching_triangles.mojo` |
 | `mesh_graph_algorithms/` | `mesh_graph_algorithms/reference.cpp` | `tests/test_mesh_graph_algorithms.mojo` |
+| `surface_centers/` | `surface_centers/reference.cpp` | `tests/test_surface_centers.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -254,6 +255,14 @@ edge lengths and an infinite radius; and on two triangles apart, a path
 between them (empty), a path to itself, and a ball. geometry-central's
 `minimal_spanning_tree` and `spanning_tree_between_vertices` do not
 link, so they have no data.
+
+`surface_centers/reference.txt` holds, for the five exact geodesics
+meshes, `find_center` of a cluster (a vertex's two rings), a Gaussian
+bump of weights, and two clusters of weights 2 and 1 apart, with p = 2
+and p = 1 by vector heat log maps, and the cluster with p = 2 by affine
+local ones: each query's nonzero weights and five runs' centers (face,
+barycentric coordinates, position), the random generator reseeded with
+0 to 4 before each, since geometry-central starts from a random vertex.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
