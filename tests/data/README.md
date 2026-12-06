@@ -33,6 +33,7 @@ each with the C++ driver that wrote it:
 | `signpost_intrinsic_triangulation/` | `signpost_intrinsic_triangulation/reference.cpp` | `tests/test_signpost_intrinsic_triangulation.mojo` |
 | `integer_coordinates_intrinsic_triangulation/` | `integer_coordinates_intrinsic_triangulation/reference.cpp` | `tests/test_integer_coordinates_intrinsic_triangulation.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
+| `point_cloud/` | `point_cloud/reference.cpp` | `tests/test_point_cloud.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -62,7 +63,9 @@ then `bitcast[DType.float64]`). Booleans are the doubles 0 and 1. The
 driver's `l.i(...)` and `l.o(...)` calls list each name's inputs and
 outputs in order.
 Inputs are random, from a fixed seed, and filtered to be well-conditioned
-(see the driver), so the tests can use tight tolerances.
+(see the driver), so the tests can use tight tolerances. The `mt19937`,
+`uniform_real`, `random_index`, and `discrete` cases are the draws of
+`std::mt19937` and libstdc++'s distributions from given seeds.
 
 `surface/reference.txt` holds whole meshes, all integers: for each, its
 face list and the arrays geometry-central's `ManifoldSurfaceMesh` built
@@ -404,6 +407,19 @@ and vertex positions. It comes from a copy of geometry-central's
 `ConvexEmbedder` with the port's corrections (`fixed_embed_convex.h`,
 listed in the driver's header), on geometry-central's own integer
 coordinates triangulation.
+
+`point_cloud/reference.txt` holds four point clouds (`cloud`: positions,
+neighbors, geometry-central's normals, and, on a geometry given those
+normals signed so the largest component is positive, the tangent bases,
+coordinates and transport of every third point, the local triangulations
+with and without the degeneracy heuristic, every third row of the
+Laplacian, connection Laplacian, and gradient, and `PointCloudHeatSolver`
+queries, each followed by its result); the tufted Laplacian of four
+triangle soups (`soup`); a seeded copy of `uniformlySamplePointsOnSurface`
+(`sample`); and a corrected, seeded copy of `PoissonDiskSampler`
+(`poisson`). Signed distance comes from a copy of `computeSignedDistance`
+with the port's fixes. The driver's header gives the layout and the
+fixes.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

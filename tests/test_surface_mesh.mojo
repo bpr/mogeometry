@@ -18,6 +18,7 @@ from std.testing import (
 from mogeometry import (
     INVALID_IND,
     MESH_CHECKS,
+    FaceSide,
     BoundaryLoop,
     BoundaryLoopData,
     Corner,
@@ -747,6 +748,93 @@ def test_disjoint_sets() raises:
     marked.unmark(1)
     assert_false(marked.is_marked(2))
     assert_false(marked.is_marked(4))
+
+
+def _twin_list(faces: List[List[Int]]) -> List[List[FaceSide]]:
+    """The gluing a face list implies: each side to the side with its ends
+    reversed, or none."""
+    var out = List[List[FaceSide]]()
+    for f in range(len(faces)):
+        var row = List[FaceSide]()
+        var d = len(faces[f])
+        for k in range(d):
+            var a = faces[f][k]
+            var b = faces[f][(k + 1) % d]
+            var t = FaceSide()
+            for g in range(len(faces)):
+                var e = len(faces[g])
+                for m in range(e):
+                    if faces[g][m] == b and faces[g][(m + 1) % e] == a:
+                        t = FaceSide(g, m)
+            row.append(t)
+        out.append(row^)
+    return out^
+
+
+def test_twin_list_constructor() raises:
+    """`ManifoldSurfaceMesh(polygons, twins)` with the gluing a face list
+    implies builds the face-list constructor's mesh, array for array
+    (boundary included); it can glue two faces along several edges between
+    the same vertices (a pillow: two triangles glued on all three sides, a
+    sphere); bad gluing raises."""
+    var faces: List[List[Int]] = [
+        [0, 1, 4],
+        [1, 2, 5, 4],
+        [2, 3, 5],
+        [4, 5, 7, 6],
+        [0, 4, 6],
+    ]
+    var a = ManifoldSurfaceMesh(faces)
+    var b = ManifoldSurfaceMesh(faces, _twin_list(faces))
+    assert_equal(a.n_halfedges(), b.n_halfedges())
+    assert_equal(a.n_boundary_loops(), b.n_boundary_loops())
+    for i in range(a.n_halfedges()):
+        var ha = a.halfedge(i)
+        var hb = b.halfedge(i)
+        assert_equal(a.next(ha).index(), b.next(hb).index())
+        assert_equal(a.vertex(ha).index(), b.vertex(hb).index())
+        assert_equal(a.face(ha).index(), b.face(hb).index())
+    for v in range(a.n_vertices()):
+        assert_equal(
+            a.halfedge(a.vertex(v)).index(), b.halfedge(b.vertex(v)).index()
+        )
+
+    var pillow: List[List[Int]] = [[0, 1, 2], [1, 0, 2]]
+    var glue: List[List[FaceSide]] = [
+        [FaceSide(1, 0), FaceSide(1, 2), FaceSide(1, 1)],
+        [FaceSide(0, 0), FaceSide(0, 2), FaceSide(0, 1)],
+    ]
+    var p = ManifoldSurfaceMesh(pillow, glue)
+    assert_equal(p.n_edges(), 3)
+    assert_equal(p.n_boundary_loops(), 0)
+    assert_equal(p.euler_characteristic(), 2)
+    p.validate_connectivity()
+    # two faces glued twice between the same two vertices (a digon pair)
+    var lens: List[List[Int]] = [[0, 1, 2], [1, 0, 3], [0, 1, 3], [1, 0, 2]]
+    var lens_glue: List[List[FaceSide]] = [
+        [FaceSide(1, 0), FaceSide(3, 2), FaceSide(3, 1)],
+        [FaceSide(0, 0), FaceSide(2, 2), FaceSide(2, 1)],
+        [FaceSide(3, 0), FaceSide(1, 2), FaceSide(1, 1)],
+        [FaceSide(2, 0), FaceSide(0, 2), FaceSide(0, 1)],
+    ]
+    var l = ManifoldSurfaceMesh(lens, lens_glue)
+    assert_equal(l.n_edges(), 6)
+    assert_equal(l.euler_characteristic(), 2)
+    l.validate_connectivity()
+
+    var bad = List[List[FaceSide]](copy=glue)
+    bad[0][0] = FaceSide(1, 1)
+    with assert_raises(contains="glued elsewhere"):
+        _ = ManifoldSurfaceMesh(pillow, bad)
+    var bad_ends: List[List[FaceSide]] = [
+        [FaceSide(1, 1), FaceSide(), FaceSide()],
+        [FaceSide(), FaceSide(0, 0), FaceSide()],
+    ]
+    with assert_raises(contains="between other vertices"):
+        _ = ManifoldSurfaceMesh(pillow, bad_ends)
+    var short: List[List[FaceSide]] = [[FaceSide()]]
+    with assert_raises(contains="same shape"):
+        _ = ManifoldSurfaceMesh(pillow, short)
 
 
 def main() raises:

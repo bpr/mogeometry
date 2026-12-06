@@ -29,7 +29,7 @@ if [ ! -f "$HAPPLY/happly.h" ]; then
 fi
 # -ffp-contract=off: no fused multiply-adds, so the reference rounds every
 # operation as the C++ is written
-FLAGS="-O2 -std=c++17 -ffp-contract=off -I$GC/include -I$CONDA_PREFIX/include/eigen3 -I$HAPPLY -I$GC/deps/nanort/include -I$GC/deps/nanoflann/include"
+FLAGS="-O2 -std=c++17 -pthread -ffp-contract=off -I$GC/include -I$CONDA_PREFIX/include/eigen3 -I$HAPPLY -I$GC/deps/nanort/include -I$GC/deps/nanoflann/include"
 
 S=$GC/src/surface
 MESH="$S/surface_mesh.cpp $S/manifold_surface_mesh.cpp $GC/src/utilities/disjoint_sets.cpp"
@@ -65,6 +65,7 @@ declare -A SOURCES=(
     [integer_coordinates_intrinsic_triangulation]="$MESH $GEOMETRY $S/transfer_functions.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/qr_solvers.cpp $S/intrinsic_triangulation.cpp $S/integer_coordinates_intrinsic_triangulation.cpp $S/signpost_intrinsic_triangulation.cpp $S/common_subdivision.cpp $S/normal_coordinates.cpp $S/intrinsic_mollification.cpp $S/surface_point.cpp $S/mesh_graph_algorithms.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [surgery]="$MESH $GEOMETRY $S/surgery.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [subdivide]="$MESH $GEOMETRY $S/subdivide.cpp $S/mutation_manager.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
+    [point_cloud]="$MESH $GEOMETRY $GC/src/pointcloud/point_cloud.cpp $GC/src/pointcloud/point_position_geometry.cpp $GC/src/pointcloud/point_position_normal_geometry.cpp $GC/src/pointcloud/neighborhoods.cpp $GC/src/pointcloud/local_triangulation.cpp $GC/src/pointcloud/point_cloud_heat_solver.cpp $GC/src/utilities/knn.cpp $S/heat_method_distance.cpp $S/intrinsic_mollification.cpp $S/simple_idt.cpp $S/tufted_laplacian.cpp $S/trace_geodesic.cpp $S/surface_point.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/qr_solvers.cpp $GC/src/utilities/utilities.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [manager]="$MESH $GEOMETRY $S/mutation_manager.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
 )
 mkdir -p tests/data/meshio/files

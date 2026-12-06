@@ -195,6 +195,16 @@ from mogeometry.surface.transfer_functions import (
     transfer_a_to_b,
     transfer_b_to_a,
 )
+from mogeometry.surface.poisson_disk_sampler import (
+    PoissonDiskOptions,
+    PoissonDiskSampler,
+)
+from mogeometry.surface.tufted_laplacian import (
+    TuftedCover,
+    TuftedLaplacian,
+    build_intrinsic_tufted_cover,
+    build_tufted_laplacian,
+)
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.geodesic_centroidal_voronoi_tessellation import (
     VoronoiOptions,
@@ -257,6 +267,7 @@ from mogeometry.surface.intrinsic_mollification import (
 from mogeometry.surface.manifold_surface_mesh import (
     DEFAULT_RENUMBERING_HISTORY,
     ManifoldSurfaceMesh,
+    FaceSide,
     SeparatedEdge,
 )
 from mogeometry.surface.mutation_manager import (

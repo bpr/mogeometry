@@ -58,12 +58,17 @@ struct PlyMesh(Movable):
         self.faces = List[List[Int]]()
 
 
-def read_ply(var data: List[Byte], suffix: String = "") raises -> PlyMesh:
+def read_ply(
+    var data: List[Byte], suffix: String = "", require_faces: Bool = True
+) raises -> PlyMesh:
     """Reads the positions and faces of a PLY file.
 
     Args:
         data: The file's contents.
         suffix: Ends error messages (for example `" in bunny.ply"`).
+        require_faces: Whether a file with no `face` element is an error
+            (defaults to True; a point cloud has none, and then `faces` is
+            empty).
 
     Returns:
         The positions and faces.
@@ -73,8 +78,9 @@ def read_ply(var data: List[Byte], suffix: String = "") raises -> PlyMesh:
             `end_header`; has a malformed header line, an unsupported
             format or property type, a negative element count, or a
             `property` line before any `element`; has no `vertex` element
-            with `x`, `y`, and `z`, or no `face` element with an integer
-            `vertex_indices` (or `vertex_index`) list; or ends early.
+            with `x`, `y`, and `z`, or (with `require_faces`) no `face`
+            element with an integer `vertex_indices` (or `vertex_index`)
+            list; or ends early.
     """
     var r = ByteReader(data^, "read_ply", suffix)
     var header = _Header(r)
@@ -97,7 +103,7 @@ def read_ply(var data: List[Byte], suffix: String = "") raises -> PlyMesh:
                     _skip(r, ascii, prop)
     if not have_vertices:
         raise r.err("no vertex element")
-    if not have_faces:
+    if not have_faces and require_faces:
         raise r.err("no face element")
     return out^
 

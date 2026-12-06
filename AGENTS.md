@@ -25,8 +25,10 @@ MojoDEC on simplicial complexes of any dimension. mogeometry does not
 depend on MojoDEC; MojoDEC may come to depend on mogeometry.
 
 Status: the start of layer 1 is ported (`Vector2`, `Vector3`, elementary
-geometry, the scalar helpers of `utilities.h`, `DisjointSets`), and the
-start of layer 2: `ManifoldSurfaceMesh` built from face lists, its
+geometry, the scalar helpers of `utilities.h`, `DisjointSets`,
+`RandomGenerator`, `NearestNeighborFinder`), and the
+start of layer 2: `ManifoldSurfaceMesh` built from face lists (or a twin
+list), its
 element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
 out) through `SimplePolygonMesh` and `meshio`; and the start of layer 3:
@@ -62,9 +64,16 @@ subdivision (`CommonSubdivision`), the transfer of functions between
 the two meshes (`AttributeTransfer`), flip geodesics
 (`FlipEdgeNetwork`), the geodesic centroidal Voronoi tessellation
 (`compute_geodesic_centroidal_voronoi_tessellation`), and convex
-embedding (`embed_convex`, `ConvexEmbedder`).
+embedding (`embed_convex`, `ConvexEmbedder`); and layer 7 (point
+clouds): `PointCloud`, `PointPositionGeometry` (neighbors, normals,
+tangent frames and transport, the tufted Laplacian, connection
+Laplacian, gradient), local triangulations, `PointCloudHeatSolver`,
+point cloud files, uniform sampling, and with them the tufted Laplacian
+of triangle soups (`build_tufted_laplacian`) and Poisson disk sampling
+(`PoissonDiskSampler`). Every layer of geometry-central's algorithms is
+ported.
 The reference-data pipeline tests all of it against geometry-central.
-`docs/plan.md` gives the order and what layer 2 still lacks.
+`docs/plan.md` gives the order and what is left out.
 
 ## Commands
 
@@ -429,6 +438,37 @@ Record each decision here, with its reason, when it is made.
   right-hand side's mean and holds one vertex at zero per component
   (per group of components the constraints tie together). Only a
   constant changes, which the algorithms' own normalization removes.
+- **The tufted cover is a `ManifoldSurfaceMesh` with its pinched
+  vertices split.** geometry-central builds the tufted cover (each
+  triangle twice, front and back, glued around every edge; Sharp and
+  Crane 2020) in its general `SurfaceMesh`, whose vertices may be
+  non-manifold, and runs the heat method and its operators on it with
+  vertices that are the input's. Here the cover is built by the
+  twin-list constructor (`ManifoldSurfaceMesh(polygons, twins)`, which
+  can glue two faces along several edges between the same vertices),
+  each fan of a pinched vertex gets a vertex of its own, and
+  `TuftedCover.vertex_parents` maps them back: matrices are folded onto
+  the input's vertices (`P^T A P`), and `HeatMethodDistanceSolver` built
+  on a cover reads and writes per-face values at the parents. Flips and
+  cotan weights depend only on lengths and which faces meet at an edge,
+  so the Delaunay cover and its matrices are geometry-central's (to
+  roundoff; faces glued in its order). Reasons: a general mesh would be
+  a second mesh type (~2,000 lines of C++ and every geometry generic
+  over it) for this one use; the cover is the only non-manifold mesh
+  the algorithms build. The cost: the cover's edges are numbered
+  otherwise, so `flip_to_delaunay` can break ties within its `1e-6`
+  differently.
+- **`PointPositionGeometry` caches like a mesh geometry, with a fixed
+  normal sign.** It owns its cloud and positions, and
+  `require[PointQuantity.X]()` computes a quantity and its dependencies
+  (a small runtime dependency table; ten quantities do not need the
+  mesh cache's compile-time graph). Given normals or frames
+  (`with_normals`, `with_frames`) are never recomputed or freed.
+  Computed normals have their largest component positive (the first of
+  equal ones): geometry-central's sign is whatever Eigen's SVD returns,
+  which decides the tangent bases and so every coordinate and transport,
+  so the reference driver canonicalizes its normals the same way and
+  compares downstream quantities on a geometry with given normals.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows
@@ -978,6 +1018,37 @@ Record each decision here, with its reason, when it is made.
   coordinates giving the same lengths and polyhedron; flipped edges not
   reported as input edges; boundaries, tori, and negative curvature
   refused with a message.
+- Point cloud reference data (`tests/data/point_cloud/`) is, on four
+  clouds (geometry-central's own test cloud, 256 points in a cube; 300
+  on a torus, on a sphere, and on a wavy patch with ten points repeated
+  1e-9 away), the neighbors (compared exactly), the normals (up to sign,
+  within 256 roundoffs; observed 36), and, on a geometry given those
+  normals signed by the port's rule, the tangent bases, coordinates, and
+  transport (64; observed 6.5), the local triangulations with and
+  without the degeneracy heuristic (exactly), the Laplacian, connection
+  Laplacian, and gradient (same entries; values within 1024 roundoffs of
+  the largest, observed 93), and every `PointCloudHeatSolver` query (1024
+  of the query's largest; observed 46). The near-duplicates' rows
+  differ by up to 1e-3 of themselves (needle triangles in the cover,
+  cotan weights near 1e5, Delaunay ties), so their queries are allowed
+  1e8 roundoffs (observed 2.3e7, 5e-9 relative). Exact repeats are left
+  to a Mojo test: they tie in distance from every other point, and
+  nanoflann orders ties by its traversal. Signed distance is compared
+  with a corrected copy (the port's three fixes). Also: the tufted
+  Laplacian of non-manifold soups and bob_small (observed 2.6); a seeded
+  copy of `uniformlySamplePointsOnSurface` (0.5); a corrected, seeded
+  copy of `PoissonDiskSampler` (same samples in the same order, within
+  54 roundoffs of the mesh's size; with 3D and geodesic avoidance, and
+  geometry-central's test square at two scales). `RandomGenerator` is
+  compared with `std::mt19937` and libstdc++'s distributions exactly
+  (`tests/data/utilities/`). Exact answers: a plane's normals, gradient
+  of linear functions, parallel transport, log map directions, and
+  distance converging to Euclidean; radial normals on a sphere; a closed
+  mesh's tufted Laplacian equal to its intrinsic Delaunay Laplacian;
+  soups' Laplacians (symmetric, rows summing to zero, Delaunay, mass the
+  soup's area); Poisson samples at least `min_dist` apart and maximal;
+  exact repeats; files round tripping; k-d tree queries against brute
+  force, ties included; geometry-central's GoogleTest cases.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

@@ -32,6 +32,7 @@ from mogeometry.utilities.elementary_geometry import (
     triangle_area,
     triangle_is_valid,
 )
+from mogeometry.utilities.knn import NearestNeighborFinder
 from mogeometry.utilities.linear_algebra_utilities import (
     CholeskyOrLU,
     ComplexTriplets,
@@ -44,7 +45,9 @@ from mogeometry.utilities.ply import PlyMesh, read_ply
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.utilities import (
     PI,
+    RandomGenerator,
     clamp,
+    discrete_cumulative,
     fmax,
     fmin,
     libm_exp,

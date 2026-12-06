@@ -1,6 +1,7 @@
 // Reference values for tests/test_utilities.mojo: geometry-central's
 // Vector2, Vector3, elementary geometry, and regularizeAngle on random
-// inputs. Build and run with `pixi run -e ref ref-data`.
+// inputs, and the random numbers its helpers draw (std::mt19937 and
+// libstdc++'s uniform_real, uniform_int, and discrete distributions). Build and run with `pixi run -e ref ref-data`.
 //
 // Output: one case per line, `name in... -> out...`, every number a double
 // written as its IEEE bit pattern (a signed 64-bit integer), so it reads
@@ -158,6 +159,45 @@ int main() {
     l.o(pointLineSegmentNeaestLocation(p, a, b)), l.o(pointLineSegmentDistance(p, a, b));
     l.o(tetFourthPoint(a, b, c, norm(d - a), norm(d - b), norm(d - c)));
     emit("space3", l);
+  }
+  // === Random numbers: std::mt19937 and libstdc++'s distributions, as
+  // geometry-central's randomReal, randomIndex, and std::discrete_distribution
+  for (unsigned seed : {5489u, 42u, 101u, 4000000000u}) {
+    Line l;
+    l.i((double)seed);
+    std::mt19937 g(seed);
+    for (int k = 0; k < 20; k++) l.o((double)g());
+    g.discard(1000);
+    l.o((double)g());
+    emit("mt19937", l);
+  }
+  for (unsigned seed : {1u, 77u}) {
+    for (double lo : {0., -3.5}) {
+      Line l;
+      double hi = lo + 2. * PI;
+      l.i((double)seed), l.i(lo), l.i(hi);
+      std::mt19937 g(seed);
+      for (int k = 0; k < 20; k++) l.o(std::uniform_real_distribution<double>(lo, hi)(g));
+      emit("uniform_real", l);
+    }
+  }
+  for (double size : {1., 2., 7., 1000., 2147483653., 3000000000., 4294967295.}) {
+    Line l;
+    l.i(size);
+    std::mt19937 g(12345);
+    for (int k = 0; k < 20; k++) l.o((double)std::uniform_int_distribution<size_t>(0, (size_t)size - 1)(g));
+    emit("random_index", l);
+  }
+  {
+    std::vector<std::vector<double>> ws{{1., 2., 3.}, {0.1, 0., 5., 2.5, 1e-3}, {7.}};
+    for (auto& w : ws) {
+      Line l;
+      for (double x : w) l.i(x);
+      std::mt19937 g(9);
+      std::discrete_distribution<size_t> d(w.begin(), w.end());
+      for (int k = 0; k < 20; k++) l.o((double)d(g));
+      emit("discrete", l);
+    }
   }
   return 0;
 }

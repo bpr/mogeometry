@@ -1,0 +1,1064 @@
+# ===----------------------------------------------------------------------=== #
+# mogeometry: geometry processing on surface meshes and point clouds in Mojo.
+# Ported from geometry-central's include/geometrycentral/pointcloud/
+# point_position_geometry.h, point_position_normal_geometry.h,
+# point_position_frame_geometry.h, and their src/pointcloud/*.cpp (commit
+# 019669d, MIT License, Copyright (c) 2017-2019 Nicholas Sharp and the
+# geometry-central contributors); see NOTICE.
+# ===----------------------------------------------------------------------=== #
+"""Computes and caches the geometry of a point cloud: neighbors, normals,
+tangent frames, and the Laplacian and other operators of the tufted
+triangulation.
+
+A `PointPositionGeometry` owns its `PointCloud` and the point positions,
+and computes quantities on demand, as a mesh geometry does:
+`geom.require[PointQuantity.NORMALS]()` computes the normals and what
+they depend on, `geom.normals()[p]` reads them, `unrequire` and
+`purge_quantities()` free them. The quantities:
+
+- `POINT_INDICES`: a dense index per point.
+- `NEIGHBORS`: each point's `k_neighbor_size` (30) nearest points.
+- `NORMALS`: the unit normal of the plane fitting each neighborhood
+  best (the smallest right singular vector of its offsets).
+- `TANGENT_BASIS`: two tangent vectors per point (`build_tangent_basis`
+  of the normal).
+- `TANGENT_COORDINATES`: each neighbor projected to the point's tangent
+  plane, in its basis.
+- `TANGENT_TRANSPORT`: for each neighbor, the rotation (a unit complex
+  number) taking the point's tangent vectors to the neighbor's.
+- `TUFTED_TRIANGULATION`: the intrinsic Delaunay tufted cover of the
+  union of the points' local Delaunay triangles, its lengths mollified
+  by `1e-5` of their mean (Sharp and Crane, "A Laplacian for Nonmanifold
+  Triangle Meshes", 2020).
+- `LAPLACIAN`: its cotan Laplacian, on the points.
+- `CONNECTION_LAPLACIAN`: the Laplacian with each off-diagonal entry
+  turned by the transport between its points, in real form
+  (`2n x 2n`); where two normals point apart, the neighbor's frame is
+  mirrored, so the cloud needs no consistent orientation.
+- `GRADIENT`: per point, the least-squares fit of a linear function on
+  its tangent plane to the differences to its neighbors, as a complex
+  `n x n` matrix in real form (`2n x 2n`).
+
+Normals and frames can be given instead of computed
+(`PointPositionGeometry.with_normals`, `.with_frames`: geometry-central's
+`PointPositionNormalGeometry` and `PointPositionFrameGeometry`); they are
+then never recomputed or freed.
+
+*Differences from geometry-central:*
+
+- A computed normal's sign is fixed: its largest component (the first
+  of equal ones) is positive. geometry-central takes Eigen's SVD's
+  sign, which is arbitrary (and decides the tangent basis, so the
+  coordinates and transport too).
+- The geometry owns its cloud and positions (`cloud()`,
+  `positions_mut()`); after `positions_mut()`, the next `require`
+  recomputes everything required (geometry-central's
+  `refreshQuantities()`, which is also here). In debug builds, reading
+  a quantity not computed, or stale, stops the program.
+- `require[q]()` with a `PointQuantity` replaces the named
+  `requireNormals()` and the others; `tuftedMesh` and `tuftedGeom` are
+  one `TuftedCover` (`tufted_cover()`), whose vertices are copies of the
+  points (`vertex_parents`; see `tufted_laplacian`).
+- The local triangulations are a method (`local_triangulations()`)
+  rather than a free function taking the geometry.
+- The gradient's least-squares fits are solved by Gram-Schmidt with
+  column pivoting, not Eigen's Householder QR (the same solutions, up to
+  rounding; a neighborhood on one line gets the basic solution, as
+  Eigen's does).
+- `reinterpret_to` and `k_neighbor_size` changes after construction are
+  not ported: give `k_neighbors` when building.
+
+Examples:
+
+```mojo
+var geom = PointPositionGeometry(cloud^, positions^)
+geom.require[PointQuantity.NORMALS]()
+print(geom.normals()[geom.cloud().point(0)])
+geom.require[PointQuantity.LAPLACIAN]()
+var l = geom.laplacian().copy()
+```
+"""
+
+from std.math import isfinite, sqrt
+
+from molina import CSRMatrix
+
+from mogeometry.pointcloud.local_triangulation import (
+    PointTriangle,
+    build_local_triangulations,
+    handle_to_flat_inds,
+)
+from mogeometry.pointcloud.neighborhoods import Neighborhoods
+from mogeometry.pointcloud.point_cloud import Point, PointCloud, PointData
+from mogeometry.surface.tufted_laplacian import (
+    TuftedCover,
+    build_intrinsic_tufted_cover,
+)
+from mogeometry.utilities.element import MESH_CHECKS
+from mogeometry.utilities.linear_algebra_utilities import ComplexTriplets
+from mogeometry.utilities.vector2 import Vector2
+from mogeometry.utilities.vector3 import TangentBasis, Vector3
+
+
+struct PointQuantity:
+    """Enumerates the quantities a `PointPositionGeometry` computes."""
+
+    comptime POINT_INDICES = 0
+    """A dense index per point."""
+    comptime NEIGHBORS = 1
+    """Each point's nearest neighbors."""
+    comptime NORMALS = 2
+    """Each point's unit normal."""
+    comptime TANGENT_BASIS = 3
+    """Each point's tangent basis."""
+    comptime TANGENT_COORDINATES = 4
+    """Each neighbor in its point's tangent basis."""
+    comptime TANGENT_TRANSPORT = 5
+    """The rotation to each neighbor's tangent basis."""
+    comptime TUFTED_TRIANGULATION = 6
+    """The intrinsic Delaunay tufted cover."""
+    comptime LAPLACIAN = 7
+    """The tufted cover's Laplacian on the points."""
+    comptime CONNECTION_LAPLACIAN = 8
+    """The connection Laplacian, in real form."""
+    comptime GRADIENT = 9
+    """The gradient, a complex matrix in real form."""
+    comptime COUNT = 10
+    """How many quantities there are."""
+
+    @staticmethod
+    def name(q: Int) -> StaticString:
+        """Returns a quantity's name, for messages.
+
+        Args:
+            q: A `PointQuantity` value.
+
+        Returns:
+            Its name.
+        """
+        if q == PointQuantity.POINT_INDICES:
+            return "point indices"
+        if q == PointQuantity.NEIGHBORS:
+            return "neighbors"
+        if q == PointQuantity.NORMALS:
+            return "normals"
+        if q == PointQuantity.TANGENT_BASIS:
+            return "tangent basis"
+        if q == PointQuantity.TANGENT_COORDINATES:
+            return "tangent coordinates"
+        if q == PointQuantity.TANGENT_TRANSPORT:
+            return "tangent transport"
+        if q == PointQuantity.TUFTED_TRIANGULATION:
+            return "tufted triangulation"
+        if q == PointQuantity.LAPLACIAN:
+            return "laplacian"
+        if q == PointQuantity.CONNECTION_LAPLACIAN:
+            return "connection laplacian"
+        return "gradient"
+
+    @staticmethod
+    def dependencies(q: Int) -> List[Int]:
+        """Returns the quantities a quantity is computed from.
+
+        Args:
+            q: A `PointQuantity` value.
+
+        Returns:
+            Their values.
+        """
+        comptime Q = PointQuantity
+        if q == Q.NORMALS:
+            return [Q.NEIGHBORS]
+        if q == Q.TANGENT_BASIS:
+            return [Q.NORMALS]
+        if q == Q.TANGENT_COORDINATES or q == Q.TANGENT_TRANSPORT:
+            return [Q.NEIGHBORS, Q.NORMALS, Q.TANGENT_BASIS]
+        if q == Q.TUFTED_TRIANGULATION:
+            return [Q.NEIGHBORS, Q.TANGENT_COORDINATES]
+        if q == Q.LAPLACIAN:
+            return [Q.TUFTED_TRIANGULATION]
+        if q == Q.CONNECTION_LAPLACIAN:
+            return [Q.LAPLACIAN, Q.NORMALS, Q.TANGENT_BASIS]
+        if q == Q.GRADIENT:
+            return [Q.POINT_INDICES, Q.NEIGHBORS, Q.TANGENT_COORDINATES]
+        return []
+
+
+struct OrientedTransport(TrivialRegisterPassable):
+    """Holds the rotation between two points' tangent bases, and whether
+    the target's basis was mirrored to align their normals."""
+
+    var rotation: Vector2
+    """The rotation, a unit complex number."""
+    var inverted: Bool
+    """Whether the normals point apart (the target's basis mirrored)."""
+
+    def __init__(out self, rotation: Vector2, inverted: Bool):
+        """Initializes the pair.
+
+        Args:
+            rotation: The rotation.
+            inverted: Whether the target was mirrored.
+        """
+        self.rotation = rotation
+        self.inverted = inverted
+
+
+def best_fit_normal(offsets: List[Vector3]) -> Vector3:
+    """Returns the unit normal of the plane through the origin that fits
+    `offsets` best: the right singular vector of their matrix for its
+    smallest singular value, signed so its largest component (the first of
+    equal ones) is positive.
+
+    The singular vectors come from one-sided Jacobi rotations of the
+    matrix's three columns (accurate to roundoff relative to the largest
+    singular value, as an SVD is).
+
+    Args:
+        offsets: The vectors (rows of the matrix).
+
+    Returns:
+        The normal; NaN if it is undefined (no offsets, or all zero).
+    """
+    var k = len(offsets)
+    var cols = List[List[Float64]]()
+    for c in range(3):
+        var col = List[Float64](capacity=k)
+        for i in range(k):
+            col.append(offsets[i][c])
+        cols.append(col^)
+    var v: List[Vector3] = [
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+        Vector3(0.0, 0.0, 1.0),
+    ]
+    for _sweep in range(60):
+        var rotated = False
+        for pair in range(3):
+            var a = 0 if pair < 2 else 1
+            var b = 1 if pair == 0 else 2
+            var alpha = 0.0
+            var beta = 0.0
+            var gamma = 0.0
+            for i in range(k):
+                alpha += cols[a][i] * cols[a][i]
+                beta += cols[b][i] * cols[b][i]
+                gamma += cols[a][i] * cols[b][i]
+            if abs(gamma) <= 1e-17 * sqrt(alpha * beta) or gamma == 0.0:
+                continue
+            rotated = True
+            var zeta = (beta - alpha) / (2.0 * gamma)
+            var t = (1.0 if zeta >= 0.0 else -1.0) / (
+                abs(zeta) + sqrt(1.0 + zeta * zeta)
+            )
+            var c = 1.0 / sqrt(1.0 + t * t)
+            var s = c * t
+            for i in range(k):
+                var x = cols[a][i]
+                var y = cols[b][i]
+                cols[a][i] = c * x - s * y
+                cols[b][i] = s * x + c * y
+            var va = v[a]
+            var vb = v[b]
+            v[a] = c * va - s * vb
+            v[b] = s * va + c * vb
+        if not rotated:
+            break
+    # the column of smallest norm is the smallest singular value's
+    var best = 0
+    var best_norm = Float64.MAX
+    var largest = 0.0
+    for c in range(3):
+        var n2 = 0.0
+        for i in range(k):
+            n2 += cols[c][i] * cols[c][i]
+        largest = max(largest, n2)
+        if n2 < best_norm:
+            best_norm = n2
+            best = c
+    if not (largest > 0.0):
+        return Vector3.undefined()
+    var n = v[best].unit()
+    var big = 0
+    for c in range(1, 3):
+        if abs(n[c]) > abs(n[big]):
+            big = c
+    if n[big] < 0.0:
+        n = -n
+    return n
+
+
+def _transport_between(
+    source_n: Vector3,
+    source_basis: TangentBasis,
+    var target_n: Vector3,
+    target_basis: TangentBasis,
+    oriented: Bool,
+) -> OrientedTransport:
+    """Returns the rotation taking the source's basis to the target's
+    (geometry-central's `transportBetween` and, with `oriented`,
+    `transportBetweenOriented`)."""
+    var target_x = target_basis.basis_x
+    var target_y = target_basis.basis_y
+    var inverted = False
+    if oriented and source_n.dot(target_n) < 0.0:
+        target_n = -target_n
+        target_y = -target_y
+        inverted = True
+    # the rotation that aligns the normals
+    var axis = target_n.cross(source_n)
+    if axis.norm() > 1e-6:
+        axis = axis.unit()
+    else:
+        axis = source_basis.basis_x
+    var angle = source_n.angle_in_plane(target_n, axis)
+    var x_in_target3 = source_basis.basis_x.rotate_around(axis, angle)
+    return OrientedTransport(
+        Vector2(x_in_target3.dot(target_x), x_in_target3.dot(target_y)),
+        inverted,
+    )
+
+
+def _add_block(
+    i: Int,
+    j: Int,
+    val: Vector2,
+    conj: Bool,
+    mut rows: List[Int],
+    mut cols: List[Int],
+    mut vals: List[Float64],
+):
+    """Adds the 2x2 real block of the complex `val` at `(i, j)`, or with
+    `conj`, of the map `z -> val * conj(z)`."""
+    var c = -1.0 if conj else 1.0
+    rows.append(2 * i)
+    cols.append(2 * j)
+    vals.append(val.x)
+    rows.append(2 * i)
+    cols.append(2 * j + 1)
+    vals.append(-val.y * c)
+    rows.append(2 * i + 1)
+    cols.append(2 * j)
+    vals.append(val.y)
+    rows.append(2 * i + 1)
+    cols.append(2 * j + 1)
+    vals.append(val.x * c)
+
+
+struct PointPositionGeometry(Movable):
+    """Holds a point cloud and its positions, and computes and caches its
+    quantities (geometry-central's `PointPositionGeometry`,
+    `PointPositionNormalGeometry`, and `PointPositionFrameGeometry`)."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _cloud: PointCloud
+    """The cloud."""
+    var _positions: PointData[Vector3]
+    """The position of each point."""
+    var k_neighbor_size: Int
+    """How many neighbors each point gets."""
+    var _given: Int
+    """0, or 1 if the normals were given, or 2 if the frames were."""
+    var _count: List[Int]
+    """How many times each quantity is required."""
+    var _have: List[Bool]
+    """Whether each quantity is computed."""
+    var _input_changed: Bool
+    """Whether the positions may have changed since the quantities were
+    computed."""
+
+    var _point_indices: PointData[Int]
+    var _neighbors: Neighborhoods
+    var _normals: PointData[Vector3]
+    var _tangent_basis: PointData[TangentBasis]
+    var _tangent_coordinates: PointData[List[Vector2]]
+    var _tangent_transport: PointData[List[Vector2]]
+    var _tufted: List[TuftedCover]
+    """The tufted cover, or nothing."""
+    var _laplacian: CSRMatrix
+    var _connection_laplacian: CSRMatrix
+    var _gradient: CSRMatrix
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(
+        out self,
+        var cloud: PointCloud,
+        var positions: PointData[Vector3],
+        k_neighbors: Int = 30,
+    ) raises:
+        """Creates the geometry of a cloud.
+
+        Args:
+            cloud: The cloud.
+            positions: The position of each point (built on `cloud`).
+            k_neighbors: How many neighbors each point gets (defaults to
+                30, geometry-central's `kNeighborSize`).
+
+        Raises:
+            Error: If `positions` belongs to another cloud, or
+                `k_neighbors` is not positive.
+        """
+        positions.sync(cloud)
+        if k_neighbors < 1:
+            raise Error(
+                String(
+                    (
+                        "PointPositionGeometry: k_neighbors must be positive,"
+                        " found "
+                    ),
+                    k_neighbors,
+                )
+            )
+        self._point_indices = PointData[Int](cloud, 0)
+        self._neighbors = Neighborhoods(
+            PointCloud(0), PointData[Vector3](PointCloud(0), Vector3.zero()), 0
+        )
+        self._normals = PointData[Vector3](cloud, Vector3.zero())
+        self._tangent_basis = PointData[TangentBasis](
+            cloud, TangentBasis(Vector3.zero(), Vector3.zero())
+        )
+        self._tangent_coordinates = PointData[List[Vector2]](
+            cloud, List[Vector2]()
+        )
+        self._tangent_transport = PointData[List[Vector2]](
+            cloud, List[Vector2]()
+        )
+        self._tufted = List[TuftedCover]()
+        self._laplacian = CSRMatrix(0, 0)
+        self._connection_laplacian = CSRMatrix(0, 0)
+        self._gradient = CSRMatrix(0, 0)
+        self._cloud = cloud^
+        self._positions = positions^
+        self.k_neighbor_size = k_neighbors
+        self._given = 0
+        self._count = List[Int](length=PointQuantity.COUNT, fill=0)
+        self._have = List[Bool](length=PointQuantity.COUNT, fill=False)
+        self._input_changed = False
+
+    @staticmethod
+    def with_normals(
+        var cloud: PointCloud,
+        var positions: PointData[Vector3],
+        normals: PointData[Vector3],
+        k_neighbors: Int = 30,
+    ) raises -> Self:
+        """Creates the geometry of a cloud with known normals
+        (geometry-central's `PointPositionNormalGeometry`).
+
+        Args:
+            cloud: The cloud.
+            positions: The position of each point.
+            normals: The unit normal of each point; used as given.
+            k_neighbors: How many neighbors each point gets (defaults to 30).
+
+        Returns:
+            The geometry.
+
+        Raises:
+            Error: If a container belongs to another cloud.
+        """
+        var out = Self(cloud^, positions^, k_neighbors)
+        out._normals = normals.copy()
+        out._normals.sync(out._cloud)
+        out._given = 1
+        out._have[PointQuantity.NORMALS] = True
+        return out^
+
+    @staticmethod
+    def with_frames(
+        var cloud: PointCloud,
+        var positions: PointData[Vector3],
+        frames: PointData[List[Vector3]],
+        k_neighbors: Int = 30,
+    ) raises -> Self:
+        """Creates the geometry of a cloud with known frames
+        (geometry-central's `PointPositionFrameGeometry`).
+
+        Args:
+            cloud: The cloud.
+            positions: The position of each point.
+            frames: Each point's frame `[basis_x, basis_y, normal]`, an
+                orthonormal right-handed system; used as given.
+            k_neighbors: How many neighbors each point gets (defaults to 30).
+
+        Returns:
+            The geometry.
+
+        Raises:
+            Error: If a container belongs to another cloud or a frame does
+                not have three vectors.
+        """
+        var out = Self(cloud^, positions^, k_neighbors)
+        for p in out._cloud.points():
+            ref f = frames[p]
+            if len(f) != 3:
+                raise Error(
+                    String(
+                        "PointPositionGeometry.with_frames: frame of ",
+                        p,
+                        " has ",
+                        len(f),
+                        " vectors; expected 3",
+                    )
+                )
+            out._tangent_basis[p] = TangentBasis(f[0], f[1])
+            out._normals[p] = f[2]
+        out._given = 2
+        out._have[PointQuantity.NORMALS] = True
+        out._have[PointQuantity.TANGENT_BASIS] = True
+        return out^
+
+    # ===------------------------------------------------------------------=== #
+    # Input
+    # ===------------------------------------------------------------------=== #
+
+    def cloud(self) -> ref[self._cloud] PointCloud:
+        """Returns the cloud.
+
+        Returns:
+            A reference to it.
+        """
+        return self._cloud
+
+    def positions(self) -> ref[self._positions] PointData[Vector3]:
+        """Returns the point positions.
+
+        Returns:
+            A reference to them.
+        """
+        return self._positions
+
+    def positions_mut(
+        mut self,
+    ) -> ref[self._positions] PointData[Vector3]:
+        """Returns the point positions, to change; the next `require`
+        recomputes every quantity required.
+
+        Returns:
+            A mutable reference to them.
+        """
+        self._input_changed = True
+        return self._positions
+
+    # ===------------------------------------------------------------------=== #
+    # The cache
+    # ===------------------------------------------------------------------=== #
+
+    def require[q: Int](mut self) raises:
+        """Computes a quantity, and what it depends on, if it is not
+        computed, and keeps it until it is unrequired as many times.
+
+        Parameters:
+            q: A `PointQuantity` value.
+
+        Raises:
+            Error: If a computation fails (too few points for the
+                neighborhoods, a degenerate tufted triangulation).
+        """
+        comptime assert 0 <= q < PointQuantity.COUNT, "not a PointQuantity"
+        if self._input_changed:
+            self.refresh_quantities()
+        self._count[q] += 1
+        self._ensure(q)
+
+    def unrequire[q: Int](mut self):
+        """Releases one `require` of a quantity (it is freed by
+        `purge_quantities()` once no longer required).
+
+        Parameters:
+            q: A `PointQuantity` value.
+        """
+        comptime assert 0 <= q < PointQuantity.COUNT, "not a PointQuantity"
+        if self._count[q] > 0:
+            self._count[q] -= 1
+
+    def is_required(self, q: Int) -> Bool:
+        """Returns whether a quantity is required.
+
+        Args:
+            q: A `PointQuantity` value.
+
+        Returns:
+            True if it was required more times than unrequired.
+        """
+        return self._count[q] > 0
+
+    def refresh_quantities(mut self) raises:
+        """Recomputes every required quantity from the positions (and the
+        given normals or frames), dropping the rest.
+
+        Raises:
+            Error: If a computation fails.
+        """
+        self._input_changed = False
+        for q in range(PointQuantity.COUNT):
+            if not self._is_given(q):
+                self._have[q] = False
+                self._clear(q)
+        for q in range(PointQuantity.COUNT):
+            if self._count[q] > 0:
+                self._ensure(q)
+
+    def purge_quantities(mut self):
+        """Frees every computed quantity that is not required (given
+        normals and frames are kept)."""
+        for q in range(PointQuantity.COUNT):
+            if self._count[q] == 0 and not self._is_given(q):
+                self._have[q] = False
+                self._clear(q)
+
+    def _is_given(self, q: Int) -> Bool:
+        return (q == PointQuantity.NORMALS and self._given >= 1) or (
+            q == PointQuantity.TANGENT_BASIS and self._given == 2
+        )
+
+    def _ensure(mut self, q: Int) raises:
+        if self._have[q]:
+            return
+        for d in PointQuantity.dependencies(q):
+            self._ensure(d)
+        comptime Q = PointQuantity
+        if q == Q.POINT_INDICES:
+            self._point_indices = self._cloud.point_indices()
+        elif q == Q.NEIGHBORS:
+            self._neighbors = Neighborhoods(
+                self._cloud, self._positions, self.k_neighbor_size
+            )
+        elif q == Q.NORMALS:
+            self._compute_normals()
+        elif q == Q.TANGENT_BASIS:
+            for p in self._cloud.points():
+                self._tangent_basis[p] = self._normals[p].build_tangent_basis()
+        elif q == Q.TANGENT_COORDINATES:
+            self._compute_tangent_coordinates()
+        elif q == Q.TANGENT_TRANSPORT:
+            self._compute_tangent_transport()
+        elif q == Q.TUFTED_TRIANGULATION:
+            self._compute_tufted_triangulation()
+        elif q == Q.LAPLACIAN:
+            self._laplacian = self._tufted[0].laplacian()
+        elif q == Q.CONNECTION_LAPLACIAN:
+            self._compute_connection_laplacian()
+        else:
+            self._compute_gradient()
+        self._have[q] = True
+
+    def _clear(mut self, q: Int):
+        comptime Q = PointQuantity
+        if q == Q.NEIGHBORS:
+            self._neighbors.neighbors.fill(List[Point]())
+        elif q == Q.TANGENT_COORDINATES:
+            self._tangent_coordinates.fill(List[Vector2]())
+        elif q == Q.TANGENT_TRANSPORT:
+            self._tangent_transport.fill(List[Vector2]())
+        elif q == Q.TUFTED_TRIANGULATION:
+            self._tufted.clear()
+        elif q == Q.LAPLACIAN:
+            self._laplacian = CSRMatrix(0, 0)
+        elif q == Q.CONNECTION_LAPLACIAN:
+            self._connection_laplacian = CSRMatrix(0, 0)
+        elif q == Q.GRADIENT:
+            self._gradient = CSRMatrix(0, 0)
+
+    @always_inline
+    def _check(self, q: Int):
+        comptime if MESH_CHECKS:
+            debug_assert[assert_mode="safe"](
+                self._have[q] and not self._input_changed,
+                "PointPositionGeometry: the ",
+                PointQuantity.name(q),
+                " are not computed or are stale (require them first)",
+            )
+
+    # ===------------------------------------------------------------------=== #
+    # Quantities
+    # ===------------------------------------------------------------------=== #
+
+    def point_indices(self) -> ref[self._point_indices] PointData[Int]:
+        """Returns a dense index for each point (`POINT_INDICES`).
+
+        Returns:
+            A reference to the indices.
+        """
+        self._check(PointQuantity.POINT_INDICES)
+        return self._point_indices
+
+    def neighbors(self) -> ref[self._neighbors] Neighborhoods:
+        """Returns each point's nearest neighbors (`NEIGHBORS`).
+
+        Returns:
+            A reference to the neighborhoods.
+        """
+        self._check(PointQuantity.NEIGHBORS)
+        return self._neighbors
+
+    def normals(self) -> ref[self._normals] PointData[Vector3]:
+        """Returns each point's unit normal (`NORMALS`).
+
+        Returns:
+            A reference to the normals.
+        """
+        self._check(PointQuantity.NORMALS)
+        return self._normals
+
+    def tangent_basis(self) -> ref[self._tangent_basis] PointData[TangentBasis]:
+        """Returns each point's tangent basis (`TANGENT_BASIS`).
+
+        Returns:
+            A reference to the bases.
+        """
+        self._check(PointQuantity.TANGENT_BASIS)
+        return self._tangent_basis
+
+    def tangent_coordinates(
+        self,
+    ) -> ref[self._tangent_coordinates] PointData[List[Vector2]]:
+        """Returns each point's neighbors in its tangent basis, in the order
+        of `neighbors()` (`TANGENT_COORDINATES`).
+
+        Returns:
+            A reference to the coordinates.
+        """
+        self._check(PointQuantity.TANGENT_COORDINATES)
+        return self._tangent_coordinates
+
+    def tangent_transport(
+        self,
+    ) -> ref[self._tangent_transport] PointData[List[Vector2]]:
+        """Returns, for each point and neighbor, the rotation (a unit
+        complex number) taking a vector in the point's tangent basis to the
+        neighbor's (`TANGENT_TRANSPORT`).
+
+        Returns:
+            A reference to the rotations.
+        """
+        self._check(PointQuantity.TANGENT_TRANSPORT)
+        return self._tangent_transport
+
+    def tufted_cover(mut self) -> ref[self._tufted] TuftedCover:
+        """Returns the intrinsic Delaunay tufted cover
+        (`TUFTED_TRIANGULATION`): its vertices are copies of the points
+        (`vertex_parents`), the first copy of point `i` being vertex `i`.
+
+        Returns:
+            A mutable reference to the cover (its geometry caches its own
+            quantities).
+        """
+        self._check(PointQuantity.TUFTED_TRIANGULATION)
+        # the list's element is part of the list (sound to widen)
+        return Pointer(to=self._tufted[0]).unsafe_origin_cast[
+            origin_of(self._tufted)
+        ]()[]
+
+    def laplacian(self) -> ref[self._laplacian] CSRMatrix:
+        """Returns the tufted Laplacian on the points (`LAPLACIAN`; the
+        cover's cotan Laplacian folded onto the points, not halved).
+
+        Returns:
+            A reference to the `n x n` matrix.
+        """
+        self._check(PointQuantity.LAPLACIAN)
+        return self._laplacian
+
+    def connection_laplacian(self) -> ref[self._connection_laplacian] CSRMatrix:
+        """Returns the connection Laplacian in real form
+        (`CONNECTION_LAPLACIAN`).
+
+        Returns:
+            A reference to the `2n x 2n` matrix.
+        """
+        self._check(PointQuantity.CONNECTION_LAPLACIAN)
+        return self._connection_laplacian
+
+    def gradient(self) -> ref[self._gradient] CSRMatrix:
+        """Returns the gradient, a complex matrix taking values at points to
+        tangent vectors, in real form (`GRADIENT`).
+
+        Returns:
+            A reference to the `2n x 2n` matrix.
+        """
+        self._check(PointQuantity.GRADIENT)
+        return self._gradient
+
+    def transport_between(self, source: Point, target: Point) -> Vector2:
+        """Returns the rotation taking a vector in `source`'s tangent basis
+        to `target`'s: the source's x axis, rotated about the normals'
+        cross product until the normals align, in the target's basis
+        (geometry-central's `transportBetween`).
+
+        Args:
+            source: A point.
+            target: Another point.
+
+        Returns:
+            The rotation, a unit complex number.
+        """
+        self._check(PointQuantity.TANGENT_BASIS)
+        return _transport_between(
+            self._normals[source],
+            self._tangent_basis[source],
+            self._normals[target],
+            self._tangent_basis[target],
+            False,
+        ).rotation
+
+    def transport_between_oriented(
+        self, source: Point, target: Point
+    ) -> OrientedTransport:
+        """Returns the rotation taking `source`'s tangent basis to
+        `target`'s, after mirroring the target's (negating its normal and
+        y axis) if the normals point apart (geometry-central's
+        `transportBetweenOriented`).
+
+        Args:
+            source: A point.
+            target: Another point.
+
+        Returns:
+            The rotation and whether the target was mirrored.
+        """
+        self._check(PointQuantity.TANGENT_BASIS)
+        return _transport_between(
+            self._normals[source],
+            self._tangent_basis[source],
+            self._normals[target],
+            self._tangent_basis[target],
+            True,
+        )
+
+    def local_triangulations(
+        mut self, with_degeneracy_heuristic: Bool = True
+    ) raises -> PointData[List[PointTriangle]]:
+        """Returns each point's triangles of its local Delaunay
+        triangulation (geometry-central's `buildLocalTriangulations`).
+
+        Args:
+            with_degeneracy_heuristic: Perturb neighbors at the point and
+                drop all but the nearest of neighbors in one direction
+                (defaults to True).
+
+        Returns:
+            For each point, its triangles.
+
+        Raises:
+            Error: If the neighborhoods cannot be computed.
+        """
+        self.require[PointQuantity.NEIGHBORS]()
+        self.require[PointQuantity.TANGENT_COORDINATES]()
+        var out = build_local_triangulations(
+            self._cloud,
+            self._neighbors,
+            self._tangent_coordinates,
+            with_degeneracy_heuristic,
+        )
+        self.unrequire[PointQuantity.NEIGHBORS]()
+        self.unrequire[PointQuantity.TANGENT_COORDINATES]()
+        return out^
+
+    # ===------------------------------------------------------------------=== #
+    # Computations
+    # ===------------------------------------------------------------------=== #
+
+    def _compute_normals(mut self):
+        if self._given >= 1:
+            return
+        for p in self._cloud.points():
+            ref neigh = self._neighbors.neighbors[p]
+            var center = self._positions[p]
+            var offsets = List[Vector3](capacity=len(neigh))
+            for q in neigh:
+                offsets.append(self._positions[q] - center)
+            self._normals[p] = best_fit_normal(offsets)
+
+    def _compute_tangent_coordinates(mut self):
+        for p in self._cloud.points():
+            ref neigh = self._neighbors.neighbors[p]
+            var center = self._positions[p]
+            var normal = self._normals[p]
+            var basis = self._tangent_basis[p]
+            var coords = List[Vector2](capacity=len(neigh))
+            for q in neigh:
+                var vec = (self._positions[q] - center).remove_component(normal)
+                coords.append(
+                    Vector2(basis.basis_x.dot(vec), basis.basis_y.dot(vec))
+                )
+            self._tangent_coordinates[p] = coords^
+
+    def _compute_tangent_transport(mut self):
+        for p in self._cloud.points():
+            ref neigh = self._neighbors.neighbors[p]
+            var out = List[Vector2](capacity=len(neigh))
+            for q in neigh:
+                out.append(
+                    _transport_between(
+                        self._normals[p],
+                        self._tangent_basis[p],
+                        self._normals[q],
+                        self._tangent_basis[q],
+                        False,
+                    ).rotation
+                )
+            self._tangent_transport[p] = out^
+
+    def _compute_tufted_triangulation(mut self) raises:
+        var local = build_local_triangulations(
+            self._cloud, self._neighbors, self._tangent_coordinates, True
+        )
+        var triangles = handle_to_flat_inds(self._cloud, local)
+        var used = List[Bool](length=self._cloud.n_points(), fill=False)
+        for t in triangles:
+            for k in range(3):
+                used[t[k]] = True
+        for i in range(self._cloud.n_points()):
+            if not used[i]:
+                raise Error(
+                    String(
+                        "PointPositionGeometry: point ",
+                        i,
+                        " is in no local triangle (its neighborhood is",
+                        " degenerate: every neighbor at the point?)",
+                    )
+                )
+        var positions = List[Vector3](capacity=self._cloud.n_points())
+        for p in self._cloud.points():
+            positions.append(self._positions[p])
+        self._tufted.clear()
+        self._tufted.append(
+            build_intrinsic_tufted_cover(triangles, positions, 1e-5, False)
+        )
+
+    def _compute_connection_laplacian(mut self) raises:
+        var coo = self._laplacian.to_coo()
+        var rows = List[Int](capacity=8 * len(coo.rows))
+        var cols = List[Int](capacity=8 * len(coo.rows))
+        var vals = List[Float64](capacity=8 * len(coo.rows))
+
+        for k in range(len(coo.rows)):
+            var i = coo.rows[k]
+            var j = coo.cols[k]
+            if i == j:
+                continue
+            var w = coo.values[k]
+            var t = _transport_between(
+                self._normals[j],
+                self._tangent_basis[j],
+                self._normals[i],
+                self._tangent_basis[i],
+                True,
+            )
+            _add_block(i, j, t.rotation * w, t.inverted, rows, cols, vals)
+            _add_block(i, i, Vector2(-w, 0.0), False, rows, cols, vals)
+        var n = 2 * self._cloud.n_points()
+        self._connection_laplacian = CSRMatrix.from_coo(n, n, rows, cols, vals)
+
+    def _compute_gradient(mut self) raises:
+        var triplets = ComplexTriplets()
+        for p in self._cloud.points():
+            var i_pt = self._point_indices[p]
+            ref neigh = self._neighbors.neighbors[p]
+            ref coords = self._tangent_coordinates[p]
+            var k = len(neigh)
+            var fit = _LeastSquares2(coords)
+            # the column of -1s, then one unit column per neighbor
+            var ones = List[Float64](length=k, fill=-1.0)
+            triplets.add(i_pt, i_pt, fit.solve(ones))
+            for i_n in range(k):
+                triplets.add(
+                    i_pt,
+                    self._point_indices[neigh[i_n]],
+                    fit.solve_unit(i_n),
+                )
+        var n = self._cloud.n_points()
+        self._gradient = triplets.to_real(n, n)
+
+
+struct _LeastSquares2:
+    """Solves least-squares problems with a `k x 2` matrix (rows the
+    tangent coordinates), by Gram-Schmidt with column pivoting and one
+    reorthogonalization; a rank-one matrix gets the basic solution (zero in
+    the second pivot), as Eigen's `colPivHouseholderQr` gives."""
+
+    var q0: List[Float64]
+    var q1: List[Float64]
+    var r00: Float64
+    var r01: Float64
+    var r11: Float64
+    var first: Int
+    """The column pivoted first (0 for x, 1 for y)."""
+    var rank: Int
+
+    def __init__(out self, coords: List[Vector2]):
+        var k = len(coords)
+        var a = List[Float64](capacity=k)
+        var b = List[Float64](capacity=k)
+        var na = 0.0
+        var nb = 0.0
+        for c in coords:
+            a.append(c.x)
+            b.append(c.y)
+            na += c.x * c.x
+            nb += c.y * c.y
+        self.first = 0
+        if nb > na:
+            self.first = 1
+            var t = a^
+            a = b^
+            b = t^
+            na = nb
+        self.r00 = sqrt(na)
+        self.q0 = List[Float64](length=k, fill=0.0)
+        self.q1 = List[Float64](length=k, fill=0.0)
+        self.r01 = 0.0
+        self.r11 = 0.0
+        self.rank = 0
+        if self.r00 == 0.0:
+            return
+        self.rank = 1
+        for i in range(k):
+            self.q0[i] = a[i] / self.r00
+        var w = List[Float64](copy=b)
+        for _ in range(2):
+            var proj = 0.0
+            for i in range(k):
+                proj += self.q0[i] * w[i]
+            for i in range(k):
+                w[i] -= proj * self.q0[i]
+            self.r01 += proj
+        var n2 = 0.0
+        for i in range(k):
+            n2 += w[i] * w[i]
+        self.r11 = sqrt(n2)
+        # Eigen's rank threshold: epsilon times the diagonal size (2) times
+        # the largest pivot
+        if self.r11 > 2.0 * 2.220446049250313e-16 * self.r00:
+            self.rank = 2
+            for i in range(k):
+                self.q1[i] = w[i] / self.r11
+
+    def _back(self, y0: Float64, y1: Float64) -> Vector2:
+        var x1 = 0.0
+        if self.rank == 2:
+            x1 = y1 / self.r11
+        var x0 = 0.0
+        if self.rank >= 1:
+            x0 = (y0 - self.r01 * x1) / self.r00
+        if self.first == 0:
+            return Vector2(x0, x1)
+        return Vector2(x1, x0)
+
+    def solve(self, rhs: List[Float64]) -> Vector2:
+        var y0 = 0.0
+        var y1 = 0.0
+        for i in range(len(rhs)):
+            y0 += self.q0[i] * rhs[i]
+            y1 += self.q1[i] * rhs[i]
+        return self._back(y0, y1)
+
+    def solve_unit(self, i: Int) -> Vector2:
+        return self._back(self.q0[i], self.q1[i])

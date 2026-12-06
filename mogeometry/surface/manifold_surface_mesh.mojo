@@ -213,6 +213,31 @@ def _grow(mut arr: List[_Index], n: Int):
         arr.append(_Index(INVALID_IND))
 
 
+@fieldwise_init
+struct FaceSide(Equatable, TrivialRegisterPassable, Writable):
+    """Names one side of a face in a face list: the halfedge from vertex
+    `side` of face `face` to the next. `FaceSide()` names no side (a
+    boundary), for `ManifoldSurfaceMesh(polygons, twins)`."""
+
+    var face: Int
+    """The face's index in the list, or -1."""
+    var side: Int
+    """The side's index in the face, or -1."""
+
+    def __init__(out self):
+        """Creates the side that names none."""
+        self.face = -1
+        self.side = -1
+
+    def is_none(self) -> Bool:
+        """Returns whether this names no side.
+
+        Returns:
+            True for `FaceSide()`.
+        """
+        return self.face < 0
+
+
 struct SeparatedEdge(ImplicitlyCopyable, Movable):
     """Holds the two halfedges along an edge cut by `separate_edge()`."""
 
@@ -490,8 +515,246 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 prev = he
             he_next[prev] = _Index(first)
 
+        self = Self(
+            _he_next=he_next^,
+            _he_vertex=he_vertex^,
+            _he_face=he_face^,
+            _v_halfedge=v_halfedge^,
+            _f_halfedge=f_halfedge^,
+            _vertex_used=vertex_used,
+            _n_faces=n_faces,
+            _hash=hash,
+        )
+
+    def __init__(
+        out self, polygons: List[List[Int]], twins: List[List[FaceSide]]
+    ) raises:
+        """Builds a mesh from faces and the gluing of their sides.
+
+        `twins[f][k]` names the side glued to side `k` of face `f` (from
+        `polygons[f][k]` to the next vertex), or is `FaceSide()` on the
+        boundary. Unlike the face-list constructor, this can glue two faces
+        along one of several edges between the same two vertices. Vertex
+        and face indices are kept; edges are numbered in the order their
+        first side is met, reading the faces in order, and halfedge `2e`
+        is that side.
+
+        Args:
+            polygons: The faces, each a list of 0-based vertex indices in
+                counterclockwise order.
+            twins: For each face, the side glued to each of its sides.
+
+        Raises:
+            Error: If `twins` is not shaped as `polygons`, gluing is not
+                symmetric or joins sides whose ends differ, or for the
+                face-list constructor's reasons (a face with fewer than
+                three vertices, an unused or negative vertex, a non-manifold
+                vertex).
+        """
+        var n_faces = len(polygons)
+        if len(twins) != n_faces:
+            raise Error(
+                "ManifoldSurfaceMesh: twin list should be same shape as"
+                " polygon list"
+            )
+        var n_vertices = 0
+        var hash: UInt64 = 0x84222325CBF29CE4
+        var face_start = List[Int](capacity=n_faces + 1)
+        var n_slots = 0
+        for f in range(n_faces):
+            ref poly = polygons[f]
+            if len(poly) < 3:
+                raise Error(
+                    String(
+                        "ManifoldSurfaceMesh: face ",
+                        f,
+                        " has degree ",
+                        len(poly),
+                        "; faces must have degree >= 3",
+                    )
+                )
+            if len(twins[f]) != len(poly):
+                raise Error(
+                    "ManifoldSurfaceMesh: twin list should be same shape as"
+                    " polygon list"
+                )
+            face_start.append(n_slots)
+            hash = _fnv1a(hash, len(poly))
+            for k in range(len(poly)):
+                var v = poly[k]
+                if v < 0:
+                    raise Error(
+                        String("ManifoldSurfaceMesh: negative vertex index ", v)
+                    )
+                n_vertices = max(n_vertices, v)
+                hash = _fnv1a(hash, v)
+                var t = twins[f][k]
+                hash = _fnv1a(hash, t.face)
+                hash = _fnv1a(hash, t.side)
+            n_slots += len(poly)
+        face_start.append(n_slots)
+        n_vertices += 1
+        if (
+            n_vertices > _MAX_INDEX
+            or 2 * n_slots > _MAX_INDEX
+            or n_faces > _MAX_INDEX
+        ):
+            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+
+        # == Check the gluing: symmetric, and between sides with the same
+        # ends reversed
+        for f in range(n_faces):
+            ref poly = polygons[f]
+            var d = len(poly)
+            for k in range(d):
+                var a = poly[k]
+                var b = poly[(k + 1) % d]
+                if a == b:
+                    raise Error(
+                        String(
+                            "ManifoldSurfaceMesh: self-edge in face list ",
+                            a,
+                            " -- ",
+                            b,
+                        )
+                    )
+                var t = twins[f][k]
+                if t.is_none():
+                    continue
+                if (
+                    t.face >= n_faces
+                    or t.side < 0
+                    or t.side >= len(polygons[t.face])
+                ):
+                    raise Error(
+                        String(
+                            "ManifoldSurfaceMesh: side ",
+                            k,
+                            " of face ",
+                            f,
+                            " is glued to a side that does not exist",
+                        )
+                    )
+                var back = twins[t.face][t.side]
+                if back.face != f or back.side != k:
+                    raise Error(
+                        String(
+                            "ManifoldSurfaceMesh: side ",
+                            k,
+                            " of face ",
+                            f,
+                            " is glued to a side glued elsewhere",
+                        )
+                    )
+                ref other = polygons[t.face]
+                var od = len(other)
+                if other[t.side] != b or other[(t.side + 1) % od] != a:
+                    raise Error(
+                        String(
+                            "ManifoldSurfaceMesh: side ",
+                            k,
+                            " of face ",
+                            f,
+                            " is glued to a side between other vertices",
+                        )
+                    )
+
+        # == Walk the faces, creating halfedges and hooking up pointers
+        var he_next = List[_Index]()
+        var he_vertex = List[_Index]()
+        var he_face = List[_Index]()
+        var v_halfedge = List[_Index](length=n_vertices, fill=-1)
+        var f_halfedge = List[_Index](length=n_faces, fill=-1)
+        var he_of_slot = List[Int](length=n_slots, fill=INVALID_IND)
+        var vertex_used = List[Bool](length=n_vertices, fill=False)
+        for f in range(n_faces):
+            ref poly = polygons[f]
+            var d = len(poly)
+            var prev = INVALID_IND
+            var first = INVALID_IND
+            for k in range(d):
+                var a = poly[k]
+                var b = poly[(k + 1) % d]
+                vertex_used[a] = True
+                var t = twins[f][k]
+                var he: Int
+                if (
+                    not t.is_none()
+                    and he_of_slot[face_start[t.face] + t.side] != INVALID_IND
+                ):
+                    he = he_of_slot[face_start[t.face] + t.side] ^ 1
+                else:
+                    he = len(he_next)
+                    he_next.append(-1)
+                    he_next.append(-1)
+                    he_vertex.append(_Index(a))
+                    he_vertex.append(_Index(b))
+                    he_face.append(-1)
+                    he_face.append(-1)
+                he_of_slot[face_start[f] + k] = he
+                he_face[he] = _Index(f)
+                v_halfedge[a] = _Index(he)
+                if k == 0:
+                    f_halfedge[f] = _Index(he)
+                    first = he
+                else:
+                    he_next[prev] = _Index(he)
+                prev = he
+            he_next[prev] = _Index(first)
+
+        self = Self(
+            _he_next=he_next^,
+            _he_vertex=he_vertex^,
+            _he_face=he_face^,
+            _v_halfedge=v_halfedge^,
+            _f_halfedge=f_halfedge^,
+            _vertex_used=vertex_used,
+            _n_faces=n_faces,
+            _hash=hash,
+        )
+
+    def __init__(
+        out self,
+        *,
+        var _he_next: List[_Index],
+        var _he_vertex: List[_Index],
+        var _he_face: List[_Index],
+        var _v_halfedge: List[_Index],
+        var _f_halfedge: List[_Index],
+        _vertex_used: List[Bool],
+        _n_faces: Int,
+        _hash: UInt64,
+    ) raises:
+        """Finishes building a mesh from its halfedges in faces: checks
+        that every vertex is used and manifold, creates the boundary loops,
+        and sets the counts (the constructors' shared last step).
+
+        Args:
+            _he_next: Each halfedge's next in its face; -1 on the halfedges
+                with no face yet (the boundary's).
+            _he_vertex: Each halfedge's tail.
+            _he_face: Each halfedge's face, or -1.
+            _v_halfedge: An outgoing halfedge of each vertex.
+            _f_halfedge: A halfedge of each face.
+            _vertex_used: Whether each vertex is in a face.
+            _n_faces: The number of faces.
+            _hash: A hash of the input, for the mesh's id.
+
+        Raises:
+            Error: If a vertex is unused, on two boundary loops, or has
+                disconnected neighborhoods, or a boundary walk does not
+                close.
+        """
+        var he_next = _he_next^
+        var he_vertex = _he_vertex^
+        var he_face = _he_face^
+        var v_halfedge = _v_halfedge^
+        var f_halfedge = _f_halfedge^
+        var n_vertices = len(v_halfedge)
+        var n_faces = _n_faces
+        var hash = _hash
         for v in range(n_vertices):
-            if not vertex_used[v]:
+            if not _vertex_used[v]:
                 raise Error(
                     String("ManifoldSurfaceMesh: unreferenced vertex ", v)
                 )

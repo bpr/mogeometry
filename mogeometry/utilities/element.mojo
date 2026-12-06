@@ -7,9 +7,10 @@
 """Defines the element handles, the typed indices of a mesh's elements.
 
 `ElementHandle[kind]` is the handle type behind `Vertex`, `Halfedge`,
-`Corner`, `Edge`, `Face`, and `BoundaryLoop`: the index of an element in
-its mesh, as a distinct type per kind of element. The mesh navigates
-(`mesh.next(h)`, `mesh.vertex(h)`); a handle holds no reference to it.
+`Corner`, `Edge`, `Face`, `BoundaryLoop`, and a point cloud's `Point`:
+the index of an element in its mesh, as a distinct type per kind of
+element. The mesh navigates (`mesh.next(h)`, `mesh.vertex(h)`); a handle
+holds no reference to it.
 
 Debug builds tag handles with their mesh. A mesh returns handles whose
 `Int` carries, above the index, the mesh's id and generation (see
@@ -87,6 +88,8 @@ struct ElementKind:
     """A face (`Face`), or a boundary loop seen as a face."""
     comptime BOUNDARY_LOOP = 5
     """A boundary loop (`BoundaryLoop`)."""
+    comptime POINT = 6
+    """A point of a point cloud (`Point`)."""
 
     @staticmethod
     def short_name(kind: Int) -> StaticString:
@@ -109,6 +112,8 @@ struct ElementKind:
             return "e"
         if kind == ElementKind.FACE:
             return "f"
+        if kind == ElementKind.POINT:
+            return "p"
         return "bl"
 
 

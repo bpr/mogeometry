@@ -18,8 +18,8 @@ fields; geodesic tracing; conformal flattening. Sparse linear algebra
 comes from [molina](https://github.com/bpr/molina).
 
 Everything public is re-exported here, so `from mogeometry import ...`
-reaches it; `mogeometry.surface` and `mogeometry.utilities` hold the
-modules, which follow geometry-central's files one for one.
+reaches it; `mogeometry.surface`, `mogeometry.pointcloud`, and
+`mogeometry.utilities` hold the modules, which follow geometry-central's files one for one.
 `docs/plan.md` gives what is ported and in what order the rest comes.
 """
 
@@ -129,6 +129,12 @@ from mogeometry.surface import (
     SegmentAngleType,
     transfer_a_to_b,
     transfer_b_to_a,
+    PoissonDiskOptions,
+    PoissonDiskSampler,
+    TuftedCover,
+    TuftedLaplacian,
+    build_intrinsic_tufted_cover,
+    build_tufted_laplacian,
     uniformize_disk,
     IntrinsicGeometry,
     LevelSetConstraint,
@@ -141,6 +147,7 @@ from mogeometry.surface import (
     NoMutationPolicy,
     ParameterizedMesh,
     Quantity,
+    FaceSide,
     SeparatedEdge,
     SignedHeatOptions,
     SignedHeatSolver,
@@ -242,6 +249,27 @@ from mogeometry.surface import (
     union_meshes,
     write_surface_mesh,
 )
+from mogeometry.pointcloud import (
+    Neighborhoods,
+    OrientedTransport,
+    Point,
+    PointCloud,
+    PointCloudHeatSolver,
+    PointData,
+    PointPositionGeometry,
+    PointQuantity,
+    PointRange,
+    PointTriangle,
+    SampledCloud,
+    best_fit_normal,
+    build_local_triangulations,
+    handle_to_flat_inds,
+    handle_to_inds,
+    read_point_cloud,
+    uniformly_sample_points_on_surface,
+    write_point_cloud,
+    write_point_cloud_to_bytes,
+)
 from mogeometry.utilities import (
     INVALID_IND,
     MESH_CHECKS,
@@ -254,6 +282,8 @@ from mogeometry.utilities import (
     ElementKind,
     MarkedDisjointSets,
     MeshData,
+    NearestNeighborFinder,
+    RandomGenerator,
     RayRayIntersectionResult2D,
     RaySegmentIntersectionResult2D,
     SegmentSegmentIntersectionResult2D,
@@ -263,6 +293,7 @@ from mogeometry.utilities import (
     clamp,
     complex_to_real,
     complexify,
+    discrete_cumulative,
     fmax,
     fmin,
     in_circle_test,

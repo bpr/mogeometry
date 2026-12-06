@@ -15,11 +15,12 @@ library is about 40,000 lines of C++.
    *Done:* `Vector2`, `Vector3`, `elementary_geometry` except
    `tri_tri_intersection` (744 lines, `tri_tri_intersect.cpp`; no users
    before layer 5), and `utilities.h`'s `PI`, `clamp`,
-   `regularize_angle`. *Deferred until a user needs them:* `Quaternion`,
-   `UnitVector3`, `DisjointSets`, the random-number helpers, and k-nearest
-   neighbors (point clouds, layer 7; MojoDEC's `KDTree`,
-   `mojodec.core.kd_tree`, may serve, after a check of its speed against
-   nanoflann's, ported here since mogeometry doesn't import MojoDEC).
+   `regularize_angle`, `DisjointSets`; with layer 7, the random-number
+   helpers (`RandomGenerator`) and k-nearest neighbors
+   (`NearestNeighborFinder`, a k-d tree written here: MojoDEC's `KDTree`
+   keeps each point as a `List` and breaks ties by traversal; its speed
+   against nanoflann's is not measured). *Deferred until a user needs
+   them:* `Quaternion`, `UnitVector3`.
 2. **Surface mesh** (`surface/surface_mesh`, `manifold_surface_mesh`,
    `halfedge_element_types`, `surface_mesh_factories`, `meshio`):
    the halfedge arrays, element handles and their navigation,
@@ -39,9 +40,11 @@ library is about 40,000 lines of C++.
    clean-ups except the outward orientation, which needs the ray
    tracer), `meshio`, and `surface_mesh_factories`, which return a
    `VertexPositionGeometry` (layer 3).
-   *Next:* the construction from a twin list (when a user needs it).
-   *Deferred:* the general `SurfaceMesh` (decided: manifold only, for now), `MeshData`
-   arithmetic operators, `RichSurfaceMeshData`.
+   The construction from a twin list (`FaceSide`) came with layer 7,
+   which builds the tufted cover with it.
+   *Deferred:* the general `SurfaceMesh` (decided: manifold only, for
+   now; the tufted cover does without it, AGENTS.md, Architecture),
+   `MeshData` arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
    `edge_length_geometry`, `vertex_position_geometry`): edge lengths,
@@ -176,9 +179,7 @@ library is about 40,000 lines of C++.
    (Bobenko and Izmestiev's method on an integer coordinates
    triangulation; geometry-central's margins are absolute and its
    Delaunay flips bypass the triangulation: fixed) complete layer 6.
-   *Next:* layer 7, point clouds.
-   The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
-   sampling goes with layer 7.
+   The tufted Laplacian and Poisson disk sampling came with layer 7.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer
@@ -186,6 +187,30 @@ library is about 40,000 lines of C++.
    geodesics, geodesic centroidal Voronoi tessellation, embed convex.
 7. **Point clouds** (`pointcloud/`): neighborhoods, local
    triangulations, the point cloud heat solver, sampling.
+   *Done:* `PointCloud` and `PointData` (a `Point` element kind; the
+   cloud's unfinished mutation scaffolding left out), nearest neighbors
+   (`NearestNeighborFinder`, a k-d tree in place of nanoflann, ties by
+   index), `PointPositionGeometry` (and its given-normals and
+   given-frames forms) with every quantity: neighbors, normals (signed
+   by a fixed rule where geometry-central's sign is Eigen's SVD's),
+   tangent bases, coordinates, and transport, the tufted triangulation,
+   Laplacian, connection Laplacian, and gradient; the local Delaunay
+   triangulations; `PointCloudHeatSolver` (distance, scalar extension,
+   transport, the log map, signed distance: its curve normals summed at
+   the nodes, its soft zero-set constraint holding every node, and its
+   singular systems grounded); `read_point_cloud`/`write_point_cloud`;
+   `uniformly_sample_points_on_surface`; and from `surface/`, the tufted
+   Laplacian of any triangle soup (`build_tufted_laplacian`,
+   `build_intrinsic_tufted_cover`) and Poisson disk sampling
+   (`PoissonDiskSampler`, its neighbor check and avoidance fixed), with
+   `RandomGenerator` (`std::mt19937` and libstdc++'s distributions, so
+   seeded runs repeat geometry-central's). Layer 7 is done, and with it
+   the port of geometry-central's algorithms.
+   *Not ported:* the general `SurfaceMesh` and what needs only it
+   (`separateNonmanifoldVertices`, `greedilyOrientFaces`, non-manifold
+   mesh files), `Quaternion`, `UnitVector3`, `RichSurfaceMeshData`,
+   `MeshData` arithmetic, `tri_tri_intersection`, and
+   `point_cloud_io`'s stream forms.
 
 **Beyond geometry-central** (*not scheduled*). geompp
 (https://github.com/amastrobera/geompp, MIT, C++20; surveyed at

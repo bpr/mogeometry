@@ -16,6 +16,8 @@ from std.testing import (
 
 from mogeometry import (
     PI,
+    RandomGenerator,
+    discrete_cumulative,
     Vector2,
     Vector3,
     clamp,
@@ -594,6 +596,58 @@ def test_tet_fourth_point() raises:
         Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), 0.1, 2, 2
     )
     assert_equal(flat.z, 0)
+
+
+# ===----------------------------------------------------------------------=== #
+# Random numbers
+# ===----------------------------------------------------------------------=== #
+
+
+def test_mt19937_matches_reference() raises:
+    """`RandomGenerator` is `std::mt19937`: the first 20 outputs and the
+    1021st, for four seeds."""
+    for c in _cases("mt19937"):
+        var g = RandomGenerator(UInt32(Int(c.inputs[0])))
+        for k in range(20):
+            assert_equal(Float64(g.next_u32()), c.outputs[k], String(k))
+        for _ in range(1000):
+            _ = g.next_u32()
+        assert_equal(Float64(g.next_u32()), c.outputs[20])
+
+
+def test_uniform_real_matches_reference() raises:
+    """`uniform_real` draws libstdc++'s `uniform_real_distribution`
+    (bit for bit but for a fused multiply-add: within a roundoff)."""
+    for c in _cases("uniform_real"):
+        var g = RandomGenerator(UInt32(Int(c.inputs[0])))
+        for k in range(20):
+            var x = g.uniform_real(c.inputs[1], c.inputs[2])
+            assert_almost_equal(
+                x,
+                c.outputs[k],
+                atol=2 * EPS * max(1.0, abs(c.outputs[k])),
+                rtol=0,
+            )
+
+
+def test_random_index_matches_reference() raises:
+    """`random_index` draws libstdc++'s `uniform_int_distribution`
+    (Lemire's method), including sizes where it rejects."""
+    for c in _cases("random_index"):
+        var g = RandomGenerator(12345)
+        var size = Int(c.inputs[0])
+        for k in range(20):
+            assert_equal(Float64(g.random_index(size)), c.outputs[k])
+
+
+def test_discrete_matches_reference() raises:
+    """`discrete` draws `std::discrete_distribution` (a single weight
+    always gives 0)."""
+    for c in _cases("discrete"):
+        var g = RandomGenerator(9)
+        var cp = discrete_cumulative(c.inputs)
+        for k in range(20):
+            assert_equal(Float64(g.discrete(cp)), c.outputs[k])
 
 
 def main() raises:

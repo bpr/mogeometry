@@ -31,8 +31,9 @@ built from) instead of keeping a reference to the geometry, so
 `compute_distance()` takes the geometry (for its edge lengths, to place
 the sources), and `compute_distance_rhs()` takes nothing but the
 right-hand side. Its geometry must be the one the solver was built
-from, unchanged since. A non-manifold mesh's tufted cover is not built
-(meshes here are manifold). The robust Laplacian works on meshes with
+from, unchanged since. A solver can also be built on a tufted cover
+(`tufted_laplacian`), on the vertices it covers, as the point cloud heat
+solver does. The robust Laplacian works on meshes with
 boundary, where geometry-central's `flip_to_delaunay` throws (see
 `simple_idt`).
 
@@ -64,6 +65,7 @@ from mogeometry.surface.intrinsic_mollification import mollify_intrinsic
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.simple_idt import flip_to_delaunay
 from mogeometry.surface.surface_point import SurfacePoint
+from mogeometry.surface.tufted_laplacian import TuftedCover
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
@@ -108,10 +110,15 @@ struct _Systems(Movable):
 
 
 def _systems(
-    mut geom: Some[IntrinsicGeometry], t_coef: Float64
+    mut geom: Some[IntrinsicGeometry],
+    t_coef: Float64,
+    parents: List[Int] = List[Int](),
+    n_parents: Int = 0,
 ) raises -> _Systems:
     """Factors the heat and Poisson systems of a geometry and copies its
-    per-face data."""
+    per-face data. With `parents` (a tufted cover's `vertex_parents`), the
+    matrices and the face data are folded onto the `n_parents` vertices
+    the cover's vertices copy."""
     comptime Q = Quantity
     ref mesh = geom.mesh()
 
@@ -124,14 +131,14 @@ def _systems(
 
     geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
     geom.require[Q.COTAN_LAPLACIAN]()
-    ref m = geom.vertex_lumped_mass_matrix()
-    ref l = geom.cotan_laplacian()
+    var folded = len(parents) > 0
+    var n = n_parents if folded else mesh.n_vertices()
+    var m = _fold(geom.vertex_lumped_mass_matrix(), parents, n)
+    var l = _fold(geom.cotan_laplacian(), parents, n)
     var heat = SparseCholesky(m + l * short_time)
     # L is only semidefinite; the shift makes it definite (geometry-central
     # does the same for Eigen's Cholesky)
-    var poisson = SparseCholesky(
-        l + CSRMatrix.identity(mesh.n_vertices()) * 1e-6
-    )
+    var poisson = SparseCholesky(l + CSRMatrix.identity(n) * 1e-6)
 
     # each face's tails, halfedge vectors, and cotan weights, in the order
     # of its halfedges, for the divergence
@@ -141,18 +148,19 @@ def _systems(
     ref index = geom.vertex_indices()
     ref vectors = geom.halfedge_vectors_in_face()
     ref cotans = geom.halfedge_cotan_weights()
-    var n = 3 * mesh.n_faces()
+    var n_slots = 3 * mesh.n_faces()
     var out = _Systems(
         short_time,
         heat^,
         poisson^,
-        List[Int](capacity=n),
-        List[Vector2](capacity=n),
-        List[Float64](capacity=n),
+        List[Int](capacity=n_slots),
+        List[Vector2](capacity=n_slots),
+        List[Float64](capacity=n_slots),
     )
     for f in mesh.faces():
         for he in mesh.adjacent_halfedges(f):
-            out.tails.append(index[mesh.vertex(he)])
+            var tail = index[mesh.vertex(he)]
+            out.tails.append(parents[tail] if folded else tail)
             out.vectors.append(vectors[he])
             out.cotans.append(cotans[he])
 
@@ -163,6 +171,18 @@ def _systems(
     geom.unrequire[Q.HALFEDGE_VECTORS_IN_FACE]()
     geom.unrequire[Q.HALFEDGE_COTAN_WEIGHTS]()
     return out^
+
+
+def _fold(matrix: CSRMatrix, parents: List[Int], n: Int) raises -> CSRMatrix:
+    """Returns `matrix` with each row and column index replaced by its
+    parent (entries summed), or a copy if `parents` is empty."""
+    if len(parents) == 0:
+        return matrix.copy()
+    var coo = matrix.to_coo()
+    for k in range(len(coo.rows)):
+        coo.rows[k] = parents[coo.rows[k]]
+        coo.cols[k] = parents[coo.cols[k]]
+    return CSRMatrix.from_coo(n, n, coo.rows, coo.cols, coo.values)
 
 
 def _bary_distance(b1: Vector3, b2: Vector3, lengths: Vector3) -> Float64:
@@ -242,6 +262,36 @@ struct HeatMethodDistanceSolver(Movable):
         self.use_robust_laplacian = use_robust_laplacian
         self.short_time = systems.short_time
         self._n_vertices = geom.mesh().n_vertices()
+        self._s = systems^
+
+    def __init__(
+        out self, mut cover: TuftedCover, t_coef: Float64 = 1.0
+    ) raises:
+        """Builds and factors the heat and Poisson systems of a tufted
+        cover, on the vertices it covers: the cover's matrices folded onto
+        them, and its faces' gradients and divergences read and written at
+        the vertices their corners copy (geometry-central runs its solver
+        on the cover itself, whose vertices are the input's).
+
+        Args:
+            cover: The tufted cover (its quantities are required and
+                unrequired).
+            t_coef: The time step, as a multiple of the cover's mean edge
+                length squared (defaults to 1).
+
+        Raises:
+            Error: If a system does not factor.
+        """
+        var systems = _systems(
+            cover.geometry,
+            t_coef,
+            cover.vertex_parents,
+            cover.n_input_vertices,
+        )
+        self.t_coef = t_coef
+        self.use_robust_laplacian = False
+        self.short_time = systems.short_time
+        self._n_vertices = cover.n_input_vertices
         self._s = systems^
 
     # ===------------------------------------------------------------------=== #
@@ -383,6 +433,58 @@ struct HeatMethodDistanceSolver(Movable):
         geom.unrequire[Q.EDGE_LENGTHS]()
         geom.unrequire[Q.VERTEX_INDICES]()
         return out^
+
+    def n_vertices(self) -> Int:
+        """Returns the number of vertices the systems are on.
+
+        Returns:
+            The count.
+        """
+        return self._n_vertices
+
+    def heat_solve(self, rhs: RealArray) raises -> RealArray:
+        """Solves the heat system `(M + t L) u = rhs` (geometry-central's
+        `heatSolver->solve`).
+
+        Args:
+            rhs: The right-hand side, by dense vertex index.
+
+        Returns:
+            The solution.
+
+        Raises:
+            Error: If `rhs` has the wrong length.
+        """
+        self._check_length(rhs)
+        return self._s.heat.solve(rhs)
+
+    def poisson_solve(self, rhs: RealArray) raises -> RealArray:
+        """Solves the Poisson system `(L + 1e-6 I) u = rhs`
+        (geometry-central's `poissonSolver->solve`).
+
+        Args:
+            rhs: The right-hand side, by dense vertex index.
+
+        Returns:
+            The solution.
+
+        Raises:
+            Error: If `rhs` has the wrong length.
+        """
+        self._check_length(rhs)
+        return self._s.poisson.solve(rhs)
+
+    def _check_length(self, rhs: RealArray) raises:
+        if len(rhs) != self._n_vertices:
+            raise Error(
+                String(
+                    "HeatMethodDistanceSolver: ",
+                    len(rhs),
+                    " values for ",
+                    self._n_vertices,
+                    " vertices",
+                )
+            )
 
     def compute_distance_rhs(self, rhs: RealArray) raises -> RealArray:
         """Returns the distance from heat placed by hand.
