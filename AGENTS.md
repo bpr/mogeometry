@@ -54,8 +54,11 @@ and the ray tracer (`MeshRayTracer`, which also orients a
 `catmull_clark_subdivide`, `loop_subdivide`), remeshing (`remesh`),
 quadric error simplification (`quadric_error_simplify`), and surgery
 (`cut_along_edges`); and the start of layer 6 (intrinsic
-triangulations): the signpost triangulation
-(`SignpostIntrinsicTriangulation`).
+triangulations): the signpost and integer coordinates triangulations
+(`SignpostIntrinsicTriangulation`,
+`IntegerCoordinatesIntrinsicTriangulation`, both an
+`IntrinsicTriangulation`), normal coordinates, and the common
+subdivision (`CommonSubdivision`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -866,6 +869,36 @@ Record each decision here, with its reason, when it is made.
   flip, trace, and refine tests on spot, exact invariance under scaling
   by a power of two, the boundary kept, insertion and removal, sampling
   and restricting data, errors.
+- Integer coordinates reference data
+  (`tests/data/integer_coordinates_intrinsic_triangulation/`) is, on the
+  signpost meshes, the same kinds of queries (a new triangulation, the
+  intrinsic Delaunay triangulation with input edges traced and points of
+  the triangulation placed on the input, a script of insertions and
+  splits that flips the halves of a split input edge away, refinement on
+  the grid, torus, and cap), each state with its normal coordinates and
+  roundabouts, and the common subdivision: every point (both locations),
+  the points along every edge of both meshes, and the triangulated mesh
+  with each face's sources. geometry-central is wrong in places (the
+  module's doc string), so the driver records a corrected copy.
+  Connectivity, coordinates, roundabouts, and the subdivision's
+  structure must match exactly; points and lengths within 32768
+  roundoffs (observed 10212 and 9376, both in the cap's refinement, where
+  a difference from one inserted vertex carries on; 130 elsewhere).
+  The signpost reference records its subdivision too (the driver's
+  corrected copy: every parallel marker, no compress). Exact answers: a
+  flat mesh's lengths, and every subdivision point placed alike on both
+  meshes, to 1e-13 through insertions beside a split input edge whose
+  halves were flipped away (1e-8 after refinement: a vertex is placed by
+  least squares from nearby crossings), geometry-central's integer and
+  subdivision tests on spot and bob (the two triangulations' traces and
+  subdivisions agreeing), a boundary insertion's angle sum, handles
+  valid across the subdivision, normal coordinate arithmetic (a corner
+  coordinate floors halves, as geometry-central's unsigned arithmetic
+  does). `tests/test_common_subdivision.mojo` checks the subdivision of
+  either triangulation by exact answers: lengths from `A`'s positions,
+  `A`'s lengths, and `B`'s lengths agreeing; each face of `A` exactly
+  covered; interpolation matrices; face data copies; mass matrices
+  summing to the area; one parallel marker per shared edge.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

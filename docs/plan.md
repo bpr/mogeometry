@@ -143,23 +143,25 @@ library is about 40,000 lines of C++.
    removes another vertex, so its manager moves the wrong one), and
    `separate_edge` handles an edge with both ends on the boundary.
    Layer 5 is complete (intrinsic mollification came with layer 4). The
-   start of layer 6: the signpost intrinsic triangulation
-   (`SignpostIntrinsicTriangulation`: flips to Delaunay, Delaunay
-   refinement, insertion and removal, tracing both ways, equivalent
-   points; an `IntrinsicGeometry` of its own mesh, so every operator
-   applies). geometry-central's is wrong in places (its vertex placement
-   priority, negative signposts, the input edge lookup by index, rounding
-   deciding the refinement order, traced placements and traces along
-   input edges ending 1e-9 off), and its tracer ends traces aimed at an
-   edge 1e-9 past it: all fixed. Its refinement leaves faces beside a
-   vertex between fixed edges under 60 degrees unrefined, slivers
-   included (1.9 degrees beside a marked diagonal's end on a flat grid);
-   the port keeps that rule.
-   *Next:* the integer coordinates triangulation with normal
-   coordinates, then the common subdivision (and the transfer functions
-   on it); the shared part of geometry-central's `IntrinsicTriangulation`
-   (flipping, refinement, the queries) then moves from the signpost
-   module into a trait both triangulations conform to.
+   start of layer 6: the intrinsic triangulations, sharing a trait
+   (`IntrinsicTriangulation`: flipping to Delaunay, Delaunay refinement,
+   circumcenter insertion, the queries) and each an `IntrinsicGeometry`
+   of its own mesh: the signpost triangulation
+   (`SignpostIntrinsicTriangulation`) and the integer coordinates one
+   (`IntegerCoordinatesIntrinsicTriangulation`, on `NormalCoordinates`),
+   with their common subdivision (`CommonSubdivision`: its mesh,
+   interpolation, lengths, mass matrices). geometry-central is wrong in
+   places in each (the modules' doc strings), and its tracer ends traces
+   aimed at an edge 1e-9 past it: all fixed. Its refinement leaves faces
+   beside a vertex between fixed edges under 60 degrees unrefined,
+   slivers included (1.9 degrees beside a marked diagonal's end on a flat
+   grid); the port keeps that rule. The integer triangulation places an
+   inserted vertex by a least-squares fit to nearby crossings, accurate
+   to about 1e-9 where they cluster (geometry-central's own note).
+   *Next:* the transfer functions (attribute transfer between the input
+   and an intrinsic triangulation through the common subdivision), then
+   flip geodesics, the geodesic centroidal Voronoi tessellation, and
+   embed convex.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling goes with layer 7.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

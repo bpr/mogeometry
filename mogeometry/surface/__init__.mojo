@@ -158,9 +158,32 @@ from mogeometry.surface.subdivide import (
     linear_subdivide,
     loop_subdivide,
 )
-from mogeometry.surface.signpost_intrinsic_triangulation import (
+from mogeometry.surface.common_subdivision import (
+    CSIntersectionType,
+    CommonSubdivision,
+    CommonSubdivisionPoint,
+    slice_face,
+)
+from mogeometry.surface.integer_coordinates_intrinsic_triangulation import (
+    IntegerCoordinatesIntrinsicTriangulation,
+)
+from mogeometry.surface.normal_coordinates import (
+    NormalCoordinates,
+    NormalCoordinatesCrossing,
+    NormalCoordinatesCurve,
+    compute_vertex_insertion_crossing_counts,
+    corner_coord,
+    flip_normal_coordinates,
+    generate_full_single_geodesic_geometry,
+    strict_corner_coord,
+    strict_degree,
+)
+from mogeometry.surface.intrinsic_triangulation import (
     AngleCircumradiusPredicate,
+    IntrinsicTriangulation,
     RefinementPredicate,
+)
+from mogeometry.surface.signpost_intrinsic_triangulation import (
     SignpostIntrinsicTriangulation,
 )
 from mogeometry.surface.surgery import CutMesh, cut_along_edges

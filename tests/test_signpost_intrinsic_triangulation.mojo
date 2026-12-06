@@ -17,6 +17,7 @@ from std.testing import (
 
 from mogeometry import (
     AngleCircumradiusPredicate,
+    CSIntersectionType,
     Edge,
     EdgeData,
     EdgeLengthGeometry,
@@ -349,6 +350,81 @@ def _check_intrinsic_traces(
         )
 
 
+def _check_subdivision(
+    mut tri: SignpostIntrinsicTriangulation,
+    mut lines: Lines,
+    mut worst: Worst,
+    label: String,
+) raises:
+    ref cs = tri.common_subdivision()
+    var w = lines.next()
+    if w[0] == "counts":
+        var c = cs.element_counts()
+        assert_equal(c[0], atol(w[1]), String(label, ": subdivision vertices"))
+        assert_equal(c[1], atol(w[2]), String(label, ": subdivision edges"))
+        assert_equal(c[2], atol(w[3]), String(label, ": subdivision faces"))
+        return
+    assert_equal(w[0], "cs", label)
+    var n = atol(w[1])
+    assert_equal(len(cs.points), n, String(label, ": subdivision points"))
+    for i in range(n):
+        var x = lines.next()
+        var pl = String(label, " subdivision point ", i)
+        ref p = cs.points[i]
+        assert_equal(
+            p.intersection_type, CSIntersectionType(UInt8(atol(x[1]))), pl
+        )
+        var k = 2
+        _check_point(cs.mesh_a, p.pos_a, _point(x, k), worst, pl)
+        _check_point(cs.mesh_b, p.pos_b, _point(x, k), worst, pl)
+        assert_equal(p.orientation, atol(x[k]) == 1, pl)
+    while lines.peek() == "a" or lines.peek() == "b":
+        var x = lines.next()
+        var ids = List[Int]()
+        for j in range(atol(x[2])):
+            ids.append(atol(x[3 + j]))
+        if x[0] == "a":
+            assert_equal(
+                cs.points_along_a[cs.mesh_a.edge(atol(x[1]))],
+                ids,
+                String(label, ": points along input edge ", x[1]),
+            )
+        else:
+            assert_equal(
+                cs.points_along_b[cs.mesh_b.edge(atol(x[1]))],
+                ids,
+                String(label, ": points along edge ", x[1]),
+            )
+    w = lines.next()
+    assert_equal(w[0], "counts", label)
+    var c = cs.element_counts()
+    assert_equal(c[0], atol(w[1]), label)
+    assert_equal(c[1], atol(w[2]), label)
+    assert_equal(c[2], atol(w[3]), label)
+    if lines.peek() != "csmesh":
+        return
+    w = lines.next()
+    cs.construct_mesh()
+    ref m = cs.mesh()
+    assert_equal(
+        m.n_vertices(), atol(w[1]), String(label, ": subdivision mesh")
+    )
+    assert_equal(m.n_faces(), atol(w[2]), String(label, ": subdivision mesh"))
+    for v in m.vertices():
+        var x = lines.next()
+        assert_equal(v.index(), atol(x[1]), label)
+        assert_equal(cs.source_points[v.index()], atol(x[2]), label)
+    for f in m.faces():
+        var x = lines.next()
+        var h = m.halfedge(f)
+        var fl = String(label, " subdivision face ", f.index())
+        assert_equal(m.vertex(h).index(), atol(x[1]), fl)
+        assert_equal(m.vertex(m.next(h)).index(), atol(x[2]), fl)
+        assert_equal(m.vertex(m.next(m.next(h))).index(), atol(x[3]), fl)
+        assert_equal(cs.source_face_a[f.index()].index(), atol(x[4]), fl)
+        assert_equal(cs.source_face_b[f.index()].index(), atol(x[5]), fl)
+
+
 def _mesh_and_lengths(
     mut lines: Lines,
 ) raises -> EdgeLengthGeometry:
@@ -415,6 +491,7 @@ def _query_delaunay(
         _check_point(tri.mesh(), on_intrinsic, q, worst, pl)
         var back = tri.equivalent_point_on_input(q)
         _check_point(tri.input_mesh(), back, r, worst, pl)
+    _check_subdivision(tri, lines, worst, label)
 
 
 def _query_insert(
@@ -463,6 +540,7 @@ def _query_insert(
     _check_state(tri, lines, scale, worst, label)
     _check_summary(tri, lines, worst, label)
     _check_intrinsic_traces(tri, lines, worst, label)
+    _check_subdivision(tri, lines, worst, label)
 
 
 def _query_refine(

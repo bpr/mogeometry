@@ -31,6 +31,7 @@ each with the C++ driver that wrote it:
 | `quadric_error_simplification/` | `quadric_error_simplification/reference.cpp` | `tests/test_quadric_error_simplification.mojo` |
 | `surgery/` | `surgery/reference.cpp` | `tests/test_surgery.mojo` |
 | `signpost_intrinsic_triangulation/` | `signpost_intrinsic_triangulation/reference.cpp` | `tests/test_signpost_intrinsic_triangulation.mojo` |
+| `integer_coordinates_intrinsic_triangulation/` | `integer_coordinates_intrinsic_triangulation/reference.cpp` | `tests/test_integer_coordinates_intrinsic_triangulation.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -352,6 +353,19 @@ halfedge's signpost, by raw index. It comes from a corrected copy of
 geometry-central's signpost code and of its tracer (listed in the
 driver's header, each fix marked FIX); the driver checks that
 geometry-central's own `flipToDelaunay` equals the copy's bit for bit.
+The Delaunay and insertion queries end with the common subdivision (its
+points, the points along each edge of both meshes, its triangulated
+mesh).
+
+`integer_coordinates_intrinsic_triangulation/reference.txt` holds the
+same kinds of queries for the integer coordinates triangulation on the
+same meshes (refinement on all but bob_small, its variants on the grid
+and the torus), each state with the normal coordinates and roundabouts,
+and the common subdivision (in full for the Delaunay, insertion, and
+plain refinement queries, counted for the variants). It comes from a
+corrected copy of geometry-central's class, with the signpost driver's
+tracer and refinement fixes (listed in the driver's header); the driver
+checks that geometry-central's own `flipToDelaunay` equals the copy's.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

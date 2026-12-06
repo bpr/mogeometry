@@ -40,7 +40,12 @@
 //   8. an edge along an input edge (a piece of one split) is reported as its
 //      ends' locations, and an input edge still covered by such edges as the
 //      chain of vertices along it (geometry-central traces both along an
-//      edge, the tracer's worst case: they end 1e-9 off).
+//      edge, the tracer's worst case: they end 1e-9 off);
+//   9. the common subdivision is built without compressing the mesh, with an
+//      EDGE_PARALLEL marker for every edge along an input edge (geometry-
+//      central's loop stops before the last pair along each input edge, so
+//      it records none for an unsplit edge), each the edge known to lie along
+//      the input edge.
 //
 // The driver checks that geometry-central's own flipToDelaunay equals the
 // copy's bit for bit (no fix touches it).
@@ -63,14 +68,17 @@
 //   h I ANGLE                  (each halfedge's signpost angle, if H > 0)
 //
 // A POINT is `v I`, `e I T`, or `f I B0 B1 B2` (doubles as bit patterns).
-// A path is `path K POINT...`.
+// A path is `path K POINT...`. A common subdivision is written as in the
+// integer coordinates driver (`cs`, `p`, `a`, `b`, `counts`, `csmesh`, `mv`,
+// `mf` lines).
 //
 // Queries: `init` (a new triangulation's state); `delaunay` (after
 // flipToDelaunay: state, min_angle, delaunay, each intrinsic edge traced
 // along the input, each input edge along the triangulation, and
 // `equivalent` points: an input point, its point on the triangulation, and
-// that point back on the input); `insert` (a script of `op` lines, each
-// with its arguments and result, then the state and traces); `refine*`
+// that point back on the input; then the common subdivision); `insert` (a
+// script of `op` lines, each with its arguments and result, then the state,
+// traces, and the subdivision); `refine*`
 // (`params ANGLE RADIUS MAX`, the `marked_input` edges if any, then after
 // delaunayRefine the state without signposts, min_angle, delaunay, each
 // face's parent input face or -1, and the `marked` edges).
@@ -98,6 +106,7 @@
 #include <cstring>
 #include <functional>
 #include <iomanip>
+#include <map>
 #include <memory>
 #include <queue>
 #include <string>
@@ -1961,7 +1970,7 @@ void FixedSignpost::resolveNewVertex(Vertex newV, SurfacePoint intrinsicPoint) {
 
 void FixedSignpost::constructCommonSubdivision() {
 
-  intrinsicMesh->compress();
+  // FIX 9: no compress (handles held by the caller stay valid)
 
   // Do all the tracing
   EdgeData<std::vector<SurfacePoint>> traces = traceAllIntrinsicEdgesAlongInput();
@@ -1974,8 +1983,7 @@ void FixedSignpost::constructCommonSubdivision() {
   VertexData<CommonSubdivisionPoint*> aVtx(inputMesh);
   VertexData<CommonSubdivisionPoint*> bVtx(*intrinsicMesh);
 
-  for (size_t iV = 0; iV < intrinsicMesh->nVertices(); iV++) {
-    Vertex vB = intrinsicMesh->vertex(iV);
+  for (Vertex vB : intrinsicMesh->vertices()) { // FIX 9: live vertices
     SurfacePoint pA = vertexLocations[vB];
 
     switch (pA.type) {
@@ -2070,7 +2078,9 @@ void FixedSignpost::constructCommonSubdivision() {
 
     // Walk along the edge, any time we see two consecutive vertex points, there must be a
     // parallel edge there.
-    for (size_t iP = 1; iP + 1 < vec.size(); iP++) {
+    // FIX 9: every consecutive pair, the last included (geometry-central
+    // stops before it, so it records no marker for an unsplit edge)
+    for (size_t iP = 1; iP < vec.size(); iP++) {
 
       if (vec[iP - 1]->posB.type == SurfacePointType::Vertex && vec[iP]->posB.type == SurfacePointType::Vertex) {
 
@@ -2086,12 +2096,12 @@ void FixedSignpost::constructCommonSubdivision() {
         // Note: I'm 90% sure that this is fine, and this search should always find exactly one matching edge.
         // The reasoning why is that the common subdivision is always a simplicial complex, and this segment is
         // and edge of the common subdivision, so it must be unique between its endpoints.
+        // FIX 9: preferring the edge known to lie along this input edge
         bool found = false;
         for (Halfedge he : vec[iP - 1]->posB.vertex.outgoingHalfedges()) {
-          if (he.tipVertex() == vec[iP]->posB.vertex) {
+          if (he.tipVertex() == vec[iP]->posB.vertex && (!found || inputEdge[he.edge()] == (long long)e.getIndex())) {
             csPoint.posB = SurfacePoint(he.edge(), 0.5);
             found = true;
-            break;
           }
         }
         GC_SAFETY_ASSERT(found, "could not align shared edges in common subdivision");
@@ -2511,6 +2521,41 @@ static void putSummary(FixedSignpost& tri) {
   std::printf("\ndelaunay %d\n", tri.isDelaunay() ? 1 : 0);
 }
 
+
+static void putSubdivision(FixedSignpost& tri, bool withMesh) {
+  CommonSubdivision& cs = tri.getCommonSubdivision();
+  std::map<const CommonSubdivisionPoint*, size_t> id;
+  for (size_t i = 0; i < cs.subdivisionPoints.size(); i++) id[&cs.subdivisionPoints[i]] = i;
+  std::printf("cs %zu\n", cs.subdivisionPoints.size());
+  for (const CommonSubdivisionPoint& p : cs.subdivisionPoints) {
+    std::printf("p %d", (int)p.intersectionType);
+    putPoint(p.posA), putPoint(p.posB);
+    std::printf(" %d\n", p.orientation ? 1 : 0);
+  }
+  for (Edge e : tri.inputMesh.edges()) {
+    std::printf("a %zu %zu", e.getIndex(), cs.pointsAlongA[e].size());
+    for (auto q : cs.pointsAlongA[e]) std::printf(" %zu", id[q]);
+    std::printf("\n");
+  }
+  for (Edge e : tri.intrinsicMesh->edges()) {
+    std::printf("b %zu %zu", e.getIndex(), cs.pointsAlongB[e].size());
+    for (auto q : cs.pointsAlongB[e]) std::printf(" %zu", id[q]);
+    std::printf("\n");
+  }
+  size_t nV, nE, nF;
+  std::tie(nV, nE, nF) = cs.elementCounts();
+  std::printf("counts %zu %zu %zu\n", nV, nE, nF);
+  if (!withMesh) return;
+  cs.constructMesh(true);
+  std::printf("csmesh %zu %zu\n", cs.mesh->nVertices(), cs.mesh->nFaces());
+  for (Vertex v : cs.mesh->vertices()) std::printf("mv %zu %zu\n", v.getIndex(), id[cs.sourcePoints[v]]);
+  for (Face f : cs.mesh->faces()) {
+    Halfedge h = f.halfedge();
+    std::printf("mf %zu %zu %zu %zu %zu\n", h.vertex().getIndex(), h.next().vertex().getIndex(),
+                h.next().next().vertex().getIndex(), cs.sourceFaceA[f].getIndex(), cs.sourceFaceB[f].getIndex());
+  }
+}
+
 struct Input {
   std::unique_ptr<ManifoldSurfaceMesh> mesh;
   std::unique_ptr<EdgeLengthGeometry> geom;
@@ -2593,6 +2638,7 @@ static void emit(const std::string& name, const Polygons& faces, const std::vect
       putPoint(p), putPoint(q), putPoint(r);
       std::printf("\n");
     }
+    putSubdivision(tri, true);
     std::printf("done\n");
   }
 
@@ -2639,6 +2685,7 @@ static void emit(const std::string& name, const Polygons& faces, const std::vect
     putSummary(tri);
     std::printf("intrinsic_traces %zu\n", m.nEdges());
     for (Edge e : m.edges()) putPath(tri.traceIntrinsicHalfedgeAlongInput(e.halfedge()));
+    putSubdivision(tri, true);
     std::printf("done\n");
   }
 
