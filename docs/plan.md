@@ -187,6 +187,25 @@ library is about 40,000 lines of C++.
 7. **Point clouds** (`pointcloud/`): neighborhoods, local
    triangulations, the point cloud heat solver, sampling.
 
+**Beyond geometry-central** (*not scheduled*). geompp
+(https://github.com/amastrobera/geompp, MIT, C++20; surveyed at
+`afe2a2a`, 2026-10-10) is a general 2D/3D computational geometry
+library (Sunday, O'Rourke, de Berg et al.) that barely overlaps
+geometry-central. What it has and mogeometry lacks: the 2D convex hull
+(monotone chain); polygon triangulation (ear clipping, best-fit ears,
+monotone partition, constrained Delaunay of a ring); Delaunay of a 2D
+point set; the minimum-area rectangle (rotating calipers); a bounding
+ball; PCA axes and an oriented box; segment intersection (Shamos-Hoey,
+Bentley-Ottmann); winding numbers; polyline simplification (RDP,
+Visvalingam-Whyatt); polygon booleans by map overlay; polygonization
+(Hertel-Mehlhorn, merging coplanar triangles). A port would credit it
+but not keep its numerics: every predicate compares against one
+absolute, thread-global tolerance (`DECIMAL_PRECISION`, about 1e-9), so
+results depend on scale, and its "minimum" bounding ball is Ritter's
+approximation (Welzl's algorithm is exact). Its ear clipping would also
+fix `SimplePolygonMesh.triangulate`, which fans non-convex faces. A
+reference driver can build it with the `ref` environment's gcc 15.
+
 `numerical/` (Eigen and SuiteSparse wrappers) is not ported: its users
 call molina's `CSRMatrix`, `SparseLDLT`/`SparseCholesky`, `cg`,
 `minres`, and `eigsh`.
