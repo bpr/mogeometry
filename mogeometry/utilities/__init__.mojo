@@ -48,6 +48,7 @@ from mogeometry.utilities.utilities import (
     fmax,
     fmin,
     libm_exp,
+    libm_fmod,
     libm_pow,
     regularize_angle,
 )

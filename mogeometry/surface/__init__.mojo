@@ -158,6 +158,11 @@ from mogeometry.surface.subdivide import (
     linear_subdivide,
     loop_subdivide,
 )
+from mogeometry.surface.signpost_intrinsic_triangulation import (
+    AngleCircumradiusPredicate,
+    RefinementPredicate,
+    SignpostIntrinsicTriangulation,
+)
 from mogeometry.surface.surgery import CutMesh, cut_along_edges
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (

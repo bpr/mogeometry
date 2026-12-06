@@ -142,11 +142,26 @@ library is about 40,000 lines of C++.
    `collapse_edge_triangular` at an ear removes the ear (geometry-central
    removes another vertex, so its manager moves the wrong one), and
    `separate_edge` handles an edge with both ends on the boundary.
-   *Next:* layer 5 is complete (intrinsic mollification came with layer
-   4); layer 6, intrinsic triangulations, starting with the signpost
-   triangulation.
+   Layer 5 is complete (intrinsic mollification came with layer 4). The
+   start of layer 6: the signpost intrinsic triangulation
+   (`SignpostIntrinsicTriangulation`: flips to Delaunay, Delaunay
+   refinement, insertion and removal, tracing both ways, equivalent
+   points; an `IntrinsicGeometry` of its own mesh, so every operator
+   applies). geometry-central's is wrong in places (its vertex placement
+   priority, negative signposts, the input edge lookup by index, rounding
+   deciding the refinement order, traced placements and traces along
+   input edges ending 1e-9 off), and its tracer ends traces aimed at an
+   edge 1e-9 past it: all fixed. Its refinement leaves faces beside a
+   vertex between fixed edges under 60 degrees unrefined, slivers
+   included (1.9 degrees beside a marked diagonal's end on a flat grid);
+   the port keeps that rule.
+   *Next:* the integer coordinates triangulation with normal
+   coordinates, then the common subdivision (and the transfer functions
+   on it); the shared part of geometry-central's `IntrinsicTriangulation`
+   (flipping, refinement, the queries) then moves from the signpost
+   module into a trait both triangulations conform to.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
-   sampling and the transfer functions go with layer 6.
+   sampling goes with layer 7.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error
    simplification, surgery, intrinsic mollification.
 6. **Intrinsic triangulations**: simple IDT, signpost, integer

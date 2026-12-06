@@ -25,9 +25,14 @@ barrier edge (`hit_boundary`), or after `max_iters` crossings.
 *Differences from geometry-central:* a zero vector ends at the start
 point (geometry-central leaves the end point unset); a trace that stops
 on the edge it starts from, at the boundary, keeps its whole length
-unused (geometry-central subtracts an uninitialized value); `max_iters`
-is -1 for no limit; `trim_trace_result()` takes the mesh. The Cartesian
-to barycentric conversions solve by Cramer's rule rather than Eigen's QR
+unused (geometry-central subtracts an uninitialized value); a trace
+whose end is within rounding (1e-9 of the step) of the edge it would
+cross ends in its face, on that edge (geometry-central steps 1e-9 of the
+length into the next face, so a trace aimed at an edge ends up to 1e-9
+past it: the vertices its signpost triangulation inserted on marked edges
+of a wavy grid landed 1.1e-9 off them); `max_iters` is -1 for no limit;
+`trim_trace_result()` takes the mesh. The Cartesian to barycentric
+conversions solve by Cramer's rule rather than Eigen's QR
 (`barycentric_coordinate_helpers`), so results agree with
 geometry-central's up to rounding.
 
@@ -286,6 +291,12 @@ def _trace_in_face_barycentric(
             t_ray = raw
             cross_he = curr
             i_opp = i
+    # the end is within rounding of the edge: end on it, in this face
+    # (geometry-central steps a 1e-9 of the length into the next face)
+    if cross_he != Halfedge() and t_ray >= 1.0 - _EPS_LOOSE:
+        return _Step.ended(
+            SurfacePoint(face, project_inside_triangle(end)), vec_dir, 0.0
+        )
     t_ray = clamp(t_ray, 0.0, 1.0 - _EPS_LOOSE)
 
     if cross_he == Halfedge():

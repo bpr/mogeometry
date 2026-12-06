@@ -19,6 +19,7 @@ from mogeometry import (
     TraceOptions,
     Vector2,
     Vector3,
+    Vertex,
     VertexPositionGeometry,
     barycentric_displacement_to_cartesian,
     cartesian_vector_to_barycentric,
@@ -624,6 +625,36 @@ def test_trace_wraps_around_a_flat_torus() raises:
                 abs(r.end_point.face_coords[k] - start.face_coords[k]) < 1e-13
             )
         assert_true(abs(r.length - period) < 1e-14)
+
+
+def test_trace_aimed_at_an_edge_ends_on_it() raises:
+    # From inside a triangle to points of its edge to the next: rounding
+    # puts some ends a hair outside, and those end on the edge too
+    # (geometry-central steps 1e-9 of the length into the next face)
+    var geom = make_manifold_surface_mesh_and_geometry(
+        [[0, 1, 2], [0, 2, 3]],
+        [
+            Vector3(0, 0, 0),
+            Vector3(1.3, 0.1, 0),
+            Vector3(1.1, 0.9, 0),
+            Vector3(-0.2, 1.2, 0),
+        ],
+    )
+    ref pos = geom.vertex_positions()
+    var start = SurfacePoint(geom.mesh().face(0), Vector3(0.2, 0.5, 0.3))
+    var a = start.interpolate(geom.mesh(), pos)
+    var worst = 0.0
+    for k in range(1, 200):
+        var t = Float64(k) / 200.0
+        var target = (1 - t) * pos[Vertex(0)] + t * pos[Vertex(2)]
+        var d = target - a
+        # in face 0's frame: its first halfedge (0 -> 1) along x
+        var x = (pos[Vertex(1)] - pos[Vertex(0)]).normalize()
+        var y = Vector3(-x.y, x.x, 0.0)
+        var r = trace_geodesic(geom, start, Vector2(d.dot(x), d.dot(y)))
+        var end = r.end_point.interpolate(geom.mesh(), pos)
+        worst = max(worst, (end - target).norm())
+    assert_true(worst < 1e-15, String("ended off the edge by ", worst))
 
 
 def test_zero_vector_and_barycentric_form() raises:

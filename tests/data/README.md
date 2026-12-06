@@ -30,6 +30,7 @@ each with the C++ driver that wrote it:
 | `remeshing/` | `remeshing/reference.cpp` | `tests/test_remeshing.mojo` |
 | `quadric_error_simplification/` | `quadric_error_simplification/reference.cpp` | `tests/test_quadric_error_simplification.mojo` |
 | `surgery/` | `surgery/reference.cpp` | `tests/test_surgery.mojo` |
+| `signpost_intrinsic_triangulation/` | `signpost_intrinsic_triangulation/reference.cpp` | `tests/test_signpost_intrinsic_triangulation.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
@@ -338,6 +339,19 @@ arithmetic, so roundoff orders their collapses and the codes diverge.
 trees of edges inside a grid, a torus, and bob_small (the cuts it
 handles): the cut mesh's faces, edges, number of boundary loops, and its
 interior halfedges' parents.
+
+`signpost_intrinsic_triangulation/reference.txt` holds, for the wavy
+grid, a jittered torus, a spherical cap, and bob_small (each given by its
+faces and its edge lengths, the input of an `EdgeLengthGeometry`), a new
+triangulation's signposts; the intrinsic Delaunay triangulation (state,
+both kinds of traces, equivalent points); a script of insertions,
+splits, and a removal; and Delaunay refinement with angle and size
+thresholds, an insertion limit, and marked edges. A state is every
+live vertex's location, edge, face, and (but after refinement)
+halfedge's signpost, by raw index. It comes from a corrected copy of
+geometry-central's signpost code and of its tracer (listed in the
+driver's header, each fix marked FIX); the driver checks that
+geometry-central's own `flipToDelaunay` equals the copy's bit for bit.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

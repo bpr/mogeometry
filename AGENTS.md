@@ -53,7 +53,9 @@ and the ray tracer (`MeshRayTracer`, which also orients a
 (mesh-changing algorithms): subdivision (`linear_subdivide`,
 `catmull_clark_subdivide`, `loop_subdivide`), remeshing (`remesh`),
 quadric error simplification (`quadric_error_simplify`), and surgery
-(`cut_along_edges`).
+(`cut_along_edges`); and the start of layer 6 (intrinsic
+triangulations): the signpost triangulation
+(`SignpostIntrinsicTriangulation`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -596,7 +598,9 @@ Record each decision here, with its reason, when it is made.
   edge, whose end face at the tip vertex is decided by rounding. Exact
   answers: straight traces in a plane (to 1e-14), a flat torus period,
   the boundary, barriers, the iteration limit, the angle scaling at a
-  corner.
+  corner, traces aimed at points of an edge ending on it to rounding
+  (geometry-central's step 1e-9 past it when rounding puts the end
+  outside: 6.4e-10 off in the test).
 - Fast marching reference data (`tests/data/fast_marching/`) is 19 to
   21 queries per mesh: unsigned distance from vertices, edge points,
   and face points, with initial distances; signed distance to closed
@@ -836,6 +840,32 @@ Record each decision here, with its reason, when it is made.
   in `tests/test_mutation.mojo`: the collapse at an ear, and
   `separate_edge` between boundary vertices (also run where the mutation
   scripts record geometry-central throwing, on a copy).
+- Signpost reference data (`tests/data/signpost_intrinsic_triangulation/`)
+  is, on four meshes given by faces and edge lengths, a new
+  triangulation's signposts, the intrinsic Delaunay triangulation with
+  every edge traced both ways and equivalent points, a script of
+  insertions, splits, and a removal, and Delaunay refinement (angle and
+  size thresholds, an insertion limit, marked edges), each as the full
+  state: vertex locations, edges (lengths, original flags), faces,
+  signposts. geometry-central is wrong in places
+  (`signpost_intrinsic_triangulation`'s doc string; its tracer too), so
+  the driver records a corrected copy of its signpost code and tracer.
+  Connectivity, returned elements, and parent faces must match exactly;
+  points (locations, path points, equivalent points) within 16384
+  roundoffs (observed 8148), lengths within 4096 of the mean length
+  (1953), signposts within 1024 of `2 pi` (393), compared modulo the
+  angle sum. The largest come from geometry-central's layout of an
+  input face with a 90.1 degree angle (its `sqrt(l^2 - h^2)`) and from
+  refinement compounding a hundred dependent steps. A point within 1e-9
+  of an edge or vertex is compared there, since rounding picks the face
+  either code reports. Exact answers: a flat mesh stays flat (every
+  length the distance between its ends' positions, every trace on that
+  segment, to 1e-13), vertices inserted on input edges lie on them and
+  split input edges trace as chains of vertices, equivalent points
+  round trip (1e-13 inside faces, 1e-7 at vertices), geometry-central's
+  flip, trace, and refine tests on spot, exact invariance under scaling
+  by a power of two, the boundary kept, insertion and removal, sampling
+  and restricting data, errors.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

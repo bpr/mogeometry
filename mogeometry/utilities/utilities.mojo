@@ -8,8 +8,10 @@
 `utilities.h` that the rest of the port uses.
 
 These are `PI`, `clamp`, `regularize_angle`, C's `fmin` and `fmax` (which
-geometry-central calls through `std::`), and `libm_pow` and `libm_exp`,
-the C library's `pow` and `exp`, which are more accurate than Mojo's.
+geometry-central calls through `std::`), `libm_pow` and `libm_exp`, the C
+library's `pow` and `exp`, which are more accurate than Mojo's, and
+`libm_fmod`, the C library's `fmod` (exact, with the dividend's sign, as
+geometry-central's `std::fmod`).
 
 *Differences from geometry-central:* not ported are the memory,
 type-name, and permutation helpers (C++ plumbing), `INVALID_IND` (handles
@@ -130,3 +132,17 @@ def fmax(a: Float64, b: Float64) -> Float64:
     if isnan(b):
         return a
     return a if a > b else b
+
+
+def libm_fmod(x: Float64, y: Float64) -> Float64:
+    """Returns the remainder of `x / y` with the sign of `x`, by the C
+    library's `fmod` (exact, as geometry-central's `std::fmod` is).
+
+    Args:
+        x: The dividend.
+        y: The divisor.
+
+    Returns:
+        `x - n y` for the integer `n` that rounds `x / y` toward zero.
+    """
+    return external_call["fmod", Float64](x, y)
