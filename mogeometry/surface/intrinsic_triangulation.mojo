@@ -41,16 +41,25 @@ fixed: never flipped, and a split one stays marked in both halves.
   geometry need not outlive it.
 - Refinement takes faces of equal area (the halves of a face split at an
   edge's midpoint) in index order: its queue compares areas truncated to
-  40 bits. geometry-central's takes them in an order the last bits
+  32 bits. geometry-central's takes them in an order the last bits
   decide, so two codes diverged on a wavy grid. It removes the inserted
   vertices near a split edge in order of distance (truncated alike), then
   index; geometry-central visits them in the order of a
   `std::unordered_map`, which no other code reproduces.
+- A circumcenter on an edge of its face (a right triangle's, on its
+  hypotenuse: refinement makes them when it splits an isosceles face's base
+  at its midpoint) is inserted on that edge, and only splitting a fixed
+  edge removes the inserted vertices near it. geometry-central inserts it
+  in the face, making a triangle of no area, whose layout by Heron's
+  formula is off by `sqrt(eps)` of its size: on a jittered torus, edge
+  lengths 1.2e-9 off after 37 insertions, and two codes then refined
+  differently.
 - `flip_to_delaunay()` returns the number of flips; `delaunay_refine()`
   returns the number of insertions. User callbacks on flips, insertions,
   and splits are not ported (refinement reads a log of the mutations
-  instead); a refinement criterion is a `RefinementPredicate` instead of
-  a `std::function`.
+  instead, and `delaunay_refine_observed()` tells a `SplitObserver` of
+  each split); a refinement criterion is a `RefinementPredicate` instead
+  of a `std::function`.
 - `min_angle_degrees_at_valid_faces()` computes the angles itself
   (geometry-central reads the corner angle cache, which it never
   requires).
@@ -235,6 +244,42 @@ struct AngleCircumradiusPredicate(RefinementPredicate):
         return needs_angle or needs_length
 
 
+trait SplitObserver:
+    """Is told of each edge refinement splits, right after the split
+    (geometry-central's edge split callbacks)."""
+
+    def on_split[
+        T: IntrinsicTriangulation
+    ](mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge) raises:
+        """Handles a split.
+
+        Parameters:
+            T: The triangulation's type.
+
+        Args:
+            tri: The triangulation, just after the split.
+            old_edge: The split edge (its index is now one of the halves).
+            front: The halfedge from the new vertex toward the tip of the
+                old edge's first halfedge.
+            back: The halfedge from the new vertex toward its tail.
+
+        Raises:
+            Error: On failure.
+        """
+        ...
+
+
+@fieldwise_init
+struct _NoObserver(SplitObserver):
+    """Ignores splits."""
+
+    def on_split[
+        T: IntrinsicTriangulation
+    ](mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge) raises:
+        """Does nothing."""
+        pass
+
+
 @fieldwise_init
 struct _NoRefinement(RefinementPredicate):
     """Refines nothing (for mutations outside refinement)."""
@@ -268,11 +313,13 @@ struct _Entry(ImplicitlyCopyable):
 
 
 def _key(x: Float64) -> Float64:
-    """Returns a non-negative value with its 12 low mantissa bits cleared
-    (a relative granularity of 2^-40), so values equal but for rounding
-    order as equal."""
+    """Returns a non-negative value with its 20 low mantissa bits cleared
+    (a relative granularity of 2^-32), so values equal but for rounding
+    order as equal (40 bits were too fine: after a hundred dependent
+    insertions two codes' areas differ by 1.4e-12, and the halves of a
+    split face fell in different buckets)."""
     var b = bitcast[DType.uint64](x)
-    return bitcast[DType.float64](b & ~UInt64(0xFFF))
+    return bitcast[DType.float64](b & ~UInt64(0xFFFFF))
 
 
 def _pops_before(a: _Entry, b: _Entry) -> Bool:
@@ -432,6 +479,8 @@ struct _Event(Copyable, Movable):
     """A split's halfedge from the new vertex toward the old tip."""
     var back: Halfedge
     """Toward the old tail."""
+    var edge: Edge
+    """The split edge (its index is now one of the halves)."""
 
 
 struct _TriangulationCore(Copyable, Movable):
@@ -1256,6 +1305,32 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Raises:
             Error: If an insertion's trace fails.
         """
+        var observer = _NoObserver()
+        return self.delaunay_refine_observed(
+            should_refine, max_insertions, observer
+        )
+
+    def delaunay_refine_observed(
+        mut self,
+        should_refine: Some[RefinementPredicate],
+        max_insertions: Int,
+        mut observer: Some[SplitObserver],
+    ) raises -> Int:
+        """Refines as `delaunay_refine()`, telling an observer of each edge
+        split right after it (before the vertices near it are removed).
+
+        Args:
+            should_refine: Which faces to refine.
+            max_insertions: Stop after this many insertions, or -1 for no
+                limit.
+            observer: Told of each split.
+
+        Returns:
+            The number of insertions.
+
+        Raises:
+            Error: If an insertion's trace, or the observer, fails.
+        """
         var q = _RefineQueues(self.mesh())
         for e in self.mesh().edges():
             q.push_edge(self.mesh(), e)
@@ -1265,7 +1340,9 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         self._core().events = List[_Event]()
         var n_insertions: Int
         try:
-            n_insertions = self._refine(q, should_refine, max_insertions)
+            n_insertions = self._refine(
+                q, should_refine, max_insertions, observer
+            )
         except err:
             self._core().events = None
             raise err^
@@ -1277,6 +1354,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         mut q: _RefineQueues,
         should_refine: Some[RefinementPredicate],
         max_insertions: Int,
+        mut observer: Some[SplitObserver],
     ) raises -> Int:
         """Runs refinement from its initial queues."""
         var recheck = 0
@@ -1295,7 +1373,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
                     and should_refine.should_refine(self, f)
                 ):
                     var new_vertex = self._insert_circumcenter_refining(
-                        f, q, should_refine
+                        f, q, should_refine, observer
                     )
                     n_insertions += 1
                     var faces = List[Face]()
@@ -1486,6 +1564,31 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         var point = result.end_point
         if point.type == SurfacePointType.EDGE:
             point.t_edge = 0.5
+        elif point.type == SurfacePointType.FACE:
+            # a circumcenter on an edge of its face (a right triangle's, on
+            # the hypotenuse; within 1e-9 in barycentric coordinates, the
+            # tracer's tolerance) goes on that edge: in the face it would
+            # make a triangle of (almost) no area, whose layout by Heron's
+            # formula is off by up to sqrt(eps) of its size
+            # (geometry-central inserts it there)
+            var b = point.face_coords
+            var k = 0
+            if b[1] < b[k]:
+                k = 1
+            if b[2] < b[k]:
+                k = 2
+            if b[k] < 1e-9:
+                var h = self.mesh().halfedge(point.face)
+                var hs = [
+                    h,
+                    self.mesh().next(h),
+                    self.mesh().next(self.mesh().next(h)),
+                ]
+                var a = b[(k + 1) % 3]
+                var c = b[(k + 2) % 3]
+                return SurfacePoint.along_halfedge(
+                    self.mesh(), hs[(k + 1) % 3], c / (a + c)
+                )
         return point
 
     def _entry(self, f: Face) -> _Entry:
@@ -1528,15 +1631,15 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             self.mesh().edge(self.mesh().next(he_tn)),
         ]
         self._core().events.value().append(
-            _Event(False, faces^, edges^, Halfedge(), Halfedge())
+            _Event(False, faces^, edges^, Halfedge(), Halfedge(), e)
         )
 
-    def _record_split(mut self, front: Halfedge, back: Halfedge):
+    def _record_split(mut self, e: Edge, front: Halfedge, back: Halfedge):
         """Logs a split, if refinement is logging."""
         if not self._core().events:
             return
         self._core().events.value().append(
-            _Event(True, List[Face](), List[Edge](), front, back)
+            _Event(True, List[Face](), List[Edge](), front, back, e)
         )
 
     def _take_events(mut self) -> List[_Event]:
@@ -1583,6 +1686,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         f: Face,
         mut q: _RefineQueues,
         should_refine: Some[RefinementPredicate],
+        mut observer: Some[SplitObserver],
     ) raises -> Vertex:
         """Inserts a face's circumcenter during refinement; if that splits
         a fixed edge, flips to Delaunay and removes the inserted vertices
@@ -1594,6 +1698,14 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             if events[i].is_split:
                 split = i
         if split < 0:
+            return new_v
+        observer.on_split(
+            self, events[split].edge, events[split].front, events[split].back
+        )
+        # only splitting a fixed edge clears the vertices near it (Chew's
+        # algorithm); a free edge is split only where a circumcenter lies on
+        # it
+        if not self.is_fixed(self.mesh().edge(events[split].front)):
             return new_v
         var radius = max(
             self._length(events[split].front), self._length(events[split].back)

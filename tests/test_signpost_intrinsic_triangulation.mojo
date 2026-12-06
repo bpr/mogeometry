@@ -46,18 +46,16 @@ comptime PI = 3.141592653589793
 # Tolerances, in roundoffs (eps times the scale named); the observed worst
 # cases are printed by test_matches_geometry_central. Most queries agree
 # within a few roundoffs; refinement compounds rounding over a hundred
-# dependent insertions and flips, and geometry-central lays out the input
-# faces with sqrt(l^2 - h^2), which loses digits near a right angle (bob's
-# face 5 has one of 90.1 degrees; the port uses the law of cosines).
-comptime ANGLE_TOLERANCE = 1024
-"""Signposts and minimum angles, of 2 pi (observed 393, bob's insertions
-into face 5)."""
-comptime LENGTH_TOLERANCE = 4096
-"""Edge lengths, of the mesh's mean edge length (observed 1953, the same;
-972 after refinement)."""
+# dependent insertions and flips. (The driver lays faces out by the law of
+# cosines, as the port does: geometry-central's sqrt(l^2 - h^2) put bob's
+# face 5, of 90.1 degrees, 393 roundoffs off in angle and 1953 in length.)
+comptime ANGLE_TOLERANCE = 64
+"""Signposts and minimum angles, of 2 pi (observed 11)."""
+comptime LENGTH_TOLERANCE = 2048
+"""Edge lengths, of the mesh's mean edge length (observed 576)."""
 comptime POINT_TOLERANCE = 16384
 """Barycentric coordinates of vertex locations, traces, and equivalent
-points, of 1 (observed 8148, the cap's refinement)."""
+points, of 1 (observed 8147, the cap's refinement)."""
 
 
 # ===----------------------------------------------------------------------=== #

@@ -31,8 +31,9 @@
 //       boundary;
 //   I7. the quantities are recomputed after the lengths are mollified;
 //
-// and the fixes it shares with the signpost driver: the tracer's (FIX 5) and
-// refinement's order (FIX 4 and 7; see that driver).
+// and the fixes it shares with the signpost driver: the tracer's (FIX 5),
+// refinement's order (FIX 4 and 7), and circumcenters on an edge (FIX 11; see
+// that driver).
 //
 // The driver checks that geometry-central's own flipToDelaunay equals the
 // copy's bit for bit.
@@ -996,13 +997,13 @@ bool trimTraceResult(TraceGeodesicResult& traceResult, Vertex targetVertex) {
 
 
 
-// FIX 7: a queue key: a non-negative double with its 12 low mantissa bits
-// cleared (relative granularity 2^-40), so values equal but for rounding
+// FIX 7: a queue key: a non-negative double with its 20 low mantissa bits
+// cleared (relative granularity 2^-32), so values equal but for rounding
 // compare equal
 static inline double truncatedKey(double x) {
   uint64_t b;
   std::memcpy(&b, &x, 8);
-  b &= ~uint64_t(0xFFF);
+  b &= ~uint64_t(0xFFFFF); // FIX 7: 32 bits
   std::memcpy(&x, &b, 8);
   return x;
 }
@@ -1061,6 +1062,7 @@ public:
   Face removeInsertedVertex(Vertex v) override;
 
   Halfedge splitEdge(Halfedge he, double tSplit) override;
+  Vertex insertCircumcenter(Face f); // FIX 11
 
   // copies of IntrinsicTriangulation::delaunayRefine (FIX 4 and 7 inside)
   void delaunayRefine(double angleThreshDegrees = 25.,
@@ -1205,6 +1207,48 @@ FixedInteger::FixedInteger(
 // ======================================================
 //                 Queries & Accesses
 // ======================================================
+
+// FIX 11: geometry-central's IntrinsicTriangulation::insertCircumcenter, but a
+// circumcenter on an edge of its face (a right triangle's, on its
+// hypotenuse; within 1e-9 in barycentric coordinates) is inserted on that
+// edge (geometry-central inserts it in the
+// face, making a triangle of no area, whose layout by Heron's formula is then
+// off by sqrt(eps) of its size)
+Vertex FixedInteger::insertCircumcenter(Face f) {
+  Halfedge he0 = f.halfedge();
+  double a = edgeLengths[he0.next().edge()];
+  double b = edgeLengths[he0.next().next().edge()];
+  double c = edgeLengths[he0.edge()];
+  double a2 = a * a;
+  double b2 = b * b;
+  double c2 = c * c;
+  Vector3 circumcenterLoc = {a2 * (b2 + c2 - a2), b2 * (c2 + a2 - b2), c2 * (a2 + b2 - c2)};
+  circumcenterLoc = normalizeBarycentric(circumcenterLoc);
+  Vector3 barycenter = Vector3::constant(1. / 3.);
+  Vector3 vecToCircumcenter = circumcenterLoc - barycenter;
+  TraceOptions options;
+  if (markedEdges.size() > 0) {
+    options.barrierEdges = &markedEdges;
+  }
+  TraceGeodesicResult intrinsicTraceResult = traceGeodesic(*this, f, barycenter, vecToCircumcenter, options);
+  SurfacePoint p = intrinsicTraceResult.endPoint;
+  if (p.type == SurfacePointType::Edge) {
+    p.tEdge = 0.5;
+  } else if (p.type == SurfacePointType::Face) {
+    Halfedge h = p.face.halfedge();
+    Halfedge hs[3] = {h, h.next(), h.next().next()};
+    int k = 0;
+    if (p.faceCoords[1] < p.faceCoords[k]) k = 1;
+    if (p.faceCoords[2] < p.faceCoords[k]) k = 2;
+    if (p.faceCoords[k] < 1e-9) {
+      double ca = p.faceCoords[(k + 1) % 3], cc = p.faceCoords[(k + 2) % 3];
+      Halfedge he = hs[(k + 1) % 3];
+      double t = cc / (ca + cc);
+      p = he == he.edge().halfedge() ? SurfacePoint(he.edge(), t) : SurfacePoint(he.edge(), 1. - t);
+    }
+  }
+  return insertVertex(p);
+}
 
 EdgeData<std::vector<SurfacePoint>> FixedInteger::traceAllIntrinsicEdgesAlongInput() {
 
@@ -3398,7 +3442,7 @@ void FixedInteger::delaunayRefine(const std::function<bool(Face)>& shouldRefine,
   };
 
   // Initialize queue of (possibly) circumradius-violating faces, processing the largest faces first (good heuristic)
-  // FIX 7: ordered by keys truncated to 40 bits, then face, so faces of equal
+  // FIX 7: ordered by keys truncated to 32 bits, then face, so faces of equal
   // area (the halves of a face split at an edge's midpoint) are taken in
   // index order whatever the rounding; the exact area is kept to detect
   // stale entries
@@ -3466,6 +3510,9 @@ void FixedInteger::delaunayRefine(const std::function<bool(Face)>& shouldRefine,
 
   // Register a callback, which will be invoked to delete previously-inserted vertices whenever refinment splits an edge
   auto deleteNearbyVertices = [&](Edge e, Halfedge he1, Halfedge he2) {
+    // FIX 11: only splitting a fixed edge clears the vertices near it (a free
+    // edge is split only where a circumcenter lies on it)
+    if (!isFixed(he1.edge())) return;
     // radius of the diametral ball
     double ballRad = std::max(edgeLengths[he1.edge()], edgeLengths[he2.edge()]);
     Vertex newV = he1.vertex();

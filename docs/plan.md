@@ -160,8 +160,17 @@ library is about 40,000 lines of C++.
    grid); the port keeps that rule. The integer triangulation places an
    inserted vertex by a least-squares fit to nearby crossings, accurate
    to about 1e-9 where they cluster (geometry-central's own note).
-   *Next:* flip geodesics (`FlipEdgeNetwork`), then the geodesic
-   centroidal Voronoi tessellation and embed convex.
+   Flip geodesics (`FlipEdgeNetwork`, FlipOut) straighten paths, loops,
+   and networks along edges into geodesics on a signpost triangulation,
+   with Delaunay flips and refinement around them, Bezier curves, and
+   rewinding. geometry-central never straightens a bend on its larger
+   side when its smaller side is blocked, never queues a closed path's
+   first bend, and leaves the path edges fixed after `makeDelaunay()`:
+   fixed. A circumcenter on an edge of its face (refinement makes right
+   triangles when it splits an isosceles face's base) is now inserted on
+   that edge in both triangulations, not in the face as a triangle of no
+   area. *Next:* the geodesic centroidal Voronoi tessellation, then
+   embed convex.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling goes with layer 7.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

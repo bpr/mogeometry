@@ -1017,7 +1017,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             self._shared.marked_edges.value()[self._mesh.edge(front)] = True
             self._shared.marked_edges.value()[self._mesh.edge(back)] = True
         self._mark_fresh()
-        self._record_split(front, back)
+        self._record_split(e, front, back)
         return _Split(front, back)
 
     def _insert_vertex_face(mut self, point: SurfacePoint) raises -> Vertex:

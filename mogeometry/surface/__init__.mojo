@@ -182,6 +182,7 @@ from mogeometry.surface.intrinsic_triangulation import (
     AngleCircumradiusPredicate,
     IntrinsicTriangulation,
     RefinementPredicate,
+    SplitObserver,
 )
 from mogeometry.surface.signpost_intrinsic_triangulation import (
     SignpostIntrinsicTriangulation,
@@ -195,6 +196,12 @@ from mogeometry.surface.transfer_functions import (
     transfer_b_to_a,
 )
 from mogeometry.surface.uniformize import uniformize_disk
+from mogeometry.surface.flip_geodesics import (
+    FlipEdgeNetwork,
+    FlipEdgePath,
+    FlipPathSegment,
+    SegmentAngleType,
+)
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,
     fmm_distance,

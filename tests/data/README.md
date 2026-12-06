@@ -350,8 +350,10 @@ splits, and a removal; and Delaunay refinement with angle and size
 thresholds, an insertion limit, and marked edges. A state is every
 live vertex's location, edge, face, and (but after refinement)
 halfedge's signpost, by raw index. It comes from a corrected copy of
-geometry-central's signpost code and of its tracer (listed in the
-driver's header, each fix marked FIX); the driver checks that
+geometry-central's signpost code and of its tracer (in
+`fixed_signpost.h`, the fixes listed in the driver's header, each marked
+FIX; the input is a `FixedEdgeLengthGeometry`, laying faces out by the law
+of cosines); the driver checks that
 geometry-central's own `flipToDelaunay` equals the copy's bit for bit.
 The Delaunay and insertion queries end with the common subdivision (its
 points, the points along each edge of both meshes, its triangulated
@@ -369,6 +371,23 @@ checks that geometry-central's own `flipToDelaunay` equals the copy's.
 Its `transfer` queries (read by `tests/test_transfer_functions.mojo`)
 hold geometry-central's `AttributeTransfer` results on the refined
 triangulation, with the input's positions.
+
+`flip_geodesics/reference.txt` holds, for the signpost meshes and spot
+(given alike), geometry-central's `FlipEdgeNetwork` shortening Dijkstra
+paths between three pairs of vertices (spot: those alone), and on the
+other meshes piecewise paths (open, with marked interior points, closed,
+and loops around the torus's tube and hole), a network of three paths
+from a center (`constructFromEdgeSet`), the iteration and length limits,
+`makeDelaunay` and `delaunayRefine` (then shortening again), Bezier
+curves of one and three rounds, and a rewind followed by a new path. Each
+query records the input paths (halfedge indices), then the length, the
+smallest angles, the flip and iteration counts, every path's halfedges
+(ends and lengths), and the traced polylines. It comes from a corrected
+copy of geometry-central's network (`fixed_flip_geodesics.h`, listed in
+the driver's header) on the signpost driver's corrected triangulation
+(`signpost_intrinsic_triangulation/fixed_signpost.h`, which both drivers
+include); the driver checks that geometry-central's own network shortens
+the Dijkstra paths to the same paths.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from

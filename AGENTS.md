@@ -58,8 +58,9 @@ triangulations): the signpost and integer coordinates triangulations
 (`SignpostIntrinsicTriangulation`,
 `IntegerCoordinatesIntrinsicTriangulation`, both an
 `IntrinsicTriangulation`), normal coordinates, the common
-subdivision (`CommonSubdivision`), and the transfer of functions between
-the two meshes (`AttributeTransfer`).
+subdivision (`CommonSubdivision`), the transfer of functions between
+the two meshes (`AttributeTransfer`), and flip geodesics
+(`FlipEdgeNetwork`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -856,11 +857,17 @@ Record each decision here, with its reason, when it is made.
   the driver records a corrected copy of its signpost code and tracer.
   Connectivity, returned elements, and parent faces must match exactly;
   points (locations, path points, equivalent points) within 16384
-  roundoffs (observed 8148), lengths within 4096 of the mean length
-  (1953), signposts within 1024 of `2 pi` (393), compared modulo the
-  angle sum. The largest come from geometry-central's layout of an
-  input face with a 90.1 degree angle (its `sqrt(l^2 - h^2)`) and from
-  refinement compounding a hundred dependent steps. A point within 1e-9
+  roundoffs (observed 8147), lengths within 2048 of the mean length
+  (576), signposts within 64 of `2 pi` (11), compared modulo the angle
+  sum; the largest from refinement compounding a hundred dependent steps.
+  The driver lays faces out by the law of cosines, as the port does
+  (geometry-central's `sqrt(l^2 - h^2)` put bob's face of 90.1 degrees
+  393 roundoffs off in angle), and inserts a circumcenter within 1e-9 of
+  an edge on that edge (geometry-central makes a triangle of no area;
+  both triangulations, the integer driver too), with refinement's keys
+  truncated to 32 bits (at 40, two codes' areas, 1.4e-12 apart after a
+  hundred insertions, ordered the halves of a split face apart). Its copy
+  is `fixed_signpost.h`, shared with the flip geodesics driver. A point within 1e-9
   of an edge or vertex is compared there, since rounding picks the face
   either code reports. Exact answers: a flat mesh stays flat (every
   length the distance between its ends' positions, every trace on that
@@ -911,6 +918,28 @@ Record each decision here, with its reason, when it is made.
   with either triangulation; constants kept; geometry-central's
   FunctionTransfer (the L2 transfer closer than the pointwise one in the
   subdivision's mass norm, its system solved).
+- Flip geodesics reference data (`tests/data/flip_geodesics/`) is, on the
+  signpost meshes and spot (by faces and edge lengths),
+  `FlipEdgeNetwork` shortening Dijkstra paths, piecewise paths (open,
+  with marked interior points, closed, loops around the torus's tube and
+  hole), a network of three paths from a center, the iteration and length
+  limits, `makeDelaunay` and `delaunayRefine` (and shortening again),
+  Bezier curves, and a rewind, each with its input paths, length,
+  smallest angles, flip and iteration counts, paths (ends, lengths), and
+  traced polylines. geometry-central is wrong in places (the module's doc
+  string), so the driver records a corrected copy on the signpost
+  driver's corrected triangulation. Input paths, counts, and path
+  connectivity must match exactly; angles within 1024 roundoffs of `2 pi`
+  (observed 234), lengths within 4096 of the mean length (440), polyline
+  points within 2^22 (1045645: a trace across 40 of spot's faces is an
+  initial-value problem). Exact answers: straight segments on a flat
+  grid, a network meeting at a center, Bezier curves in the plane equal to
+  de Casteljau's (to 1e-12), a bend blocked on its smaller side
+  straightened on its larger, a closed loop, shortening after
+  `make_delaunay()` reaching the geodesic, refinement keeping the path's
+  curve and length, rewinding to the input, and geometry-central's
+  GoogleTest cases (on bob and spot; its fox and cat head carry no
+  license).
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

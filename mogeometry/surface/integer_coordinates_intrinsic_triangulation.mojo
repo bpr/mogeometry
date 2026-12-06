@@ -1274,7 +1274,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             self._shared.marked_edges.value()[self._mesh.edge(front)] = True
             self._shared.marked_edges.value()[self._mesh.edge(back)] = True
         self._mark_fresh()
-        self._record_split(front, back)
+        self._record_split(e, front, back)
 
     def _crossing_curves(
         self, he: Halfedge
