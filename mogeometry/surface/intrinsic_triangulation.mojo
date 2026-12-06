@@ -83,6 +83,7 @@ from mogeometry.surface.base_geometry_interface import (
     depends,
     widen,
 )
+from mogeometry.surface.common_subdivision import CommonSubdivision
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.halfedge_element_types import (
     Corner,
@@ -492,6 +493,19 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
         Raises:
             Error: If `MeshData.sync()` does.
+        """
+        ...
+
+    def common_subdivision_copy(mut self) raises -> CommonSubdivision:
+        """Returns a copy of the common subdivision of the input mesh (`A`)
+        and the triangulation (`B`) (each realization's
+        `common_subdivision()` returns a reference to it).
+
+        Returns:
+            The subdivision.
+
+        Raises:
+            Error: If building it fails.
         """
         ...
 

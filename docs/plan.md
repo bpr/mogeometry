@@ -150,7 +150,9 @@ library is about 40,000 lines of C++.
    (`SignpostIntrinsicTriangulation`) and the integer coordinates one
    (`IntegerCoordinatesIntrinsicTriangulation`, on `NormalCoordinates`),
    with their common subdivision (`CommonSubdivision`: its mesh,
-   interpolation, lengths, mass matrices). geometry-central is wrong in
+   interpolation, lengths, mass matrices) and the transfer of functions
+   at vertices between the two meshes, pointwise or by L2 projection
+   (`AttributeTransfer`). geometry-central is wrong in
    places in each (the modules' doc strings), and its tracer ends traces
    aimed at an edge 1e-9 past it: all fixed. Its refinement leaves faces
    beside a vertex between fixed edges under 60 degrees unrefined,
@@ -158,10 +160,8 @@ library is about 40,000 lines of C++.
    grid); the port keeps that rule. The integer triangulation places an
    inserted vertex by a least-squares fit to nearby crossings, accurate
    to about 1e-9 where they cluster (geometry-central's own note).
-   *Next:* the transfer functions (attribute transfer between the input
-   and an intrinsic triangulation through the common subdivision), then
-   flip geodesics, the geodesic centroidal Voronoi tessellation, and
-   embed convex.
+   *Next:* flip geodesics (`FlipEdgeNetwork`), then the geodesic
+   centroidal Voronoi tessellation and embed convex.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling goes with layer 7.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

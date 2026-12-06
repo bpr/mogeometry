@@ -406,6 +406,17 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             origin_of(self)
         ]()[]
 
+    def common_subdivision_copy(mut self) raises -> CommonSubdivision:
+        """Returns a copy of the common subdivision (`common_subdivision()`).
+
+        Returns:
+            The subdivision.
+
+        Raises:
+            Error: If building it fails.
+        """
+        return self.common_subdivision().copy()
+
     def check_edge_original(self, e: Edge) -> Bool:
         """Returns whether an edge is an input edge never flipped or split.
 

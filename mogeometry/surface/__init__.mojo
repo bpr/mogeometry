@@ -187,6 +187,13 @@ from mogeometry.surface.signpost_intrinsic_triangulation import (
     SignpostIntrinsicTriangulation,
 )
 from mogeometry.surface.surgery import CutMesh, cut_along_edges
+from mogeometry.surface.transfer_functions import (
+    AttributeTransfer,
+    TransferMatrices,
+    TransferMethod,
+    transfer_a_to_b,
+    transfer_b_to_a,
+)
 from mogeometry.surface.uniformize import uniformize_disk
 from mogeometry.surface.fast_marching_method import (
     InitialDistance,

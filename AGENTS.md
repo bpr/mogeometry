@@ -57,8 +57,9 @@ quadric error simplification (`quadric_error_simplify`), and surgery
 triangulations): the signpost and integer coordinates triangulations
 (`SignpostIntrinsicTriangulation`,
 `IntegerCoordinatesIntrinsicTriangulation`, both an
-`IntrinsicTriangulation`), normal coordinates, and the common
-subdivision (`CommonSubdivision`).
+`IntrinsicTriangulation`), normal coordinates, the common
+subdivision (`CommonSubdivision`), and the transfer of functions between
+the two meshes (`AttributeTransfer`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -899,6 +900,17 @@ Record each decision here, with its reason, when it is made.
   `A`'s lengths, and `B`'s lengths agreeing; each face of `A` exactly
   covered; interpolation matrices; face data copies; mass matrices
   summing to the area; one parallel marker per shared edge.
+- Transfer function reference data is the `transfer` queries of the
+  integer coordinates reference: after refinement, geometry-central's
+  `AttributeTransfer` of a function of the input's positions to the
+  triangulation and of another back, pointwise and by L2 projection, and
+  the L2 ones with the mass matrix from the positions. Within 4096
+  roundoffs of the largest value (observed 849: the L2 transfers are
+  solves, by Cholesky here and LU in geometry-central). Exact answers: a
+  linear function on a flat mesh transferred exactly by every method,
+  with either triangulation; constants kept; geometry-central's
+  FunctionTransfer (the L2 transfer closer than the pointwise one in the
+  subdivision's mass norm, its system solved).
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

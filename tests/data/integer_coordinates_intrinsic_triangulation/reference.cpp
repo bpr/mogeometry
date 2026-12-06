@@ -1,7 +1,8 @@
 // Reference values for
-// tests/test_integer_coordinates_intrinsic_triangulation.mojo: geometry-central's
-// integer coordinates intrinsic triangulation and its common subdivision on a
-// few meshes. Build and run with `pixi run -e ref ref-data
+// tests/test_integer_coordinates_intrinsic_triangulation.mojo and
+// tests/test_transfer_functions.mojo: geometry-central's integer coordinates
+// intrinsic triangulation, its common subdivision, and transfers through it on
+// a few meshes. Build and run with `pixi run -e ref ref-data
 // integer_coordinates_intrinsic_triangulation` (from the repository root, which
 // has tests/meshes/).
 //
@@ -59,7 +60,11 @@
 //   mf A B C FA FB
 //
 // Queries (refinement on all but bob_small; its variants on the grid and the
-// torus): `init`; `delaunay` (state, min_angle, delaunay, each input edge
+// torus): `transfer` (after delaunayRefine: the input's `positions`, then
+// geometry-central's AttributeTransfer of f = sin(2x) + yz from the input and
+// of g = cos(3y) + x, sampled at the triangulation's vertices, back, each way,
+// and the L2 ones again with the mass matrix from the positions); `init`;
+// `delaunay` (state, min_angle, delaunay, each input edge
 // traced along the triangulation, `equivalent` points of the triangulation
 // on the input, the subdivision); `insert` (a script of `op` lines, then the
 // state and the subdivision); `refine*` (`params ANGLE RADIUS MAX`, the
@@ -79,6 +84,7 @@
 #include "geometrycentral/surface/normal_coordinates.h"
 #include "geometrycentral/surface/surface_mesh_factories.h"
 #include "geometrycentral/surface/trace_geodesic.h"
+#include "geometrycentral/surface/transfer_functions.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
 #include "geometrycentral/utilities/elementary_geometry.h"
 
@@ -3729,12 +3735,10 @@ static void emit(const std::string& name, const Polygons& faces, const std::vect
   std::printf("mesh %s\n", name.c_str());
   std::unique_ptr<ManifoldSurfaceMesh> meshPtr;
   std::unique_ptr<EdgeLengthGeometry> geomPtr;
-  {
-    std::unique_ptr<VertexPositionGeometry> pg;
-    std::tie(meshPtr, pg) = makeManifoldSurfaceMeshAndGeometry(faces, ps);
-    pg->requireEdgeLengths();
-    geomPtr.reset(new EdgeLengthGeometry(*meshPtr, pg->edgeLengths));
-  }
+  std::unique_ptr<VertexPositionGeometry> pg;
+  std::tie(meshPtr, pg) = makeManifoldSurfaceMeshAndGeometry(faces, ps);
+  pg->requireEdgeLengths();
+  geomPtr.reset(new EdgeLengthGeometry(*meshPtr, pg->edgeLengths));
   ManifoldSurfaceMesh& mesh = *meshPtr;
   EdgeLengthGeometry& geom = *geomPtr;
   std::printf("faces %zu\n", faces.size());
@@ -3881,6 +3885,41 @@ static void emit(const std::string& name, const Polygons& faces, const std::vect
     putSubdivision(tri, false, std::string(q) != "refine");
     std::printf("done\n");
   };
+  // == transfer functions (geometry-central's AttributeTransfer, on the
+  // corrected triangulation): a function of the input's positions to the
+  // refined triangulation and another back, both ways
+  {
+    FixedInteger tri(mesh, geom);
+    tri.delaunayRefine();
+    std::printf("query transfer\npositions %zu", mesh.nVertices());
+    for (Vertex v : mesh.vertices()) {
+      Vector3 p = pg->vertexPositions[v];
+      putBits(p.x), putBits(p.y), putBits(p.z);
+    }
+    std::printf("\n");
+    VertexData<double> f(mesh), g(mesh);
+    for (Vertex v : mesh.vertices()) {
+      Vector3 p = pg->vertexPositions[v];
+      f[v] = std::sin(2. * p.x) + p.y * p.z;
+      g[v] = std::cos(3. * p.y) + p.x;
+    }
+    VertexData<double> gB = tri.sampleFromInput(g);
+    auto put = [&](const char* name, ManifoldSurfaceMesh& m, const VertexData<double>& x) {
+      std::printf("%s %zu", name, m.nVertices());
+      for (Vertex v : m.vertices()) putBits(x[v]);
+      std::printf("\n");
+    };
+    AttributeTransfer transfer(tri);
+    put("a_to_b_pointwise", *tri.intrinsicMesh, transfer.transferAtoB(f, TransferMethod::Pointwise));
+    put("a_to_b_l2", *tri.intrinsicMesh, transfer.transferAtoB(f, TransferMethod::L2));
+    put("b_to_a_pointwise", mesh, transfer.transferBtoA(gB, TransferMethod::Pointwise));
+    put("b_to_a_l2", mesh, transfer.transferBtoA(gB, TransferMethod::L2));
+    AttributeTransfer byPositions(tri.getCommonSubdivision(), *pg);
+    put("a_to_b_l2_positions", *tri.intrinsicMesh, byPositions.transferAtoB(f, TransferMethod::L2));
+    put("b_to_a_l2_positions", mesh, byPositions.transferBtoA(gB, TransferMethod::L2));
+    std::printf("done\n");
+  }
+
   // (the signpost driver covers refinement's variants; these exercise the
   // coordinates through it)
   double inf = std::numeric_limits<double>::infinity();

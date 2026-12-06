@@ -606,6 +606,11 @@ def test_matches_geometry_central() raises:
                 break
             assert_equal(w[0], "query")
             var label = String(name, " ", w[1])
+            if w[1] == "transfer":
+                # (tests/test_transfer_functions.mojo reads these)
+                while lines.next()[0] != "done":
+                    pass
+                continue
             if w[1] == "init":
                 var tri = IntegerCoordinatesIntrinsicTriangulation(input)
                 _check_state(tri, lines, scale, worst, label)

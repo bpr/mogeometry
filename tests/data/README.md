@@ -366,6 +366,9 @@ plain refinement queries, counted for the variants). It comes from a
 corrected copy of geometry-central's class, with the signpost driver's
 tracer and refinement fixes (listed in the driver's header); the driver
 checks that geometry-central's own `flipToDelaunay` equals the copy's.
+Its `transfer` queries (read by `tests/test_transfer_functions.mojo`)
+hold geometry-central's `AttributeTransfer` results on the refined
+triangulation, with the input's positions.
 
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
