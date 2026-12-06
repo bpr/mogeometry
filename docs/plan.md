@@ -169,8 +169,14 @@ library is about 40,000 lines of C++.
    fixed. A circumcenter on an edge of its face (refinement makes right
    triangles when it splits an isosceles face's base) is now inserted on
    that edge in both triangulations, not in the face as a triangle of no
-   area. *Next:* the geodesic centroidal Voronoi tessellation, then
-   embed convex.
+   area. The geodesic centroidal Voronoi tessellation (soft cells by heat
+   diffusion, sites stepped to their Karcher means by vector heat log
+   maps; geometry-central divides each step by the cell's weight twice,
+   so its result depends on the mesh's size: fixed) and convex embedding
+   (Bobenko and Izmestiev's method on an integer coordinates
+   triangulation; geometry-central's margins are absolute and its
+   Delaunay flips bypass the triangulation: fixed) complete layer 6.
+   *Next:* layer 7, point clouds.
    The tufted Laplacian waits for a general `SurfaceMesh`; Poisson disk
    sampling goes with layer 7.
 5. **Mesh-changing algorithms**: subdivision, remeshing, quadric error

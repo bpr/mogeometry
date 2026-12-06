@@ -196,6 +196,18 @@ from mogeometry.surface.transfer_functions import (
     transfer_b_to_a,
 )
 from mogeometry.surface.uniformize import uniformize_disk
+from mogeometry.surface.geodesic_centroidal_voronoi_tessellation import (
+    VoronoiOptions,
+    VoronoiResult,
+    compute_geodesic_centroidal_voronoi_tessellation,
+)
+from mogeometry.surface.embed_convex import (
+    ConvexEmbedder,
+    EmbedConvexOptions,
+    EmbedConvexResult,
+    embed_convex,
+    texture_lengths,
+)
 from mogeometry.surface.flip_geodesics import (
     FlipEdgeNetwork,
     FlipEdgePath,

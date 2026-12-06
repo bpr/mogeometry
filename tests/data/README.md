@@ -389,6 +389,22 @@ the driver's header) on the signpost driver's corrected triangulation
 include); the driver checks that geometry-central's own network shortens
 the Dijkstra paths to the same paths.
 
+`geodesic_centroidal_voronoi_tessellation/reference.txt` holds, for the
+wavy grid, a jittered torus, a cap, and bob_small (by faces and edge
+lengths), the tessellation from given sites (on the intrinsic Delaunay
+triangulation, with each cell's share; on the input; with half steps and
+sub-iterations): the sites, and the shares. It comes from a copy of
+geometry-central's function with its step corrected (FIX in the driver),
+on the signpost driver's corrected triangulation (`fixed_signpost.h`).
+
+`embed_convex/reference.txt` holds, for four convex metrics (two
+ellipsoidal icospheres, a box, an octahedron), the embedding at two
+tolerances and at scale 1e-3: success, the embedded mesh's faces, radii,
+and vertex positions. It comes from a copy of geometry-central's
+`ConvexEmbedder` with the port's corrections (`fixed_embed_convex.h`,
+listed in the driver's header), on geometry-central's own integer
+coordinates triangulation.
+
 `mojodec/reference.txt` comes from MojoDEC, not geometry-central:
 `mojodec/export.mojo` imports mojodec, builds a `SimplicialComplex` from
 each unmutated triangle mesh of `geometry/reference.txt`, and writes its

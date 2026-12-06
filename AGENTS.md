@@ -59,8 +59,10 @@ triangulations): the signpost and integer coordinates triangulations
 `IntegerCoordinatesIntrinsicTriangulation`, both an
 `IntrinsicTriangulation`), normal coordinates, the common
 subdivision (`CommonSubdivision`), the transfer of functions between
-the two meshes (`AttributeTransfer`), and flip geodesics
-(`FlipEdgeNetwork`).
+the two meshes (`AttributeTransfer`), flip geodesics
+(`FlipEdgeNetwork`), the geodesic centroidal Voronoi tessellation
+(`compute_geodesic_centroidal_voronoi_tessellation`), and convex
+embedding (`embed_convex`, `ConvexEmbedder`).
 The reference-data pipeline tests all of it against geometry-central.
 `docs/plan.md` gives the order and what layer 2 still lacks.
 
@@ -940,6 +942,39 @@ Record each decision here, with its reason, when it is made.
   curve and length, rewinding to the input, and geometry-central's
   GoogleTest cases (on bob and spot; its fox and cat head carry no
   license).
+- Centroidal Voronoi reference data
+  (`tests/data/geodesic_centroidal_voronoi_tessellation/`) is, on the
+  wavy grid, a jittered torus, a cap, and bob_small (by faces and edge
+  lengths), the tessellation from four to six given sites: on the
+  intrinsic Delaunay triangulation (eight iterations, with each cell's
+  share at every vertex), on the input (five), and with half steps and
+  two sub-iterations. geometry-central divides each step by the cell's
+  weight twice (its result depends on the mesh's size), so the driver
+  records a corrected copy, on the signpost driver's corrected
+  triangulation. Sites within 65536 roundoffs (observed 6515), shares
+  within 4096 (485). Exact answers: scale invariance (exact for powers of
+  two; geometry-central's sites land elsewhere at scales 0.1 and 10), a
+  single site staying at a symmetric square's center and moving toward
+  it from off center, shares summing to 1, deterministic default sites
+  (farthest point sampling), a square lattice on a flat torus nearly
+  fixed (within 0.02 of a spacing of 1.5: the vector heat log map is not
+  odd under the mesh's half turns, in geometry-central's code too).
+- Convex embedding reference data (`tests/data/embed_convex/`) is, for an
+  ellipsoidal icosphere, a flatter and finer one (far from Delaunay), a
+  box, and a lopsided octahedron (by faces and edge lengths), the
+  embedding at the default tolerance, at 1e-6 (the flat ellipsoid fails
+  to converge in both codes), and scaled by 1e-3: success, the embedded
+  mesh's faces (exact), the radii and positions. geometry-central's
+  margins are absolute (it fails on the small meshes) and its Delaunay
+  flips bypass its triangulation, so the driver records a corrected copy.
+  Radii and positions within 2^23 roundoffs of the mean edge length
+  (observed 3.3e6 on the flat ellipsoid, whose Newton steps are
+  ill-conditioned solves; under 15000 elsewhere). Exact answers: a
+  stretched icosahedron's metric comes back congruent (every vertex
+  distance within 1e-6 of its size) at scales 1e-3, 1, and 1e3; texture
+  coordinates giving the same lengths and polyhedron; flipped edges not
+  reported as input edges; boundaries, tori, and negative curvature
+  refused with a message.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files
