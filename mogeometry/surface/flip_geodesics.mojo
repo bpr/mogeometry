@@ -1675,9 +1675,16 @@ struct FlipEdgeNetwork(Movable):
         Raises:
             Error: If the paths are inconsistent.
         """
-        self._s.iterative_shorten(
-            self.tri, max_iterations, max_relative_length_decrease
-        )
+        # one refresh of the triangulation's quantities, not one per flip
+        var was_deferring = self.tri._begin_deferral()
+        try:
+            self._s.iterative_shorten(
+                self.tri, max_iterations, max_relative_length_decrease
+            )
+        except err:
+            self.tri._abandon_deferral(was_deferring)
+            raise err^
+        self.tri._end_deferral(was_deferring)
 
     def make_delaunay(mut self) raises:
         """Flips the triangulation to Delaunay away from the paths (their
@@ -1766,11 +1773,17 @@ struct FlipEdgeNetwork(Movable):
                 ].clear()
         self._s.paths.clear()
         self._s.queue.clear()
-        while len(self._s.rewind_record) > 0:
-            var r = self._s.rewind_record.pop()
-            self.tri.flip_edge_manual(
-                r.edge, r.length, r.angle_a, r.angle_b, r.is_original, True
-            )
+        var was_deferring = self.tri._begin_deferral()
+        try:
+            while len(self._s.rewind_record) > 0:
+                var r = self._s.rewind_record.pop()
+                self.tri.flip_edge_manual(
+                    r.edge, r.length, r.angle_a, r.angle_b, r.is_original, True
+                )
+        except err:
+            self.tri._abandon_deferral(was_deferring)
+            raise err^
+        self.tri._end_deferral(was_deferring)
 
     def reinitialize_path(mut self, paths: List[List[Halfedge]]) raises:
         """Rewinds, then adds new paths along input halfedges.

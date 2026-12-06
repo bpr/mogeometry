@@ -499,6 +499,9 @@ struct _TriangulationCore(Copyable, Movable):
     flip test (relative to the diamond's area)."""
     var events: Optional[List[_Event]]
     """The mutations since the last look, while refinement logs them."""
+    var deferring: Bool
+    """Whether a batch of mutations is running: until it ends, a mutation
+    drops the quantities it does not maintain without recomputing them."""
 
     def __init__(
         out self, var input: EdgeLengthGeometry, mesh: ManifoldSurfaceMesh
@@ -509,6 +512,7 @@ struct _TriangulationCore(Copyable, Movable):
         self.marked_edges = None
         self.triangle_test_eps = 1e-6
         self.events = None
+        self.deferring = False
 
 
 # ===----------------------------------------------------------------------=== #
@@ -1237,13 +1241,19 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         for e in self.mesh().edges():
             q.push_edge(self.mesh(), e)
         var n_flips = 0
-        while q.has_edges():
-            var e = q.pop_edge()
-            q.in_queue[e] = False
-            if not self.flip_edge_if_not_delaunay(e):
-                continue
-            n_flips += 1
-            self._queue_neighbor_edges(e, q)
+        var was_deferring = self._begin_deferral()
+        try:
+            while q.has_edges():
+                var e = q.pop_edge()
+                q.in_queue[e] = False
+                if not self.flip_edge_if_not_delaunay(e):
+                    continue
+                n_flips += 1
+                self._queue_neighbor_edges(e, q)
+        except err:
+            self._abandon_deferral(was_deferring)
+            raise err^
+        self._end_deferral(was_deferring)
         return n_flips
 
     def delaunay_refine(
@@ -1339,14 +1349,17 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
                 q.push_face(self._entry(f))
         self._core().events = List[_Event]()
         var n_insertions: Int
+        var was_deferring = self._begin_deferral()
         try:
             n_insertions = self._refine(
                 q, should_refine, max_insertions, observer
             )
         except err:
             self._core().events = None
+            self._abandon_deferral(was_deferring)
             raise err^
         self._core().events = None
+        self._end_deferral(was_deferring)
         return n_insertions
 
     def _refine(
@@ -1471,12 +1484,53 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def _mark_fresh(mut self) raises:
         """Records that the maintained quantities match the mutated mesh:
-        drops the others, and recomputes those still required."""
+        drops the others, and recomputes those still required (unless a
+        batch of mutations is running: see `_begin_deferral()`)."""
         comptime for quantity in range(Quantity.COUNT):
             comptime if not _maintained(quantity):
                 self._cache().drop(quantity)
         self._cache().tick = self.mesh().modification_tick()
         self._cache().input_changed = False
+        if not self._core().deferring:
+            self._ensure_required()
+
+    def _begin_deferral(mut self) -> Bool:
+        """Starts a batch of mutations: until `_end_deferral()`, each
+        mutation drops the quantities it does not maintain without
+        recomputing the required ones, so a batch of `n` mutations costs
+        one recomputation, not `n` (geometry-central refreshes once, at the
+        end of `flipToDelaunay()` and `delaunayRefine()`). The batch must
+        not read those quantities.
+
+        Returns:
+            Whether a batch was already running (pass it to
+            `_end_deferral()`).
+        """
+        var was_deferring = self._core().deferring
+        self._core().deferring = True
+        return was_deferring
+
+    def _end_deferral(mut self, was_deferring: Bool) raises:
+        """Ends a batch of mutations, recomputing the required quantities
+        unless an enclosing batch is still running.
+
+        Args:
+            was_deferring: What `_begin_deferral()` returned.
+
+        Raises:
+            Error: If a computation does.
+        """
+        self._core().deferring = was_deferring
+        if not was_deferring:
+            self._ensure_required()
+
+    def _abandon_deferral(mut self, was_deferring: Bool):
+        """Ends a batch of mutations that raised. The required quantities
+        it dropped are recomputed by the next `require()`."""
+        self._core().deferring = was_deferring
+
+    def _ensure_required(mut self) raises:
+        """Computes the required quantities that are not stored."""
         comptime for quantity in range(Quantity.COUNT):
             comptime if Quantity.level(quantity) <= GeometryLevel.INTRINSIC:
                 comptime if not _maintained(quantity):

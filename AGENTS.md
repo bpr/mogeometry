@@ -483,6 +483,9 @@ Record each decision here, with its reason, when it is made.
 - Each test file ends with
   `TestSuite.discover_tests[__functions_in_module()]().run()`, so any
   `def test_*() raises` in the file is picked up automatically.
+  `TestSuite` prints each test's time in milliseconds (`PASS [ 2033.3 ]`
+  is 2 seconds). The whole suite takes 5 to 10 minutes in either build,
+  mostly compiling.
 - Tests compare against geometry-central's own results (its GoogleTest
   cases, and reference data its C++ writes), and against MojoDEC where
   both compute the same quantity, through data exported from MojoDEC

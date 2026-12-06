@@ -34,6 +34,8 @@ from mogeometry import (
     Vertex,
     VertexData,
     VertexPositionGeometry,
+    compute_edge_cotan_weights,
+    compute_face_areas,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
     trace_geodesic,
@@ -856,6 +858,35 @@ def test_delaunay_refinement_on_spot() raises:
     assert_true(tri.min_angle_degrees() >= 25.0)
     tri.require[Quantity.COTAN_LAPLACIAN]()
     assert_equal(tri.cotan_laplacian().nrows, tri.mesh().n_vertices())
+
+
+def _assert_cotan_weights_current(
+    mut tri: SignpostIntrinsicTriangulation,
+) raises:
+    # the required weights are readable, and those of the current lengths
+    var areas = compute_face_areas(tri.mesh(), tri.edge_lengths())
+    var expected = compute_edge_cotan_weights(
+        tri.mesh(), tri.edge_lengths(), areas
+    )
+    for e in tri.mesh().edges():
+        assert_equal(tri.edge_cotan_weights()[e], expected[e])
+
+
+def test_required_quantities_follow_batches() raises:
+    # flip_to_delaunay() and delaunay_refine() recompute a required quantity
+    # once, at the end, not after each mutation (which made refinement
+    # quadratic); it must still be current afterwards
+    var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
+    var tri = SignpostIntrinsicTriangulation(geom)
+    tri.require[Quantity.EDGE_COTAN_WEIGHTS]()
+    assert_true(tri.flip_to_delaunay() > 0)
+    _assert_cotan_weights_current(tri)
+    assert_true(tri.delaunay_refine() > 0)
+    _assert_cotan_weights_current(tri)
+    # a single mutation still recomputes at once
+    var v = tri.insert_vertex(SurfacePoint(Face(0), Vector3(0.2, 0.3, 0.5)))
+    assert_true(tri.mesh().degree(v) == 3)
+    _assert_cotan_weights_current(tri)
 
 
 def test_scaling_by_powers_of_two_is_exact() raises:

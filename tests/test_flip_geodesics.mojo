@@ -32,6 +32,7 @@ from mogeometry import (
     Vertex,
     VertexData,
     VertexPositionGeometry,
+    compute_face_areas,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
     shortest_edge_path,
@@ -768,6 +769,30 @@ def test_rewind() raises:
     net.reinitialize_path([shortest_edge_path(geom, Vertex(0), Vertex(n // 2))])
     net.iterative_shorten()
     assert_equal(net.length(), shortened)
+
+
+def test_required_quantities_follow_shortening() raises:
+    # shortening and rewinding recompute a quantity required on the
+    # triangulation once, at the end: it is current afterwards
+    var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
+    var n = geom.mesh().n_vertices()
+    var o = FlipEdgeNetwork.construct_from_dijkstra_path(
+        geom, Vertex(0), Vertex(n // 2)
+    )
+    var net = o.take()
+    net.set_support_rewinding(True)
+    net.tri.require[Quantity.FACE_AREAS]()
+    for step in range(2):
+        if step == 0:
+            net.iterative_shorten()
+            assert_true(net.n_flips() > 0)
+        else:
+            net.rewind()
+        var expected = compute_face_areas(
+            net.tri.mesh(), net.tri.edge_lengths()
+        )
+        for f in net.tri.mesh().faces():
+            assert_equal(net.tri.face_areas()[f], expected[f])
 
 
 def _bezier(points: List[Vector3], t: Float64) -> Vector3:
