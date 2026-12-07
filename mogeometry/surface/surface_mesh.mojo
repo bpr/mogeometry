@@ -143,29 +143,26 @@ def _link_cycles(
     """Links the halfedges of each vertex (`keys[h]` is `h`'s vertex) into
     a cycle in index order, as geometry-central's
     `initializeHalfedgeNeighbors` does from its vertex iteration cache."""
-    var n = len(keys)
-    var first = List[Int](length=n_vertices + 1, fill=0)
-    for h in range(n):
-        first[keys[h] + 1] += 1
+    # one pass appending each halfedge to its vertex's list, then each
+    # list closed into a cycle
+    var last = List[Int](length=n_vertices, fill=INVALID_IND)
     for v in range(n_vertices):
-        first[v + 1] += first[v]
-    var fill = List[Int](copy=first)
-    var order = List[Int](length=n, fill=0)
-    for h in range(n):
-        order[fill[keys[h]]] = h
-        fill[keys[h]] += 1
+        start[v] = _Index(INVALID_IND)
+    for h in range(len(keys)):
+        var v = keys[h]
+        var l = last[v]
+        if l == INVALID_IND:
+            start[v] = _Index(h)
+        else:
+            next[l] = _Index(h)
+            prev[h] = _Index(l)
+        last[v] = h
     for v in range(n_vertices):
-        var a = first[v]
-        var b = first[v + 1]
-        if a == b:
-            start[v] = _Index(INVALID_IND)
-            continue
-        start[v] = _Index(order[a])
-        for t in range(a, b):
-            var h1 = order[t]
-            var h2 = order[t + 1 if t + 1 < b else a]
-            next[h1] = _Index(h2)
-            prev[h2] = _Index(h1)
+        var l = last[v]
+        if l != INVALID_IND:
+            var first = Int(start[v])
+            next[l] = _Index(first)
+            prev[first] = _Index(l)
 
 
 # ===----------------------------------------------------------------------=== #
@@ -807,6 +804,10 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
     """A halfedge of each face."""
     var _modification_tick: Int
     """A count that changes whenever the mesh does."""
+    var _manifold_tick: Int
+    """The modification tick at which every vertex and edge was last made
+    manifold (by `separate_nonmanifold_vertices()`), or -1; while it is
+    current, `is_manifold()` need not check."""
     var _tag: Int
     """The mesh's tag (`MeshTag`), on its handles in debug builds."""
 
@@ -966,6 +967,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         self._e_halfedge = e_halfedge^
         self._f_halfedge = f_halfedge^
         self._modification_tick = 1
+        self._manifold_tick = -1
         self._tag = MeshTag.make(MeshTag.id_from_hash(hash), 0)
         self._initialize_halfedge_neighbors()
 
@@ -2090,6 +2092,8 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         Returns:
             True if the mesh is manifold.
         """
+        if self._manifold_tick == self._modification_tick:
+            return True
         if not self.is_edge_manifold():
             return False
         # each vertex's corners must make one fan
@@ -2673,6 +2677,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             self._v_halfedge[target] = _Index(c)
         self._initialize_halfedge_neighbors()
         self._modification_tick += 1
+        self._manifold_tick = self._modification_tick
         var handles = List[Vertex](capacity=len(parent))
         for p in parent:
             handles.append(self._vertex_at(p))

@@ -421,7 +421,14 @@ measure and where; the result and the decision go in AGENTS.md
     brought that to 0.19 and 0.24 s (the gmsh meshes 0.10 and 0.11 s,
     from 0.3): 4 to 6 times reading the file into a soup, of which
     building the general mesh, repairing it, and building the manifold
-    mesh take about a quarter each.
+    mesh take about a quarter each. Then `is_manifold()` was made free
+    right after `separate_nonmanifold_vertices()` (so `to_manifold_mesh`
+    does not check the vertices again) and the vertex lists linked in
+    one pass: 7 to 11% less (A/B alternating under the same load: 180 to
+    185 ms against 161 to 168 on the dragon). Relinking only the split
+    vertices' lists would save about 5 ms more but would change the
+    others' order wherever orienting had reordered them, and the order
+    is geometry-central's (it relinks every vertex).
 
 ## Design questions to settle at layer 2
 
