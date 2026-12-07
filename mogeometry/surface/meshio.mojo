@@ -47,7 +47,6 @@ write_surface_mesh(geom, "spot.obj")
 ```
 """
 
-from std.collections import Set
 
 from mogeometry.surface.element_order import ElementOrder
 from mogeometry.surface.halfedge_element_types import CornerData, VertexData
@@ -353,31 +352,9 @@ def _process_loaded_mesh(
         soup.merge_identical_vertices()
     if repair:
         soup.strip_faces_with_duplicate_vertices()
-        _strip_repeated_faces(soup)
+        soup.strip_repeated_faces()
         _ = soup.strip_unused_vertices()
     _ = soup.reorder(order)
-
-
-def _strip_repeated_faces(mut soup: SimplePolygonMesh):
-    """Drops every face on the same vertices as an earlier one, keeping
-    the order of the rest (`strip_duplicate_faces` sorts them)."""
-    var seen = Set[String]()
-    var faces = List[List[Int]]()
-    var params = List[List[Vector2]]()
-    for i in range(len(soup.polygons)):
-        var k = List[Int](copy=soup.polygons[i])
-        sort(k)
-        var key = String()
-        for v in k:
-            key += String(v, ",")
-        if key in seen:
-            continue
-        seen.add(key)
-        faces.append(List[Int](copy=soup.polygons[i]))
-        if soup.has_parameterization():
-            params.append(List[Vector2](copy=soup.param_coordinates[i]))
-    soup.polygons = faces^
-    soup.param_coordinates = params^
 
 
 def _repaired(mut soup: SimplePolygonMesh) raises -> SurfaceMeshWithPositions:

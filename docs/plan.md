@@ -415,7 +415,13 @@ measure and where; the result and the decision go in AGENTS.md
     the full scans' marching-cubes order: decimation and the repair's
     new vertices, numbered last, scatter them. Reading and repairing
     took 0.5 to 0.9 s at resolution 2, against 60 to 80 ms to build the
-    mesh, so the repair, not the order, dominates loading such files.
+    mesh. Flat arrays in place of a list per face and per vertex (the
+    twin-list constructor, `to_manifold_mesh`, `is_manifold`, orienting,
+    stripping repeated faces by lowest vertex instead of string keys)
+    brought that to 0.19 and 0.24 s (the gmsh meshes 0.10 and 0.11 s,
+    from 0.3): 4 to 6 times reading the file into a soup, of which
+    building the general mesh, repairing it, and building the manifold
+    mesh take about a quarter each.
 
 ## Design questions to settle at layer 2
 

@@ -14,8 +14,9 @@ corner. It reads OBJ, PLY, STL (ASCII or binary), and OFF files, writes
 OBJ, and has the clean-ups a soup read from a file may need before it
 becomes a `ManifoldSurfaceMesh` (merging duplicate vertices, dropping
 unused vertices and bad or duplicate faces, triangulating, orienting
-faces consistently), and `reorder`, which renumbers its elements for
-memory locality (not in geometry-central). `meshio` builds meshes from
+faces consistently), and two methods not in geometry-central:
+`strip_repeated_faces`, which drops repeated faces keeping the others'
+order, and `reorder`, which renumbers its elements for memory locality. `meshio` builds meshes from
 it.
 
 The readers produce what geometry-central's do: the same faces, the
@@ -533,6 +534,57 @@ struct SimplePolygonMesh(Copyable, Movable):
         self.polygons = faces^
         self.param_coordinates = params^
 
+    def strip_repeated_faces(mut self):
+        """Removes every face with the same vertices (as a multiset) as an
+        earlier one, keeping the order of the rest (not in
+        geometry-central: `strip_duplicate_faces()` sorts the faces, as
+        geometry-central's does).
+
+        Faces are compared within groups of the same lowest vertex, so the
+        work is linear unless many faces share their lowest vertex.
+        """
+        var nf = len(self.polygons)
+        var nv = len(self.vertex_coordinates)
+        var n_buckets = nv + 3
+        # bucket 0: empty faces; 1: a negative index; 2 + v: lowest vertex
+        # v; nv + 2: lowest index out of range
+        var bucket = List[Int](capacity=nf)
+        for ref face in self.polygons:
+            if len(face) == 0:
+                bucket.append(0)
+                continue
+            var low = face[0]
+            for v in face:
+                low = min(low, v)
+            if low < 0:
+                bucket.append(1)
+            elif low >= nv:
+                bucket.append(nv + 2)
+            else:
+                bucket.append(low + 2)
+        var start = List[Int](length=n_buckets + 1, fill=0)
+        for b in bucket:
+            start[b + 1] += 1
+        for b in range(n_buckets):
+            start[b + 1] += start[b]
+        var fill = List[Int](copy=start)
+        var order = List[Int](length=nf, fill=0)
+        for f in range(nf):
+            order[fill[bucket[f]]] = f
+            fill[bucket[f]] += 1
+        var keep = List[Bool](length=nf, fill=True)
+        for b in range(n_buckets):
+            for i in range(start[b], start[b + 1]):
+                var f = order[i]
+                for j in range(start[b], i):
+                    var g = order[j]
+                    if keep[g] and _same_vertices(
+                        self.polygons[f], self.polygons[g]
+                    ):
+                        keep[f] = False
+                        break
+        self._keep_faces(keep)
+
     def triangulate(mut self) raises:
         """Splits each face into a fan of triangles around its first vertex
         (and its texture coordinates with it).
@@ -792,10 +844,8 @@ struct SimplePolygonMesh(Copyable, Movable):
         flag).
         """
         var n = len(self.vertex_coordinates)
-        var faces = List[List[Int]]()
-        var params = List[List[Vector2]]()
-        for f in range(len(self.polygons)):
-            ref face = self.polygons[f]
+        var keep = List[Bool](capacity=len(self.polygons))
+        for ref face in self.polygons:
             var cull = False
             if remove_with_bad_indices:
                 if len(face) < 3:
@@ -805,13 +855,27 @@ struct SimplePolygonMesh(Copyable, Movable):
                         cull = True
             if remove_with_repeats and not cull:
                 cull = _has_repeat(face)
-            if not cull:
-                faces.append(List[Int](copy=face))
-                if self.has_parameterization():
-                    params.append(List[Vector2](copy=self.param_coordinates[f]))
-        self.polygons = faces^
-        if self.has_parameterization():
-            self.param_coordinates = params^
+            keep.append(not cull)
+        self._keep_faces(keep)
+
+    def _keep_faces(mut self, keep: List[Bool]):
+        """Removes the faces whose `keep` is False (and their texture
+        coordinates), in place, keeping the order of the rest."""
+        var has_param = self.has_parameterization()
+        var w = 0
+        for f in range(len(self.polygons)):
+            if not keep[f]:
+                continue
+            if w != f:
+                self.polygons.swap_elements(w, f)
+                if has_param:
+                    self.param_coordinates.swap_elements(w, f)
+            w += 1
+        while len(self.polygons) > w:
+            _ = self.polygons.pop()
+        if has_param:
+            while len(self.param_coordinates) > w:
+                _ = self.param_coordinates.pop()
 
     def _read(
         mut self, var data: List[Byte], type: MeshFileType, suffix: String
@@ -1240,6 +1304,31 @@ struct _PositionKey(Copyable, Equatable, Hashable):
         self.x.__hash__(hasher)
         self.y.__hash__(hasher)
         self.z.__hash__(hasher)
+
+
+def _same_vertices(a: List[Int], b: List[Int]) -> Bool:
+    """Returns whether two faces list the same vertices, each as many
+    times."""
+    var d = len(a)
+    if len(b) != d:
+        return False
+    if d < 8:
+        for x in a:
+            var in_a = 0
+            var in_b = 0
+            for k in range(d):
+                if a[k] == x:
+                    in_a += 1
+                if b[k] == x:
+                    in_b += 1
+            if in_a != in_b:
+                return False
+        return True
+    var sa = List[Int](copy=a)
+    var sb = List[Int](copy=b)
+    sort(sa)
+    sort(sb)
+    return sa == sb
 
 
 def _has_repeat(face: List[Int]) -> Bool:

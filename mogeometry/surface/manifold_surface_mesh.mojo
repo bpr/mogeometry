@@ -558,71 +558,38 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 "ManifoldSurfaceMesh: twin list should be same shape as"
                 " polygon list"
             )
-        var n_vertices = 0
-        var hash: UInt64 = 0x84222325CBF29CE4
         var face_start = List[Int](capacity=n_faces + 1)
         var n_slots = 0
         for f in range(n_faces):
-            ref poly = polygons[f]
-            if len(poly) < 3:
+            var d = len(polygons[f])
+            if d < 3:
                 raise Error(
                     String(
                         "ManifoldSurfaceMesh: face ",
                         f,
                         " has degree ",
-                        len(poly),
+                        d,
                         "; faces must have degree >= 3",
                     )
                 )
-            if len(twins[f]) != len(poly):
+            if len(twins[f]) != d:
                 raise Error(
                     "ManifoldSurfaceMesh: twin list should be same shape as"
                     " polygon list"
                 )
             face_start.append(n_slots)
-            hash = _fnv1a(hash, len(poly))
-            for k in range(len(poly)):
-                var v = poly[k]
-                if v < 0:
-                    raise Error(
-                        String("ManifoldSurfaceMesh: negative vertex index ", v)
-                    )
-                n_vertices = max(n_vertices, v)
-                hash = _fnv1a(hash, v)
-                var t = twins[f][k]
-                hash = _fnv1a(hash, t.face)
-                hash = _fnv1a(hash, t.side)
-            n_slots += len(poly)
+            n_slots += d
         face_start.append(n_slots)
-        n_vertices += 1
-        if (
-            n_vertices > _MAX_INDEX
-            or 2 * n_slots > _MAX_INDEX
-            or n_faces > _MAX_INDEX
-        ):
-            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
-
-        # == Check the gluing: symmetric, and between sides with the same
-        # ends reversed
+        var slot_vertex = List[Int](capacity=n_slots)
+        var slot_twin = List[Int](capacity=n_slots)
         for f in range(n_faces):
             ref poly = polygons[f]
-            var d = len(poly)
-            for k in range(d):
-                var a = poly[k]
-                var b = poly[(k + 1) % d]
-                if a == b:
-                    raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: self-edge in face list ",
-                            a,
-                            " -- ",
-                            b,
-                        )
-                    )
+            for k in range(len(poly)):
+                slot_vertex.append(poly[k])
                 var t = twins[f][k]
                 if t.is_none():
-                    continue
-                if (
+                    slot_twin.append(INVALID_IND)
+                elif (
                     t.face >= n_faces
                     or t.side < 0
                     or t.side >= len(polygons[t.face])
@@ -636,24 +603,114 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                             " is glued to a side that does not exist",
                         )
                     )
-                var back = twins[t.face][t.side]
-                if back.face != f or back.side != k:
+                else:
+                    slot_twin.append(face_start[t.face] + t.side)
+        self = Self(
+            _face_start=face_start^,
+            _slot_vertex=slot_vertex^,
+            _slot_twin=slot_twin^,
+        )
+
+    def __init__(
+        out self,
+        *,
+        var _face_start: List[Int],
+        var _slot_vertex: List[Int],
+        var _slot_twin: List[Int],
+    ) raises:
+        """Builds a mesh from faces and the gluing of their sides, given as
+        flat arrays (the twin-list constructor's work, and
+        `SurfaceMesh.to_manifold_mesh()`'s).
+
+        Args:
+            _face_start: Where each face's sides start in the other two
+                arrays, then their length; every face has at least three.
+            _slot_vertex: Each side's first vertex, face by face.
+            _slot_twin: The side glued to each side (its index in these
+                arrays), or -1 on the boundary.
+
+        Raises:
+            Error: As the twin-list constructor does.
+        """
+        var face_start = _face_start^
+        var slot_vertex = _slot_vertex^
+        var slot_twin = _slot_twin^
+        var n_faces = len(face_start) - 1
+        var n_slots = len(slot_vertex)
+        var n_vertices = 0
+        var hash: UInt64 = 0x84222325CBF29CE4
+        var slot_face = List[Int](capacity=n_slots)
+        for f in range(n_faces):
+            var s0 = face_start[f]
+            var s1 = face_start[f + 1]
+            hash = _fnv1a(hash, s1 - s0)
+            for s in range(s0, s1):
+                var v = slot_vertex[s]
+                if v < 0:
+                    raise Error(
+                        String("ManifoldSurfaceMesh: negative vertex index ", v)
+                    )
+                n_vertices = max(n_vertices, v)
+                hash = _fnv1a(hash, v)
+                hash = _fnv1a(hash, slot_twin[s])
+                slot_face.append(f)
+        n_vertices += 1
+        if (
+            n_vertices > _MAX_INDEX
+            or 2 * n_slots > _MAX_INDEX
+            or n_faces > _MAX_INDEX
+        ):
+            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+
+        # == Check the gluing: symmetric, and between sides with the same
+        # ends reversed
+        for f in range(n_faces):
+            var s0 = face_start[f]
+            var s1 = face_start[f + 1]
+            for s in range(s0, s1):
+                var a = slot_vertex[s]
+                var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
+                if a == b:
+                    raise Error(
+                        String(
+                            "ManifoldSurfaceMesh: self-edge in face list ",
+                            a,
+                            " -- ",
+                            b,
+                        )
+                    )
+                var t = slot_twin[s]
+                if t < 0:
+                    continue
+                if t >= n_slots:
                     raise Error(
                         String(
                             "ManifoldSurfaceMesh: side ",
-                            k,
+                            s - s0,
+                            " of face ",
+                            f,
+                            " is glued to a side that does not exist",
+                        )
+                    )
+                if slot_twin[t] != s:
+                    raise Error(
+                        String(
+                            "ManifoldSurfaceMesh: side ",
+                            s - s0,
                             " of face ",
                             f,
                             " is glued to a side glued elsewhere",
                         )
                     )
-                ref other = polygons[t.face]
-                var od = len(other)
-                if other[t.side] != b or other[(t.side + 1) % od] != a:
+                var tf = slot_face[t]
+                var t_next = (
+                    t + 1 if t + 1 < face_start[tf + 1] else face_start[tf]
+                )
+                if slot_vertex[t] != b or slot_vertex[t_next] != a:
                     raise Error(
                         String(
                             "ManifoldSurfaceMesh: side ",
-                            k,
+                            s - s0,
                             " of face ",
                             f,
                             " is glued to a side between other vertices",
@@ -661,29 +718,26 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     )
 
         # == Walk the faces, creating halfedges and hooking up pointers
-        var he_next = List[_Index]()
-        var he_vertex = List[_Index]()
-        var he_face = List[_Index]()
+        var he_next = List[_Index](capacity=2 * n_slots)
+        var he_vertex = List[_Index](capacity=2 * n_slots)
+        var he_face = List[_Index](capacity=2 * n_slots)
         var v_halfedge = List[_Index](length=n_vertices, fill=-1)
         var f_halfedge = List[_Index](length=n_faces, fill=-1)
         var he_of_slot = List[Int](length=n_slots, fill=INVALID_IND)
         var vertex_used = List[Bool](length=n_vertices, fill=False)
         for f in range(n_faces):
-            ref poly = polygons[f]
-            var d = len(poly)
+            var s0 = face_start[f]
+            var s1 = face_start[f + 1]
             var prev = INVALID_IND
             var first = INVALID_IND
-            for k in range(d):
-                var a = poly[k]
-                var b = poly[(k + 1) % d]
+            for s in range(s0, s1):
+                var a = slot_vertex[s]
+                var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
                 vertex_used[a] = True
-                var t = twins[f][k]
+                var t = slot_twin[s]
                 var he: Int
-                if (
-                    not t.is_none()
-                    and he_of_slot[face_start[t.face] + t.side] != INVALID_IND
-                ):
-                    he = he_of_slot[face_start[t.face] + t.side] ^ 1
+                if t >= 0 and he_of_slot[t] != INVALID_IND:
+                    he = he_of_slot[t] ^ 1
                 else:
                     he = len(he_next)
                     he_next.append(-1)
@@ -692,10 +746,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     he_vertex.append(_Index(b))
                     he_face.append(-1)
                     he_face.append(-1)
-                he_of_slot[face_start[f] + k] = he
+                he_of_slot[s] = he
                 he_face[he] = _Index(f)
                 v_halfedge[a] = _Index(he)
-                if k == 0:
+                if s == s0:
                     f_halfedge[f] = _Index(he)
                     first = he
                 else:

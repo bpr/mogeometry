@@ -2092,8 +2092,15 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         if not self.is_edge_manifold():
             return False
-        for v in self.vertices():
-            if not self.is_manifold(v):
+        # each vertex's corners must make one fan
+        var sets = self._fan_sets()
+        var fan = List[Int](length=self.n_vertices(), fill=INVALID_IND)
+        for c in range(self.n_halfedges()):
+            var v = Int(self._he_vertex[c])
+            var root = sets.find(c)
+            if fan[v] == INVALID_IND:
+                fan[v] = root
+            elif fan[v] != root:
                 return False
         return True
 
@@ -2302,24 +2309,32 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             raise Error("must be manifold to create manifold surface mesh")
         if not self.is_oriented():
             raise Error("must be oriented to create manifold surface mesh")
-        var polygons = self.get_face_vertex_list()
-        var side = List[Int](length=self.n_halfedges(), fill=0)
-        for f in self.faces():
-            var i = 0
-            for h in self.adjacent_halfedges(f):
-                side[h.index()] = i
-                i += 1
-        var twins = List[List[FaceSide]](capacity=self.n_faces())
-        for f in self.faces():
-            var row = List[FaceSide]()
-            for h in self.adjacent_halfedges(f):
-                var s = self.sibling(h)
-                if s == h:
-                    row.append(FaceSide())
-                else:
-                    row.append(FaceSide(self.face(s).index(), side[s.index()]))
-            twins.append(row^)
-        return ManifoldSurfaceMesh(polygons, twins)
+        # each halfedge's side, face by face from the face's halfedge
+        var n_h = self.n_halfedges()
+        var slot = List[Int](length=n_h, fill=INVALID_IND)
+        var face_start = List[Int](capacity=self.n_faces() + 1)
+        var slot_vertex = List[Int](capacity=n_h)
+        for f in range(self.n_faces()):
+            face_start.append(len(slot_vertex))
+            var first = Int(self._f_halfedge[f])
+            var h = first
+            while True:
+                slot[h] = len(slot_vertex)
+                slot_vertex.append(Int(self._he_vertex[h]))
+                h = Int(self._he_next[h])
+                if h == first:
+                    break
+        face_start.append(len(slot_vertex))
+        var slot_twin = List[Int](length=len(slot_vertex), fill=INVALID_IND)
+        for h in range(n_h):
+            var t = Int(self._he_sibling[h])
+            if t != h:
+                slot_twin[slot[h]] = slot[t]
+        return ManifoldSurfaceMesh(
+            _face_start=face_start^,
+            _slot_vertex=slot_vertex^,
+            _slot_twin=slot_twin^,
+        )
 
     def print_statistics(self):
         """Prints the element counts, as geometry-central does."""
@@ -2353,13 +2368,13 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         Args:
             f: A face.
         """
-        var hs = List[Int]()
-        for h in self.adjacent_halfedges(f):
-            hs.append(h.index())
-        for h in hs:
-            self._remove_from_vertex_lists(h)
         var first = Int(self._f_halfedge[self._check(f)])
         var cur = first
+        while True:
+            self._remove_from_vertex_lists(cur)
+            cur = Int(self._he_next[cur])
+            if cur == first:
+                break
         var first_vert = Int(self._he_vertex[first])
         var prev = INVALID_IND
         while True:
@@ -2628,25 +2643,11 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 have too many vertices for `MESH_INDEX`.
         """
         var n_h = self.n_halfedges()
-        var sets = DisjointSets(n_h)
-        for e in self.edges():
-            if self.is_boundary(e):
-                continue
-            if not self.is_manifold(e):
-                raise Error(
-                    "mesh must be edge-manifold for"
-                    " separate_nonmanifold_vertices()"
-                )
-            var a = self.halfedge(e)
-            var b = self.sibling(a)
-            var an = self.next(a).index()
-            var bn = self.next(b).index()
-            if self.orientation(a) == self.orientation(b):
-                sets.merge(a.index(), b.index())
-                sets.merge(an, bn)
-            else:
-                sets.merge(an, b.index())
-                sets.merge(a.index(), bn)
+        if not self.is_edge_manifold():
+            raise Error(
+                "mesh must be edge-manifold for separate_nonmanifold_vertices()"
+            )
+        var sets = self._fan_sets()
         var parent = List[Int](capacity=self.n_vertices())
         for _ in range(self.n_vertices()):
             parent.append(INVALID_IND)
@@ -2694,20 +2695,22 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             processed[f] = True
             while len(stack) > 0:
                 var cur = stack.pop()
-                var hs = List[Halfedge]()
-                for h in self.adjacent_halfedges(self._face_at(cur)):
-                    hs.append(h)
-                for h in hs:
-                    var e = self.edge(h)
-                    if self.is_boundary(e) or not self.is_manifold(e):
-                        continue
-                    var fo = self.face(self.sibling(h)).index()
-                    if processed[fo]:
-                        continue
-                    if not self.is_oriented(e):
-                        self.invert_orientation(self._face_at(fo))
-                    stack.append(fo)
-                    processed[fo] = True
+                # inverting a neighbor leaves this face's halfedges alone
+                var first = Int(self._f_halfedge[cur])
+                var h = first
+                while True:
+                    var t = Int(self._he_sibling[h])
+                    # an edge of exactly two faces
+                    if t != h and Int(self._he_sibling[t]) == h:
+                        var fo = Int(self._he_face[t])
+                        if not processed[fo]:
+                            if self._he_orient[h] == self._he_orient[t]:
+                                self.invert_orientation(self._face_at(fo))
+                            stack.append(fo)
+                            processed[fo] = True
+                    h = Int(self._he_next[h])
+                    if h == first:
+                        break
 
     # --- Validation ---
 
@@ -2966,6 +2969,25 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         _link_cycles(
             keys, n_v, self._he_out_next, self._he_out_prev, self._v_out_start
         )
+
+    def _fan_sets(self) -> DisjointSets:
+        """Returns the corners (by halfedge) merged across each edge of two
+        faces into their vertices' fans (the mesh must be edge-manifold)."""
+        var sets = DisjointSets(self.n_halfedges())
+        for i in range(self.n_edges()):
+            var a = Int(self._e_halfedge[i])
+            var b = Int(self._he_sibling[a])
+            if b == a:
+                continue
+            var an = Int(self._he_next[a])
+            var bn = Int(self._he_next[b])
+            if self._he_orient[a] == self._he_orient[b]:
+                sets.merge(a, b)
+                sets.merge(an, bn)
+            else:
+                sets.merge(an, b)
+                sets.merge(a, bn)
+        return sets^
 
     def _remove_from_vertex_lists(mut self, i: Int):
         """Takes halfedge `i` out of its tip's incoming list and its tail's

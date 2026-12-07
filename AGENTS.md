@@ -326,7 +326,8 @@ Record each decision here, with its reason, when it is made.
   geometry-central, `separate_unoriented_edges`, which cuts the edges
   where no orientation agrees, so a repair always yields an oriented
   mesh: with it the Stanford VRIP scans and gmsh meshes that failed to
-  load, 0.3 to 0.8 s for 100,000 to 300,000 faces, load). Making the
+  load do, in 0.1 to 0.24 s for 90,000 to 290,000 faces, 4 to 6 times
+  reading the file). Making the
   geometries generic over both would touch every struct holding a
   mesh (about 440 references) for meshes no algorithm here needs
   (the tufted cover does without it; see below).

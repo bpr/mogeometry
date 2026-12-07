@@ -708,6 +708,49 @@ def test_strip_duplicate_faces_keeps_first() raises:
     assert_equal(m.polygons, want)
 
 
+def test_strip_repeated_faces_keeps_order() raises:
+    # repeats in any rotation or orientation go, the first of each stays,
+    # and the rest keep their order (with their texture coordinates)
+    var m = obj(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n"
+        "f 2/1 4/2 3/3\nf 1/1 2/2 3/3\nf 3/1 2/2 1/3\nf 1/1 2/2 4/3 3/3\n"
+        "f 3/1 4/2 2/3\nf 2/1 1/2 3/3\nf 4/1 3/2 1/3 2/3\n"
+    )
+    m.strip_repeated_faces()
+    var want: List[List[Int]] = [[1, 3, 2], [0, 1, 2], [0, 1, 3, 2]]
+    assert_equal(m.polygons, want)
+    assert_equal(len(m.param_coordinates), 3)
+    assert_true(m.param_coordinates[1][1] == Vector2(1, 0))
+    # vertices as a multiset; indices out of range and empty faces too
+    var n = SimplePolygonMesh(
+        [
+            [0, 0, 1],
+            [0, 1, 1],
+            [1, 0, 0],
+            [5, 6, 7],
+            [7, 6, 5],
+            [],
+            [],
+            [-1, 2],
+        ],
+        [Vector3(0.0, 0.0, 0.0), Vector3(1.0, 0.0, 0.0)],
+    )
+    n.strip_repeated_faces()
+    var want_n: List[List[Int]] = [[0, 0, 1], [0, 1, 1], [5, 6, 7], [], [-1, 2]]
+    assert_equal(n.polygons, want_n)
+    # faces of eight or more vertices are compared sorted
+    var big = SimplePolygonMesh(
+        [
+            [0, 1, 2, 3, 4, 5, 6, 7],
+            [7, 6, 5, 4, 3, 2, 1, 0],
+            [0, 1, 2, 3, 4, 5, 6, 6],
+        ],
+        List[Vector3](length=8, fill=Vector3(0.0, 0.0, 0.0)),
+    )
+    big.strip_repeated_faces()
+    assert_equal(len(big.polygons), 2)
+
+
 def test_triangulate_splits_texture_coordinates() raises:
     var m = obj(
         "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf"
