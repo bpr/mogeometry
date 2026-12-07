@@ -75,6 +75,17 @@ first), up to `end`; and inputs geometry-central must reject, as
 layout. It reads two of geometry-central's test meshes from the checkout
 (passed as its argument) and generates the rest.
 
+`general_surface_mesh/reference.txt` holds scripts run on
+geometry-central's general `SurfaceMesh`: for each, its face list, then
+each step (`op build`, `op flip E PREVENT RESULT`, `op separate_edges`,
+...) followed by the connectivity, the element queries, and the
+navigation orders after it (per-vertex lists flattened, each preceded by
+its length); and after `op to_manifold THREW`, the manifold mesh's
+arrays. The driver pairs non-manifold edges by the port's rule, through
+the public `separateToNewEdge`, but in the case named `*_gc`, which
+records geometry-central's own pairing failing. The driver's header
+gives the layout.
+
 `meshio/` holds test files in `meshio/files/`, which the driver writes
 (some with geometry-central's OBJ writer, the rest by hand: every PLY
 encoding, ASCII and binary STL, OFF and OBJ variants), and

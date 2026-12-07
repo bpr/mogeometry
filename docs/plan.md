@@ -42,9 +42,18 @@ library is about 40,000 lines of C++.
    `VertexPositionGeometry` (layer 3).
    The construction from a twin list (`FaceSide`) came with layer 7,
    which builds the tufted cover with it.
-   *Deferred:* the general `SurfaceMesh` (decided: manifold only, for
-   now; the tufted cover does without it, AGENTS.md, Architecture),
-   `MeshData` arithmetic operators, `RichSurfaceMeshData`.
+   The general `SurfaceMesh` came after layer 7 (2026-12-06): its
+   navigation (sibling cycles, vertex in/out lists, geometry-central's
+   iteration orders), mutations (`invert_orientation`, `duplicate_face`,
+   `flip`, `separate_to_new_edge`), repairs
+   (`separate_nonmanifold_edges`, `greedily_orient_faces`,
+   `separate_nonmanifold_vertices`, and `separate_unoriented_edges`,
+   which cuts what orientation cannot fix), `to_manifold_mesh`, and the general
+   readers (`read_surface_mesh`, and `repair=True` on the manifold
+   readers), so files with non-manifold edges and vertices or
+   inconsistent orientations load. Geometries and algorithms still take
+   only a `ManifoldSurfaceMesh` (AGENTS.md, Architecture).
+   *Deferred:* `MeshData` arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
    `edge_length_geometry`, `vertex_position_geometry`): edge lengths,
@@ -206,11 +215,10 @@ library is about 40,000 lines of C++.
    `RandomGenerator` (`std::mt19937` and libstdc++'s distributions, so
    seeded runs repeat geometry-central's). Layer 7 is done, and with it
    the port of geometry-central's algorithms.
-   *Not ported:* the general `SurfaceMesh` and what needs only it
-   (`separateNonmanifoldVertices`, `greedilyOrientFaces`, non-manifold
-   mesh files), `Quaternion`, `UnitVector3`, `RichSurfaceMeshData`,
+   *Not ported:* `Quaternion`, `UnitVector3`, `RichSurfaceMeshData`,
    `MeshData` arithmetic, `tri_tri_intersection`, and
-   `point_cloud_io`'s stream forms.
+   `point_cloud_io`'s stream forms; geometries and algorithms on the
+   general `SurfaceMesh` (layer 2 has the mesh itself).
 
 **Beyond geometry-central** (*not scheduled*). geompp
 (https://github.com/amastrobera/geompp, MIT, C++20; surveyed at
@@ -416,11 +424,12 @@ measure and where; the result and the decision go in AGENTS.md
   quantities explicit. *Decided: the geometry owns its mesh; generic
   `require[Quantity.X]()`; staleness checked in debug builds*
   (AGENTS.md, Architecture).
-- **Implicit twins.** *Decided: the manifold mesh only, for now*
-  (AGENTS.md, Architecture). `ManifoldSurfaceMesh` stores no twin array
-  (the twin of halfedge `h` is `h ^ 1`); the general `SurfaceMesh`
-  stores siblings. The navigation API stays one a general mesh could
-  implement later.
+- **Implicit twins.** *Decided: two mesh types, the algorithms on the
+  manifold one* (AGENTS.md, Architecture). `ManifoldSurfaceMesh` stores
+  no twin array (the twin of halfedge `h` is `h ^ 1`); the general
+  `SurfaceMesh`, a separate type with the same navigation methods,
+  stores siblings and vertex lists, and is for reading and repairing
+  defective input.
 
 ## Testing
 

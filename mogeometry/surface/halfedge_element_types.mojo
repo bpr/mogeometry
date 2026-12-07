@@ -21,9 +21,10 @@ handle: `he.twin().vertex()` is `mesh.vertex(mesh.twin(he))`, and
 runs every navigator (geometry-central's `NavigationSetBase<N>`), and one,
 `ElementRange`, every element range (its `RangeSetBase<F>`). The
 boundary-loop navigators are the face ones started from the loop's
-halfedge. Only the manifold mesh exists, so the vertex navigators orbit by
-`twin().next()` alone (geometry-central's `VertexNeighborIteratorState`
-also handles nonmanifold vertices). `Edge::diamond_boundary()` returns a
+halfedge. These navigators are the manifold mesh's, so the vertex
+navigators orbit by `twin().next()` alone; the general `SurfaceMesh` has
+its own (`SurfaceNavigationIterator`, after geometry-central's
+`VertexNeighborIteratorState` for its vertices). `Edge::diamond_boundary()` returns a
 `DiamondBoundary` with named fields, and `Edge::adjacent_vertices()` an
 `EdgeVertices`, instead of `std::array`s.
 """

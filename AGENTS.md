@@ -32,7 +32,10 @@ list), its
 element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
 out) through `SimplePolygonMesh` and `meshio`, with an optional
-reordering for memory locality (`ElementOrder`); and the start of layer 3:
+reordering for memory locality (`ElementOrder`), and the general
+`SurfaceMesh` (non-manifold edges and vertices, any orientation) with
+its repairs into a `ManifoldSurfaceMesh` (`read_surface_mesh`, or
+`repair=True` on the manifold readers); and the start of layer 3:
 the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
 with every quantity and every operator (molina `CSRMatrix`es): the
 cotan Laplacian, the mass matrices, the DEC operators, the connection
@@ -306,13 +309,27 @@ Record each decision here, with its reason, when it is made.
   more compressions behind than that raises in `sync`. A `compress()`
   always bumps the generation, even when nothing was deleted, since
   trimming the face capacity moves the boundary loops' face indices.
-- **The manifold mesh only, for now.** The mesh is geometry-central's
+- **Two mesh types; the algorithms take the manifold one.** The mesh
+  the geometries and algorithms use is geometry-central's
   `ManifoldSurfaceMesh`: implicit twins (`twin(h) = h ^ 1`,
   `edge(h) = h / 2`), no sibling arrays, no runtime twin flag (its
   general `SurfaceMesh` branches on `use_implicit_twin_flag` in every
-  `twin`). Most of the course's algorithms need no more. Algorithms
-  navigate only through mesh methods, so a general mesh can be added
-  later as a second type with the same methods.
+  `twin`). Most of the course's algorithms need no more. The general
+  `SurfaceMesh` is a second type, not a base class, with the same
+  navigation method names over sibling cycles and per-vertex
+  incoming/outgoing lists, its own iterators
+  (`SurfaceNavigationIterator`), and no deletions (so it is always
+  compressed); `MeshData` works on both through the `ElementMesh`
+  trait. Its use is reading and repairing defective files
+  (`separate_nonmanifold_edges`, `greedily_orient_faces`,
+  `separate_nonmanifold_vertices`, `to_manifold_mesh`; and, not in
+  geometry-central, `separate_unoriented_edges`, which cuts the edges
+  where no orientation agrees, so a repair always yields an oriented
+  mesh: with it the Stanford VRIP scans and gmsh meshes that failed to
+  load, 0.3 to 0.8 s for 100,000 to 300,000 faces, load). Making the
+  geometries generic over both would touch every struct holding a
+  mesh (about 440 references) for meshes no algorithm here needs
+  (the tufted cover does without it; see below).
 - **Connectivity is stored as `Int32`; handles stay `Int`.** The
   storage type is one module-level constant (`comptime MESH_INDEX =
   DType.int32`), private behind the mesh methods, which widen every
@@ -1071,6 +1088,26 @@ Record each decision here, with its reason, when it is made.
   soup's area); Poisson samples at least `min_dist` apart and maximal;
   exact repeats; files round tripping; k-d tree queries against brute
   force, ties included; geometry-central's GoogleTest cases.
+- General mesh reference data (`tests/data/general_surface_mesh/`) is
+  scripts on geometry-central's `SurfaceMesh` (books of three and four
+  faces at an edge, bow ties, two cubes sharing an edge or a vertex,
+  scrambled grids and tori, a Mobius band, a twisted strip, a fin and a
+  repeated face, mixed polygons, bob_small scrambled with repeated
+  faces): flips (between faces that agree and that do not), inversions,
+  duplicated faces, `separate_to_new_edge`, then the three repairs and
+  `to_manifold_mesh`, with every array, element query, and navigation
+  order after each step, compared exactly. The driver pairs non-manifold
+  edges by the port's rule (geometry-central's pairing turns the twisted
+  strip into a Mobius band: recorded and checked); its wrong component
+  count and interior halfedge count are not recorded. Exact answers: the
+  repairs of a book and a bow tie, components of a lone triangle, a
+  duplicated face's corner count, a manifold mesh round-tripping to
+  `ManifoldSurfaceMesh(faces)` index for index, flips equal to the
+  manifold mesh's, a scrambled torus reoriented, the Mobius band
+  rejected and then cut open into a disk, a repeated face cut apart
+  from its copy, positions and texture coordinates carried through a repair,
+  `MeshData` synced onto new vertices, and an OBJ with every defect read
+  with `repair=True`.
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

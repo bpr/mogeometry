@@ -2,7 +2,8 @@
 their geometry, and the algorithms on them.
 
 This is geometry-central's `surface/` directory, one module per file:
-`ManifoldSurfaceMesh` and its mutations, the cached geometries
+`ManifoldSurfaceMesh` and its mutations, the general `SurfaceMesh` and its
+repairs, the cached geometries
 (`VertexPositionGeometry`, `EdgeLengthGeometry`) and the traits they
 conform to, mesh files, and the algorithms that run on a fixed or
 changing mesh.
@@ -285,6 +286,7 @@ from mogeometry.surface.meshio import (
     pack_to_param,
     read_manifold_surface_mesh,
     read_parameterized_manifold_surface_mesh,
+    read_surface_mesh,
     write_surface_mesh,
 )
 from mogeometry.surface.signed_heat_method import (
@@ -299,10 +301,25 @@ from mogeometry.surface.simple_polygon_mesh import (
     union_meshes,
 )
 from mogeometry.surface.simple_idt import FlipType, flip_to_delaunay
+from mogeometry.surface.surface_mesh import (
+    SurfaceEdgeNavigator,
+    SurfaceElementRange,
+    SurfaceFaceFaceNavigator,
+    SurfaceFaceNavigator,
+    SurfaceMesh,
+    SurfaceNavigationIterator,
+    SurfaceNavigator,
+    SurfaceVertexIncomingNavigator,
+    SurfaceVertexNeighborNavigator,
+    SurfaceVertexOutgoingNavigator,
+)
 from mogeometry.surface.surface_mesh_factories import (
     ParameterizedMesh,
+    SurfaceMeshWithPositions,
     make_manifold_surface_mesh_and_geometry,
     make_parameterized_manifold_surface_mesh_and_geometry,
+    make_parameterized_surface_mesh_and_geometry,
+    make_surface_mesh_and_geometry,
 )
 from mogeometry.surface.surface_point import (
     SurfacePoint,

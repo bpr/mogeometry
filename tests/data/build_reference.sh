@@ -38,6 +38,7 @@ declare -A SOURCES=(
     [utilities]="$GC/src/utilities/elementary_geometry.cpp"
     [surface]="$MESH"
     [mutation]="$MESH"
+    [general_surface_mesh]="$MESH"
     [meshio]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [geometry]="$MESH $GEOMETRY $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [distance]="$MESH $GEOMETRY $S/heat_method_distance.cpp $S/intrinsic_mollification.cpp $S/simple_idt.cpp $S/tufted_laplacian.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/qr_solvers.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"

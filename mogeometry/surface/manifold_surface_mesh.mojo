@@ -31,10 +31,10 @@ the mesh it changes: collect the handles first.
 *Differences from geometry-central:* navigation and element queries are
 mesh methods: `he.twin().vertex()` is `mesh.vertex(mesh.twin(he))`,
 `v.degree()` is `mesh.degree(v)`, and `f.adjacent_vertices()` is
-`mesh.adjacent_vertices(f)`. Only the manifold mesh exists: there is no
-general `SurfaceMesh` (no nonmanifold or unoriented meshes, no `sibling`
-lists), so queries geometry-central answers in general (`is_manifold`,
-`is_oriented`) are constant here. Connectivity is stored as `MESH_INDEX`
+`mesh.adjacent_vertices(f)`. The general mesh (`SurfaceMesh`, with
+`sibling` cycles, nonmanifold and unoriented meshes) is a type of its own,
+not a base of this one, so queries geometry-central answers in general
+(`is_manifold`, `is_oriented`) are constant here. Connectivity is stored as `MESH_INDEX`
 (`Int32`), so a mesh has fewer than 2^31 halfedges. Invalid input raises
 (geometry-central throws from `GC_SAFETY_ASSERT`, or skips the check when
 built with `NGC_SAFETY_CHECKS`). In the mutations, `connect_vertices()`,
@@ -48,7 +48,8 @@ are permuted by callbacks instead. A mutation that would outgrow
 `get_vertex_manifold_status` and the other constant status queries, the
 no-op `separate_nonmanifold_edges`, `separate_nonmanifold_vertices`, and
 `greedily_orient_faces`, `MutationManager` (it needs the geometry), and
-conversion to a general mesh.
+conversion to a general mesh (`SurfaceMesh.to_manifold_mesh()` goes the
+other way).
 
 *Where geometry-central is wrong:* its `separate_edge` steps around a
 vertex by `next().next()`, and its `remove_face_along_boundary` fixes up
