@@ -325,17 +325,68 @@ measure and where; the result and the decision go in AGENTS.md
     dominate are memory traffic and the divisions and square roots of
     the cotan weights, which the layout does not touch.
 
-- **Element order.** The handle experiment found memory order matters
-  far more than handle style: on a 1M-face torus, the same kernels run
-  15 to 20 times slower when vertices and faces are randomly relabeled
-  than in grid order (`pixi run bench-handles`). geometry-central keeps
-  the order of the input file. Worth measuring, once meshes load from
-  files: how ordered real meshes are (the test meshes, Thingi10k-style
-  scans), and what an optional reordering at load costs and saves
-  (vertices along a space-filling curve or by reverse Cuthill-McKee,
-  faces sorted by their lowest vertex, halfedges by face). It must
-  stay optional and explicit: indices are user-visible, and results
-  compared with geometry-central's need its order.
+- **Element order.** *Decided: an optional reordering at load,
+  `ElementOrder.SPATIAL` or `ElementOrder.RCM`, never by default*
+  (AGENTS.md, Architecture). The handle experiment found memory order
+  matters far more than handle style: on a 1M-face torus, the same
+  kernels run 15 to 20 times slower when vertices and faces are randomly
+  relabeled than in grid order. geometry-central keeps the order of the
+  input file. To measure: how ordered real meshes are, and what an
+  optional reordering at load costs and saves (vertices along a
+  space-filling curve or by reverse Cuthill-McKee, faces sorted by their
+  lowest vertex, halfedges by face). It must stay optional and
+  explicit: indices are user-visible, and results compared with
+  geometry-central's need its order.
+  - *Measured (2026-12-06, i7-10875H, with another job using six of the
+    sixteen threads; `pixi run bench-order [files]`,
+    `benchmarks/bench_element_order.mojo`).* Meshes: the test meshes; the
+    Stanford scans (bunny, Armadillo, and the VRIP dragon and Happy
+    Buddha, 0.07M to 1.1M faces); the XYZ RGB dragon (7.2M); five
+    decimated models from Alec Jacobson's common-3d-test-models (lucy,
+    nefertiti, max-planck, igea, bimba, 0.1M to 0.27M); two gmsh meshes
+    and three STL files. Orders: the file's; faces sorted by lowest
+    vertex; vertices along a Morton or Hilbert curve; reverse
+    Cuthill-McKee; shuffled. Each also gets a cache simulation (misses
+    per face and per vertex in 32 KB and 256 KB LRU caches) and the mean
+    edge span, so small meshes are rated too.
+  - How ordered files are. Two groups, by the six kernels' summed time
+    (face areas and normals, edge cotan weights, the positions'
+    Laplacian, vertex normals, a one-ring sum) in file order over the
+    better of Morton and RCM. Well ordered, 1.09 to 1.30: the VRIP scans
+    (marching cubes' slab order; Happy Buddha 1.09, the dragon 1.30),
+    the XYZ RGB dragon (1.15), and the other decimated models (1.13 to 1.19).
+    Poorly ordered, 1.24 to 4.6: max-planck (1.24, but its vertex
+    loops 1.6), the bunny (2.0), Armadillo (2.8 and 3.3 in two runs),
+    and the gmsh meshes (2.2 and 4.6; their edge spans, 1,000
+    to 1,300, are near a shuffle's). Shuffled is 9 to 11 times the best
+    on every mesh of 0.9M faces or more. Sorting only the faces recovers 40
+    to 75% of the loss on four of the poorly ordered files, none on
+    max-planck.
+  - What it saves beyond the kernels. The mesh build is itself
+    memory-bound: Armadillo builds in 187 to 223 ms in file order and 64
+    to 80 ms reordered; a gmsh sphere in 97 ms and 22 ms; the shuffled
+    XYZ RGB dragon in 21 s against 1.7 s. AMD's time follows the same
+    pattern (Armadillo 229 to 249 ms, 175 to 200 reordered). The fill
+    of the factor in AMD's order moves by a few percent on real meshes;
+    on the torus it was 9.0 entries per Laplacian entry from RCM's
+    order, 11.6 from the grid's, and 13.7 to 14.0 from a curve's, and
+    the robust heat method's factorizations followed (2.1, 4.0, and 5.0
+    to 5.5 s).
+  - What it costs. A Morton sort and rebuilding the soup took 0.15 to
+    0.25 of the file-order read and build time on meshes of 0.07M to
+    1.1M faces, and 0.7 on the 7.2M one (1.9 s, mostly the soup's face
+    lists); RCM about twice as long as Morton. On the poorly ordered
+    files the faster build alone repaid it (Armadillo: 56 ms of sorting,
+    140 ms less building).
+  - Which order. Morton and Hilbert were indistinguishable on every
+    mesh (Hilbert's key costs more), so the curve is Morton's. RCM and
+    Morton were within 15% of each other on every real mesh, each
+    ahead on some; on the torus RCM kept grid speed and Morton was 15 to
+    50% slower (two runs). Both ship: `SPATIAL` (Morton; cheaper) and `RCM`
+    (connectivity alone, so it suits meshes without meaningful
+    positions). `SimplePolygonMesh.reorder(order)` returns where each
+    vertex and face went, and the readers take `order=`
+    (`ElementOrder.INPUT` by default).
 
 ## Design questions to settle at layer 2
 

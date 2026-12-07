@@ -21,6 +21,7 @@ format = "mojo format mogeometry tests benchmarks"
 # the element-handle experiment (docs/plan.md; results in AGENTS.md)
 bench-handles = "mojo run -D ASSERT=none -I . benchmarks/bench_handles.mojo"
 bench-vector3 = "mojo run -D ASSERT=none -I . benchmarks/bench_vector3_layout.mojo"
+bench-order = "mojo run -D ASSERT=none -I . benchmarks/bench_element_order.mojo"
 # MojoDEC's DEC operators on the geometry meshes (needs ../MojoDEC)
 ref-mojodec = "bash tests/data/build_mojodec_reference.sh"
 # `pixi run doc-check [--update | --list PATTERN]`: doc string warnings

@@ -35,6 +35,11 @@ from mogeometry.surface.base_geometry_interface import (
 from mogeometry.surface.edge_length_geometry import (
     EdgeLengthGeometry,
 )
+from mogeometry.surface.element_order import (
+    ElementOrder,
+    ElementRenumbering,
+    element_renumbering,
+)
 from mogeometry.surface.embedded_geometry_interface import (
     EmbeddedGeometry,
     compute_corner_angles_from_positions,

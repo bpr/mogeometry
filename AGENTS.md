@@ -31,7 +31,8 @@ start of layer 2: `ManifoldSurfaceMesh` built from face lists (or a twin
 list), its
 element handles, navigation and iterators, `MeshData` containers, the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
-out) through `SimplePolygonMesh` and `meshio`; and the start of layer 3:
+out) through `SimplePolygonMesh` and `meshio`, with an optional
+reordering for memory locality (`ElementOrder`); and the start of layer 3:
 the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
 with every quantity and every operator (molina `CSRMatrix`es): the
 cotan Laplacian, the mass matrices, the DEC operators, the connection
@@ -90,6 +91,7 @@ pixi run -e ref ref-data     # rebuild tests/data/*/reference.txt from geometry-
                              # (or name areas: ref-data distance)
 pixi run ref-mojodec         # rebuild tests/data/mojodec/ from ../MojoDEC
 pixi run bench-handles       # the element-handle experiment (release build)
+pixi run bench-order [files] # element order: file order vs reorderings
 ```
 
 The `ref` environment has a C++ compiler and Eigen 3.3.9 (the version
@@ -334,6 +336,26 @@ Record each decision here, with its reason, when it is made.
   of the raw `Int32` arrays on every kernel, once the element ranges
   (`mesh.faces()`, ...) skip their deleted-element check on a compressed
   mesh (it cost 12% on face areas).
+- **Element order is the input's unless a reordering is asked for.**
+  A mesh built from faces keeps their vertex and face indices (edges
+  and halfedges follow the faces), so it has its file's memory order,
+  as geometry-central's does. `SimplePolygonMesh.reorder(order)` and
+  the readers' `order=` argument renumber vertices along a Morton curve
+  (`ElementOrder.SPATIAL`) or by reverse Cuthill-McKee
+  (`ElementOrder.RCM`), then faces by their lowest vertex; the default
+  is `ElementOrder.INPUT`, since indices are visible and results
+  compared with geometry-central's need its order.
+  `benchmarks/bench_element_order.mojo` (`pixi run bench-order
+  [files]`) measured 16 real meshes (i7-10875H; 2026-12-06;
+  `docs/plan.md`, Performance experiments, has the numbers): most files
+  are within 1.1 to 1.3 of the best order, but some are not (Armadillo
+  ran the geometry kernels 3 times slower, a gmsh mesh 4.6, the bunny
+  2), and a shuffled mesh of 1M faces or more runs 9 to 11 times slower.
+  Reordering costs 0.15 to 0.25 of reading and building (0.7 on a 7.2M
+  face mesh) and often repays itself in the build, which is
+  memory-bound too. Morton and Hilbert curves were indistinguishable;
+  RCM and Morton within 15% of each other on real meshes, RCM ahead on
+  a grid and needing no positions, Morton half the cost.
 - **A geometry owns its mesh and caches quantities on demand.**
   `VertexPositionGeometry` and `EdgeLengthGeometry` hold their
   `ManifoldSurfaceMesh` by value (`geom.mesh()`, `geom.mesh_mut()`) and
@@ -1055,3 +1077,13 @@ Record each decision here, with its reason, when it is made.
   the driver writes are committed with it; geometry-central's own test
   meshes are read from its checkout (`$GEOMETRY_CENTRAL_PATH`) and
   skipped with a note when it is not there.
+- Element order (`tests/test_element_order.mojo`) has no reference
+  (geometry-central keeps the input order), so its tests are exact
+  answers: each order is a permutation that keeps the mesh (faces,
+  positions, texture coordinates, angle sums vertex by vertex within
+  1e-14, spot read in each order with the same area) with faces sorted
+  by their lowest vertex; a shuffled grid made local again; the Z-order
+  curve's visits on a 4 x 4 grid; reverse Cuthill-McKee's bandwidth on a
+  grid within its level structure (the column height plus one);
+  components, unused vertices, positions all equal or not finite, and
+  an index out of range (raises, the mesh unchanged).

@@ -14,7 +14,9 @@ corner. It reads OBJ, PLY, STL (ASCII or binary), and OFF files, writes
 OBJ, and has the clean-ups a soup read from a file may need before it
 becomes a `ManifoldSurfaceMesh` (merging duplicate vertices, dropping
 unused vertices and bad or duplicate faces, triangulating, orienting
-faces consistently). `meshio` builds meshes from it.
+faces consistently), and `reorder`, which renumbers its elements for
+memory locality (not in geometry-central). `meshio` builds meshes from
+it.
 
 The readers produce what geometry-central's do: the same faces, the
 same vertex order, and the same doubles (decimals are parsed correctly
@@ -70,6 +72,11 @@ from std.hash import Hasher
 from std.math import floor, sqrt
 from std.memory import bitcast
 
+from mogeometry.surface.element_order import (
+    ElementOrder,
+    ElementRenumbering,
+    element_renumbering,
+)
 from mogeometry.surface.mesh_ray_tracer import MeshRayTracer
 from mogeometry.utilities.element import INVALID_IND
 from mogeometry.utilities.ply import read_ply
@@ -439,6 +446,53 @@ struct SimplePolygonMesh(Copyable, Movable):
             for ref i in face:
                 i = new_index[i]
         return new_index^
+
+    def reorder(mut self, order: ElementOrder) raises -> ElementRenumbering:
+        """Renumbers the vertices and faces so that elements near each other
+        on the surface are near each other in memory (texture coordinates
+        move with their faces).
+
+        A `ManifoldSurfaceMesh` built from the result has the new order,
+        its edges and halfedges included. The `element_order` module
+        describes the orders and what they save.
+
+        Args:
+            order: The order (`ElementOrder.INPUT` changes nothing).
+
+        Returns:
+            Each old vertex's and face's new index.
+
+        Raises:
+            Error: If a face has a vertex index out of range (the mesh is
+                unchanged).
+        """
+        var r = element_renumbering(
+            self.polygons, self.vertex_coordinates, order
+        )
+        if order == ElementOrder.INPUT:
+            return r^
+        var nv = len(self.vertex_coordinates)
+        var nf = len(self.polygons)
+        var positions = List[Vector3](length=nv, fill=Vector3.zero())
+        for i in range(nv):
+            positions[r.new_vertex[i]] = self.vertex_coordinates[i]
+        var polygons = List[List[Int]](length=nf, fill=List[Int]())
+        for f in range(nf):
+            ref poly = self.polygons[f]
+            var face = List[Int](capacity=len(poly))
+            for v in poly:
+                face.append(r.new_vertex[v])
+            polygons[r.new_face[f]] = face^
+        if self.has_parameterization():
+            var params = List[List[Vector2]](length=nf, fill=List[Vector2]())
+            for f in range(nf):
+                params[r.new_face[f]] = List[Vector2](
+                    copy=self.param_coordinates[f]
+                )
+            self.param_coordinates = params^
+        self.vertex_coordinates = positions^
+        self.polygons = polygons^
+        return r^
 
     def strip_faces_with_duplicate_vertices(mut self):
         """Removes every face that lists a vertex twice."""

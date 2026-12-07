@@ -14,7 +14,10 @@ OFF file; writing takes the geometry to an OBJ file.
 As geometry-central does, reading drops the vertices no face uses, and
 for STL files merges vertices with identical positions (STL lists each
 triangle's corners separately). The mesh's vertices are then the file's
-used vertices, in the file's order, and its faces are the file's.
+used vertices, in the file's order, and its faces are the file's, unless
+an `order` other than `ElementOrder.INPUT` is given: then the vertices
+and faces are renumbered for memory locality (not in geometry-central;
+the `element_order` module has the orders and what they save).
 
 *Differences from geometry-central:* the readers return the geometry,
 which owns the mesh, not the mesh and the geometry; the writers take the
@@ -32,6 +35,7 @@ write_surface_mesh(geom, "spot.obj")
 ```
 """
 
+from mogeometry.surface.element_order import ElementOrder
 from mogeometry.surface.halfedge_element_types import CornerData, VertexData
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.simple_polygon_mesh import (
@@ -51,13 +55,17 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 def read_manifold_surface_mesh(
-    filename: String, type: MeshFileType = MeshFileType.DETECT
+    filename: String,
+    type: MeshFileType = MeshFileType.DETECT,
+    order: ElementOrder = ElementOrder.INPUT,
 ) raises -> VertexPositionGeometry:
     """Reads the manifold mesh in a file, with its vertex positions.
 
     Args:
         filename: The file.
         type: Its format; by default, the one its extension names.
+        order: The order to number the elements in; by default, the
+            file's (see `SimplePolygonMesh.reorder`).
 
     Returns:
         The mesh with its positions.
@@ -68,14 +76,16 @@ def read_manifold_surface_mesh(
     """
     var soup = SimplePolygonMesh()
     var t = soup.read_mesh_from_file(filename, type)
-    _process_loaded_mesh(soup, t)
+    _process_loaded_mesh(soup, t, order)
     return make_manifold_surface_mesh_and_geometry(
         soup.polygons, soup.vertex_coordinates
     )
 
 
 def read_manifold_surface_mesh(
-    var data: List[Byte], type: MeshFileType
+    var data: List[Byte],
+    type: MeshFileType,
+    order: ElementOrder = ElementOrder.INPUT,
 ) raises -> VertexPositionGeometry:
     """Reads the manifold mesh in a file's contents, with its vertex
     positions.
@@ -83,6 +93,8 @@ def read_manifold_surface_mesh(
     Args:
         data: The contents.
         type: Their format (not `DETECT`).
+        order: The order to number the elements in; by default, the
+            file's (see `SimplePolygonMesh.reorder`).
 
     Returns:
         The mesh with its positions.
@@ -92,14 +104,16 @@ def read_manifold_surface_mesh(
             faces do not make a manifold, oriented mesh.
     """
     var soup = SimplePolygonMesh.from_bytes(data^, type)
-    _process_loaded_mesh(soup, type)
+    _process_loaded_mesh(soup, type, order)
     return make_manifold_surface_mesh_and_geometry(
         soup.polygons, soup.vertex_coordinates
     )
 
 
 def read_parameterized_manifold_surface_mesh(
-    filename: String, type: MeshFileType = MeshFileType.DETECT
+    filename: String,
+    type: MeshFileType = MeshFileType.DETECT,
+    order: ElementOrder = ElementOrder.INPUT,
 ) raises -> ParameterizedMesh:
     """Reads the manifold mesh in a file, with its vertex positions and the
     texture coordinates at its corners (zero if the file has none).
@@ -107,6 +121,8 @@ def read_parameterized_manifold_surface_mesh(
     Args:
         filename: The file.
         type: Its format; by default, the one its extension names.
+        order: The order to number the elements in; by default, the
+            file's (see `SimplePolygonMesh.reorder`).
 
     Returns:
         The mesh with its positions, and its texture coordinates.
@@ -117,7 +133,7 @@ def read_parameterized_manifold_surface_mesh(
     """
     var soup = SimplePolygonMesh()
     var t = soup.read_mesh_from_file(filename, type)
-    _process_loaded_mesh(soup, t)
+    _process_loaded_mesh(soup, t, order)
     return make_parameterized_manifold_surface_mesh_and_geometry(
         soup.polygons, soup.vertex_coordinates, soup.param_coordinates
     )
@@ -228,12 +244,14 @@ def pack_to_param(
 
 
 def _process_loaded_mesh(
-    mut soup: SimplePolygonMesh, type: MeshFileType
+    mut soup: SimplePolygonMesh, type: MeshFileType, order: ElementOrder
 ) raises:
-    """Drops the unused vertices, and for STL merges identical ones."""
+    """Drops the unused vertices, for STL merges identical ones, and
+    renumbers the elements in `order`."""
     _ = soup.strip_unused_vertices()
     if type == MeshFileType.STL:
         soup.merge_identical_vertices()
+    _ = soup.reorder(order)
 
 
 def _position_list(
