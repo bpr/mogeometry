@@ -41,6 +41,12 @@ building and factoring its systems; `heat-s`: one solve), skipped above
 pixi run bench-order                      # the test meshes and a torus
 pixi run bench-order path/to/mesh.ply ... # any mesh files
 ```
+
+A file that does not make a manifold, oriented mesh is read again with
+`repair=True` (non-manifold edges and vertices split, faces oriented, and
+repeated faces dropped), and its read time is then reading and repairing;
+its meshes are built from their twin lists (`build`), since a repair can
+leave two edges between the same vertices.
 """
 
 from std.math import cos, log2, sin
@@ -60,6 +66,7 @@ from mogeometry import (
     Vertex,
     EdgeData,
     ElementOrder,
+    FaceSide,
     VertexData,
     VertexPositionGeometry,
     compute_corner_angles_from_positions,
@@ -70,6 +77,7 @@ from mogeometry import (
     compute_vertex_dual_mean_curvature_normals,
     compute_vertex_normals,
     make_manifold_surface_mesh_and_geometry,
+    read_manifold_surface_mesh,
 )
 
 comptime RUNS = 7
@@ -113,26 +121,54 @@ struct Order(Equatable, ImplicitlyCopyable):
 
 
 struct Reordered(Movable):
-    """A soup in a new order, where each old vertex went, and how long
-    the reordering took."""
+    """A soup in a new order, where each old vertex went, its twin list
+    (if it has one) in the new order, and how long the reordering took."""
 
     var soup: SimplePolygonMesh
     var rank: List[Int]
     """`rank[old] = new`, for vertices."""
+    var twins: List[List[FaceSide]]
     var ms: Float64
 
     def __init__(
-        out self, var soup: SimplePolygonMesh, var rank: List[Int], ms: Float64
+        out self,
+        var soup: SimplePolygonMesh,
+        var rank: List[Int],
+        var twins: List[List[FaceSide]],
+        ms: Float64,
     ):
         self.soup = soup^
         self.rank = rank^
+        self.twins = twins^
         self.ms = ms
 
 
-def reorder(soup: SimplePolygonMesh, order: Order) raises -> Reordered:
-    """Returns the soup in an order (texture coordinates are dropped).
-    Morton and RCM are the shipping `SimplePolygonMesh.reorder` (timed on
-    a copy of the soup); the others are written here."""
+def renumber_twins(
+    twins: List[List[FaceSide]], new_face: List[Int]
+) -> List[List[FaceSide]]:
+    """Returns a twin list with its faces moved (`new_face[old] = new`;
+    faces are not rotated, so sides keep their numbers)."""
+    if len(twins) == 0:
+        return List[List[FaceSide]]()
+    var out = List[List[FaceSide]](length=len(twins), fill=[])
+    for f in range(len(twins)):
+        var row = List[FaceSide](capacity=len(twins[f]))
+        for t in twins[f]:
+            if t.is_none():
+                row.append(FaceSide())
+            else:
+                row.append(FaceSide(face=new_face[t.face], side=t.side))
+        out[new_face[f]] = row^
+    return out^
+
+
+def reorder(
+    soup: SimplePolygonMesh, twins: List[List[FaceSide]], order: Order
+) raises -> Reordered:
+    """Returns the soup (and its twin list, if not empty) in an order
+    (texture coordinates are dropped). Morton and RCM are the shipping
+    `SimplePolygonMesh.reorder` (timed on a copy of the soup); the others
+    are written here."""
     if order == Order.MORTON or order == Order.RCM:
         var out = SimplePolygonMesh(
             List[List[Int]](copy=soup.polygons),
@@ -142,8 +178,9 @@ def reorder(soup: SimplePolygonMesh, order: Order) raises -> Reordered:
         var r = out.reorder(
             ElementOrder.SPATIAL if order == Order.MORTON else ElementOrder.RCM
         )
+        var new_twins = renumber_twins(twins, r.new_face)
         var ms = _ms(t0)
-        return Reordered(out^, List[Int](copy=r.new_vertex), ms)
+        return Reordered(out^, List[Int](copy=r.new_vertex), new_twins^, ms)
     var t0 = perf_counter_ns()
     var nv = len(soup.vertex_coordinates)
     var nf = len(soup.polygons)
@@ -174,8 +211,16 @@ def reorder(soup: SimplePolygonMesh, order: Order) raises -> Reordered:
         for v in poly:
             face.append(rank[v])
         polygons.append(face^)
+    var new_twins = List[List[FaceSide]]()
+    if len(twins) > 0:
+        var new_face = List[Int](length=nf, fill=0)
+        for k in range(nf):
+            new_face[face_order[k]] = k
+        new_twins = renumber_twins(twins, new_face)
     var ms = _ms(t0)
-    return Reordered(SimplePolygonMesh(polygons^, positions^), rank^, ms)
+    return Reordered(
+        SimplePolygonMesh(polygons^, positions^), rank^, new_twins^, ms
+    )
 
 
 def identity(n: Int) -> List[Int]:
@@ -609,7 +654,51 @@ def torus(n_around: Int, n_along: Int) -> SimplePolygonMesh:
     return SimplePolygonMesh(tris^, positions^)
 
 
-def run(name: String, soup: SimplePolygonMesh, read_ms: Float64) raises:
+def build(
+    soup: SimplePolygonMesh, twins: List[List[FaceSide]]
+) raises -> VertexPositionGeometry:
+    """Builds a soup's mesh, from its twin list if it has one."""
+    if len(twins) == 0:
+        return make_manifold_surface_mesh_and_geometry(
+            soup.polygons, soup.vertex_coordinates
+        )
+    var mesh = ManifoldSurfaceMesh(soup.polygons, twins)
+    var positions = VertexData[Vector3](mesh, Vector3(0.0, 0.0, 0.0))
+    for i in range(len(soup.vertex_coordinates)):
+        positions[Vertex(i)] = soup.vertex_coordinates[i]
+    return VertexPositionGeometry(mesh^, positions^)
+
+
+def twin_list(mesh: ManifoldSurfaceMesh) -> List[List[FaceSide]]:
+    """Returns the twin list of a compressed mesh, in the order of its
+    `get_face_vertex_list()`."""
+    var side = List[Int](length=mesh.n_halfedges(), fill=-1)
+    for f in mesh.faces():
+        var k = 0
+        for h in mesh.adjacent_halfedges(f):
+            side[h.index()] = k
+            k += 1
+    var out = List[List[FaceSide]](capacity=mesh.n_faces())
+    for f in mesh.faces():
+        var row = List[FaceSide]()
+        for h in mesh.adjacent_halfedges(f):
+            var t = mesh.twin(h)
+            if not mesh.is_interior(t):
+                row.append(FaceSide())
+            else:
+                row.append(
+                    FaceSide(face=mesh.face(t).index(), side=side[t.index()])
+                )
+        out.append(row^)
+    return out^
+
+
+def run(
+    name: String,
+    soup: SimplePolygonMesh,
+    read_ms: Float64,
+    twins: List[List[FaceSide]] = List[List[FaceSide]](),
+) raises:
     print()
     print(
         name,
@@ -632,12 +721,10 @@ def run(name: String, soup: SimplePolygonMesh, read_ms: Float64) raises:
     var rows = List[String]()
     var timing_rows = List[Timings]()
     for order in orders:
-        var r = reorder(soup, order)
+        var r = reorder(soup, twins, order)
         var reorder_ms = r.ms
         var t0 = perf_counter_ns()
-        var geom = make_manifold_surface_mesh_and_geometry(
-            r.soup.polygons, r.soup.vertex_coordinates
-        )
+        var geom = build(r.soup, r.twins)
         var build_ms = _ms(t0)
         var loc = Locality(geom.mesh())
         rows.append(
@@ -708,7 +795,37 @@ def load_and_run(path: String) raises:
         _ = make_manifold_surface_mesh_and_geometry(
             soup.polygons, soup.vertex_coordinates
         )
-    except:
-        # Generated meshes may have inconsistently oriented faces
-        soup.consistently_orient_faces(outward_orient=False)
+    except e:
+        # Not a manifold, oriented mesh: read it again with repair (the
+        # read's time is then that of reading and repairing)
+        print()
+        print(path, ":", e)
+        t0 = perf_counter_ns()
+        var geom = read_manifold_surface_mesh(path, repair=True)
+        read_ms = _ms(t0)
+        ref mesh = geom.mesh()
+        var positions = List[Vector3](capacity=mesh.n_vertices())
+        for v in mesh.vertices():
+            positions.append(geom.vertex_positions()[v])
+        print(
+            "  repaired:",
+            len(soup.vertex_coordinates),
+            "->",
+            mesh.n_vertices(),
+            "vertices,",
+            len(soup.polygons),
+            "->",
+            mesh.n_faces(),
+            "faces,",
+            mesh.n_connected_components(),
+            "components,",
+            mesh.n_boundary_loops(),
+            "boundary loops",
+        )
+        soup = SimplePolygonMesh(mesh.get_face_vertex_list(), positions^)
+        # a repaired mesh may have two edges between the same vertices (an
+        # edge cut where its ends stayed whole), so it is built from its
+        # twins, as the reader built it
+        run(path, soup, read_ms, twin_list(mesh))
+        return
     run(path, soup, read_ms)

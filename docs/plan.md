@@ -395,6 +395,27 @@ measure and where; the result and the decision go in AGENTS.md
     positions). `SimplePolygonMesh.reorder(order)` returns where each
     vertex and face went, and the readers take `order=`
     (`ElementOrder.INPUT` by default).
+  - *Files that needed repair (2026-12-06, the same machine, otherwise
+    idle).* Once the general `SurfaceMesh` was ported, the benchmark
+    reads a file that is not a manifold, oriented mesh again with
+    `repair=True` and builds it from its twin list (a repair can leave
+    two edges between the same vertices: about 1 edge in 200 on the
+    scans). That completes the table with the reduced VRIP scans
+    (dragon and Happy Buddha at resolutions 2 and 3, 47,000 to 290,000
+    faces, 337 to 872 components after repair) and the reduced bunny
+    (16,000), which did not load before, and loads the gmsh meshes,
+    which only needed orienting, through the repair. The six kernels in
+    file order over the better of Morton and RCM: 1.46 and 1.16 at
+    resolution 2 (shuffled, 4.2 and 5.7), 1.41, 1.09, and 1.5 for the
+    smaller three (which fit in cache and run in a few milliseconds, so
+    their cache simulation says more: 5 to 8 L1 misses per vertex in
+    file order, 1.7 reordered), and 2.2 and 2.1 for the gmsh sphere and
+    disk (4.6 for the disk in the earlier, loaded run). Their edge spans
+    in file order, 140 to 200 (10 to 12 along a curve), are worse than
+    the full scans' marching-cubes order: decimation and the repair's
+    new vertices, numbered last, scatter them. Reading and repairing
+    took 0.5 to 0.9 s at resolution 2, against 60 to 80 ms to build the
+    mesh, so the repair, not the order, dominates loading such files.
 
 ## Design questions to settle at layer 2
 

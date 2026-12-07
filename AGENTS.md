@@ -366,8 +366,9 @@ Record each decision here, with its reason, when it is made.
   [files]`) measured 16 real meshes (i7-10875H; 2026-12-06;
   `docs/plan.md`, Performance experiments, has the numbers): most files
   are within 1.1 to 1.3 of the best order, but some are not (Armadillo
-  ran the geometry kernels 3 times slower, a gmsh mesh 4.6, the bunny
-  2), and a shuffled mesh of 1M faces or more runs 9 to 11 times slower.
+  ran the geometry kernels 3 times slower, the gmsh meshes 2.1 to 4.6,
+  the bunny 2, reduced scans read with `repair=True` up to 1.5), and a
+  shuffled mesh of 1M faces or more runs 9 to 11 times slower.
   Reordering costs 0.15 to 0.25 of reading and building (0.7 on a 7.2M
   face mesh) and often repays itself in the build, which is
   memory-bound too. Morton and Hilbert curves were indistinguishable;
