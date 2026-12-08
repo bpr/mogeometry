@@ -34,7 +34,12 @@ defects loads.
 *Differences from geometry-central:* the readers return the geometry,
 which owns the mesh, not the mesh and the geometry; the writers take the
 geometry. The general readers return a `SurfaceMeshWithPositions`, and
-`repair` is not in geometry-central. Not ported: the legacy `load_mesh`
+`repair` is not in geometry-central. A face list names an edge only by its
+two vertices, so a mesh with two edges between the same vertices (which a
+repair can leave, where it glued the faces at a non-manifold edge across
+two sheets) is written with `RepeatedEdges.SPLIT` to read back as the same
+surface; geometry-central writes the faces as they are, the default here
+too. Not ported: the legacy `load_mesh`
 and `WavefrontOBJ`, and the Polyscope helpers.
 
 Examples:
@@ -48,8 +53,14 @@ write_surface_mesh(geom, "spot.obj")
 """
 
 
+from std.collections import Dict
+
 from mogeometry.surface.element_order import ElementOrder
-from mogeometry.surface.halfedge_element_types import CornerData, VertexData
+from mogeometry.surface.halfedge_element_types import (
+    CornerData,
+    EdgeData,
+    VertexData,
+)
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.simple_polygon_mesh import (
     MeshFileType,
@@ -67,6 +78,83 @@ from mogeometry.surface.vertex_position_geometry import (
 )
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
+
+
+struct RepeatedEdges(Equatable, ImplicitlyCopyable, Writable):
+    """Names what a writer does with two or more edges between the same two
+    vertices.
+
+    A face list names an edge by its two vertices, so it cannot say which
+    faces such edges glue: a manifold reader rejects the file, and
+    `repair=True` reads it but may glue the faces otherwise (two closed
+    surfaces sharing an edge, joined into one by a repair, can come back as
+    two). A `ManifoldSurfaceMesh` built from a twin list
+    (`SurfaceMesh.to_manifold_mesh()`, the readers' `repair=True`) can have
+    such edges.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
+
+    comptime KEEP = RepeatedEdges(0)
+    """Writes the faces as they are (as geometry-central does)."""
+    comptime SPLIT = RepeatedEdges(1)
+    """Splits every edge but the first (by index) between two vertices at
+    its midpoint, so the file reads back, without repair, as the same
+    surface: a triangle with one split side becomes two triangles (the
+    second written after every face), any other face takes the new vertex
+    as a corner. New vertices are written after the mesh's; texture
+    coordinates at a new corner are the mean of its side's two ends'."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _code: UInt8
+    """The choice's code, 0 or 1."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(out self, code: UInt8):
+        """Makes a choice from its code; use the named members instead.
+
+        Args:
+            code: 0 or 1.
+        """
+        self._code = code
+
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
+    def __eq__(self, other: Self) -> Bool:
+        """Compares two choices.
+
+        Args:
+            other: The other choice.
+
+        Returns:
+            True if they are equal.
+        """
+        return self._code == other._code
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
+
+    def write_to(self, mut writer: Some[Writer]):
+        """Writes the choice's name: `keep` or `split`.
+
+        Args:
+            writer: The destination.
+        """
+        if self == Self.SPLIT:
+            writer.write("split")
+        else:
+            writer.write("keep")
 
 
 def read_manifold_surface_mesh(
@@ -237,25 +325,25 @@ def write_surface_mesh(
     geometry: VertexPositionGeometry,
     filename: String,
     type: MeshFileType = MeshFileType.DETECT,
+    repeated_edges: RepeatedEdges = RepeatedEdges.KEEP,
 ) raises:
     """Writes a mesh and its vertex positions to a file (OBJ only, as in
     geometry-central).
 
-    Numbers are written so that they read back exactly.
+    Numbers are written so that they read back exactly. A mesh with two
+    edges between the same vertices reads back as the same surface only if
+    written with `RepeatedEdges.SPLIT` (see `RepeatedEdges`).
 
     Args:
         geometry: The mesh with its positions.
         filename: The file.
         type: Its format; by default, the one its extension names.
+        repeated_edges: What to do with edges between the same vertices.
 
     Raises:
         Error: If the type is not OBJ, or the file cannot be written.
     """
-    ref mesh = geometry.mesh()
-    var soup = SimplePolygonMesh(
-        mesh.get_face_vertex_list(),
-        _position_list(mesh, geometry.vertex_positions()),
-    )
+    var soup = _written_soup(geometry, List[List[Vector2]](), repeated_edges)
     soup.write_mesh(filename, type)
 
 
@@ -264,15 +352,21 @@ def write_surface_mesh(
     tex_coords: CornerData[Vector2],
     filename: String,
     type: MeshFileType = MeshFileType.DETECT,
+    repeated_edges: RepeatedEdges = RepeatedEdges.KEEP,
 ) raises:
     """Writes a mesh, its vertex positions, and the texture coordinates at
     its corners to a file (OBJ only, as in geometry-central).
+
+    A mesh with two edges between the same vertices reads back as the same
+    surface only if written with `RepeatedEdges.SPLIT` (see
+    `RepeatedEdges`).
 
     Args:
         geometry: The mesh with its positions.
         tex_coords: The texture coordinates at each corner.
         filename: The file.
         type: Its format; by default, the one its extension names.
+        repeated_edges: What to do with edges between the same vertices.
 
     Raises:
         Error: If the type is not OBJ, or the file cannot be written.
@@ -284,11 +378,7 @@ def write_surface_mesh(
         for c in mesh.adjacent_corners(f):
             face.append(tex_coords[c])
         uv.append(face^)
-    var soup = SimplePolygonMesh(
-        mesh.get_face_vertex_list(),
-        _position_list(mesh, geometry.vertex_positions()),
-        uv^,
-    )
+    var soup = _written_soup(geometry, uv^, repeated_edges)
     soup.write_mesh(filename, type)
 
 
@@ -335,6 +425,98 @@ def pack_to_param(
         var v = mesh.vertex(c)
         out[c] = Vector2(vals_x[v], vals_y[v])
     return out^
+
+
+def _written_soup(
+    geometry: VertexPositionGeometry,
+    var uv: List[List[Vector2]],
+    repeated_edges: RepeatedEdges,
+) -> SimplePolygonMesh:
+    """Returns the faces, positions, and texture coordinates (`uv`, a list
+    per face, or none) to write, repeated edges split if asked."""
+    ref mesh = geometry.mesh()
+    var polygons = mesh.get_face_vertex_list()
+    var positions = _position_list(mesh, geometry.vertex_positions())
+    if repeated_edges == RepeatedEdges.SPLIT:
+        _split_repeated_edges(mesh, polygons, positions, uv)
+    if len(uv) == 0:
+        return SimplePolygonMesh(polygons^, positions^)
+    return SimplePolygonMesh(polygons^, positions^, uv^)
+
+
+def _split_repeated_edges(
+    mesh: ManifoldSurfaceMesh,
+    mut polygons: List[List[Int]],
+    mut positions: List[Vector3],
+    mut uv: List[List[Vector2]],
+):
+    """Splits every edge but the first between two vertices at its midpoint
+    in the face lists (`RepeatedEdges.SPLIT`); `polygons` and `uv` are the
+    mesh's faces in order, `uv` empty for none."""
+    var vertex_index = mesh.get_vertex_indices()
+    var n_v = len(positions)
+    # the vertex inserted on each split edge, or -1
+    var mid = EdgeData[Int](mesh, -1)
+    var seen = Dict[Int, Bool]()
+    for e in mesh.edges():
+        var h = mesh.halfedge(e)
+        var a = vertex_index[mesh.vertex(h)]
+        var b = vertex_index[mesh.tip_vertex(h)]
+        var key = min(a, b) * n_v + max(a, b)
+        if key in seen:
+            mid[e] = len(positions)
+            positions.append((positions[a] + positions[b]) * 0.5)
+        else:
+            seen[key] = True
+    if len(positions) == n_v:
+        return
+
+    var has_uv = len(uv) > 0
+    var extra = List[List[Int]]()
+    var extra_uv = List[List[Vector2]]()
+    var fi = 0
+    for f in mesh.faces():
+        var deg = len(polygons[fi])
+        var poly = List[Int](capacity=deg + 1)
+        var corners = List[Vector2](capacity=deg + 1)
+        var n_split = 0
+        var at = 0  # where the new vertex of a triangle went, less one
+        var k = 0
+        for h in mesh.adjacent_halfedges(f):
+            poly.append(polygons[fi][k])
+            if has_uv:
+                corners.append(uv[fi][k])
+            var m = mid[mesh.edge(h)]
+            if m >= 0:
+                at = len(poly) - 1
+                poly.append(m)
+                if has_uv:
+                    corners.append((uv[fi][k] + uv[fi][(k + 1) % deg]) * 0.5)
+                n_split += 1
+            k += 1
+        if n_split == 0:
+            fi += 1
+            continue
+        if deg == 3 and n_split == 1:
+            # [a, m, b, c], m on side a -- b: triangles a m c and m b c
+            var a = at
+            var m = (at + 1) % 4
+            var b = (at + 2) % 4
+            var c = (at + 3) % 4
+            polygons[fi] = [poly[a], poly[m], poly[c]]
+            extra.append([poly[m], poly[b], poly[c]])
+            if has_uv:
+                uv[fi] = [corners[a], corners[m], corners[c]]
+                extra_uv.append([corners[m], corners[b], corners[c]])
+        else:
+            polygons[fi] = poly^
+            if has_uv:
+                uv[fi] = corners^
+        fi += 1
+    for i in range(len(extra)):
+        polygons.append(extra[i].copy())
+        if has_uv:
+            uv.append(extra_uv[i].copy())
 
 
 def _process_loaded_mesh(

@@ -283,6 +283,7 @@ from mogeometry.surface.mutation_manager import (
     NoMutationPolicy,
 )
 from mogeometry.surface.meshio import (
+    RepeatedEdges,
     pack_to_param,
     read_manifold_surface_mesh,
     read_parameterized_manifold_surface_mesh,

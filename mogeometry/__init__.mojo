@@ -40,6 +40,7 @@ from mogeometry.surface import (
     EdgeLengthGeometry,
     EdgeVertices,
     ElementOrder,
+    RepeatedEdges,
     ElementRenumbering,
     EmbeddedGeometry,
     ExtrinsicGeometry,

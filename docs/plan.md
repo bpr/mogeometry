@@ -53,6 +53,21 @@ library is about 40,000 lines of C++.
    readers), so files with non-manifold edges and vertices or
    inconsistent orientations load. Geometries and algorithms still take
    only a `ManifoldSurfaceMesh` (AGENTS.md, Architecture).
+   A repair can leave two edges between the same vertices (where
+   `separate_nonmanifold_edges` glues the faces at an edge across two
+   sheets), which a face list cannot tell apart. Decided (2026-12-07):
+   the writers write the faces as they are by default
+   (`RepeatedEdges.KEEP`, what other tools read), and
+   `RepeatedEdges.SPLIT` splits all but one such edge at its midpoint, so
+   the file reads back without repair as the same surface. Reading a
+   `KEEP` file with `repair=True` is not reliable: on two cubes sharing an
+   edge, repaired, written, and read back, 16 to 21% of shuffled and
+   flipped input face orders came back glued otherwise (two cubes instead
+   of one surface), since the repair pairs faces by sibling order and
+   orientation, not geometry. *Open:* pairing the faces at an edge in
+   angular order when positions are known
+   (`SurfaceMeshWithPositions.repair()`), which would make the repair
+   independent of face order.
    *Deferred:* `MeshData` arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,

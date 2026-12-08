@@ -10,6 +10,7 @@
 # test/src/stl_reader_test.cpp and SimplePolygonSuite, and check round
 # trips and errors.
 
+from std.collections import Dict
 from std.memory import bitcast
 from std.os import getenv, makedirs
 from std.os.path import exists
@@ -25,12 +26,16 @@ from mogeometry import (
     CornerData,
     ManifoldSurfaceMesh,
     MeshFileType,
+    Quantity,
+    RepeatedEdges,
     SimplePolygonMesh,
+    VertexPositionGeometry,
     Vector2,
     Vector3,
     VertexData,
     make_manifold_surface_mesh_and_geometry,
     make_parameterized_manifold_surface_mesh_and_geometry,
+    make_parameterized_surface_mesh_and_geometry,
     pack_to_param,
     read_manifold_surface_mesh,
     read_parameterized_manifold_surface_mesh,
@@ -776,6 +781,208 @@ def test_consistently_orient_faces_makes_a_mesh() raises:
         kept.append(List[Int](copy=m.polygons[i]))
     var mesh = ManifoldSurfaceMesh(kept)
     assert_equal(mesh.n_faces(), 6)
+
+
+# ===----------------------------------------------------------------------=== #
+# Edges between the same vertices
+# ===----------------------------------------------------------------------=== #
+
+
+def _cube(
+    mut faces: List[List[Int]],
+    mut positions: List[Vector3],
+    offset: Vector3,
+    shared: Dict[Int, Int],
+    triangles: Bool,
+) raises:
+    """Appends a unit cube at `offset`, outward, its corner `x + 2y + 4z`
+    the vertex `shared[i]` if given."""
+    var idx = List[Int]()
+    for i in range(8):
+        if i in shared:
+            idx.append(shared[i])
+        else:
+            idx.append(len(positions))
+            positions.append(
+                offset
+                + Vector3(
+                    Float64(i & 1), Float64((i >> 1) & 1), Float64(i >> 2)
+                )
+            )
+    var quads: List[List[Int]] = [
+        [0, 2, 3, 1],
+        [4, 5, 7, 6],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+    ]
+    for q in quads:
+        if triangles:
+            faces.append([idx[q[0]], idx[q[1]], idx[q[2]]])
+            faces.append([idx[q[0]], idx[q[2]], idx[q[3]]])
+        else:
+            faces.append([idx[q[0]], idx[q[1]], idx[q[2]], idx[q[3]]])
+
+
+def _cubes_sharing_an_edge(triangles: Bool) raises -> VertexPositionGeometry:
+    """Returns two unit cubes sharing the edge (1, 1, 0) -- (1, 1, 1)
+    (vertices 3 and 7), repaired: the repair glues each cube's faces at the
+    edge to the other's, so one surface has two edges between 3 and 7."""
+    var faces = List[List[Int]]()
+    var positions = List[Vector3]()
+    _cube(faces, positions, Vector3(0, 0, 0), Dict[Int, Int](), triangles)
+    var shared = Dict[Int, Int]()
+    shared[0] = 3
+    shared[4] = 7
+    _cube(faces, positions, Vector3(1, 1, 0), shared, triangles)
+    var soup = make_parameterized_surface_mesh_and_geometry(
+        faces, positions, List[List[Vector2]]()
+    )
+    soup.repair()
+    return soup.to_manifold_geometry()
+
+
+def _repeated_edges(mesh: ManifoldSurfaceMesh) -> Int:
+    """Returns the number of edges after the first between two vertices."""
+    var seen = Dict[Int, Bool]()
+    var n = 0
+    for e in mesh.edges():
+        var h = mesh.halfedge(e)
+        var a = mesh.vertex(h).index()
+        var b = mesh.tip_vertex(h).index()
+        var key = min(a, b) * mesh.n_vertices() + max(a, b)
+        if key in seen:
+            n += 1
+        seen[key] = True
+    return n
+
+
+def _area(mut geom: VertexPositionGeometry) raises -> Float64:
+    geom.require[Quantity.FACE_AREAS]()
+    var sum = 0.0
+    for f in geom.mesh().faces():
+        sum += geom.face_areas()[f]
+    return sum
+
+
+def test_write_repeated_edges_kept() raises:
+    """By default the faces are written as they are: the file lists four
+    halfedges between 3 and 7, which a manifold reader rejects."""
+    make_tmp()
+    var geom = _cubes_sharing_an_edge(triangles=True)
+    ref mesh = geom.mesh()
+    assert_equal(_repeated_edges(mesh), 1)
+    assert_equal(mesh.n_connected_components(), 1)
+    var out = String(TMP, "/cubes_keep.obj")
+    write_surface_mesh(geom, out)
+    assert_equal(SimplePolygonMesh(out).polygons, mesh.get_face_vertex_list())
+    with assert_raises(contains="duplicate edge"):
+        _ = read_manifold_surface_mesh(out)
+
+
+def test_write_repeated_edges_split() raises:
+    """With `RepeatedEdges.SPLIT` the second edge between 3 and 7 is split
+    at its midpoint, its two triangles in two: the file reads back without
+    repair as the same surface."""
+    make_tmp()
+    var geom = _cubes_sharing_an_edge(triangles=True)
+    ref mesh = geom.mesh()
+    var out = String(TMP, "/cubes_split.obj")
+    write_surface_mesh(geom, out, repeated_edges=RepeatedEdges.SPLIT)
+    var back = read_manifold_surface_mesh(out)
+    ref m = back.mesh()
+    m.validate_connectivity()
+    assert_equal(m.n_vertices(), mesh.n_vertices() + 1)
+    assert_equal(m.n_edges(), mesh.n_edges() + 3)
+    assert_equal(m.n_faces(), mesh.n_faces() + 2)
+    assert_equal(m.euler_characteristic(), mesh.euler_characteristic())
+    assert_equal(m.n_connected_components(), 1)
+    assert_equal(m.n_boundary_loops(), 0)
+    assert_equal(_repeated_edges(m), 0)
+    # the old vertices kept, the new one at the midpoint
+    for v in mesh.vertices():
+        assert_true(
+            back.vertex_positions()[m.vertex(v.index())]
+            == geom.vertex_positions()[v]
+        )
+    var mid = back.vertex_positions()[m.vertex(mesh.n_vertices())]
+    assert_true(mid == Vector3(1.0, 1.0, 0.5))
+    # faces away from the split edge kept as they were
+    var before = mesh.get_face_vertex_list()
+    var after = m.get_face_vertex_list()
+    var changed = 0
+    for i in range(len(before)):
+        if before[i] != after[i]:
+            changed += 1
+    assert_equal(changed, 2)
+    assert_equal(_area(back), _area(geom))
+    # written again, it is unchanged
+    write_surface_mesh(back, out, repeated_edges=RepeatedEdges.SPLIT)
+    assert_equal(SimplePolygonMesh(out).polygons, after)
+
+
+def test_write_repeated_edges_split_texture_coordinates() raises:
+    """A new corner's texture coordinates are the mean of its side's ends':
+    with coordinates the vertices' (x, y), every corner's are its vertex's
+    after the split too."""
+    make_tmp()
+    var geom = _cubes_sharing_an_edge(triangles=True)
+    ref mesh = geom.mesh()
+    var x = VertexData[Float64](mesh, 0.0)
+    var y = VertexData[Float64](mesh, 0.0)
+    for v in mesh.vertices():
+        x[v] = geom.vertex_positions()[v].x
+        y[v] = geom.vertex_positions()[v].y
+    var out = String(TMP, "/cubes_split_uv.obj")
+    write_surface_mesh(
+        geom,
+        pack_to_param(mesh, x, y),
+        out,
+        repeated_edges=RepeatedEdges.SPLIT,
+    )
+    var back = read_parameterized_manifold_surface_mesh(out)
+    ref m = back.geometry.mesh()
+    assert_equal(m.n_faces(), mesh.n_faces() + 2)
+    for c in m.corners():
+        var p = back.geometry.vertex_positions()[m.vertex(c)]
+        assert_true(back.param[c] == Vector2(p.x, p.y))
+
+
+def test_write_repeated_edges_split_polygons() raises:
+    """On quads the new vertex becomes a corner of the two faces at the
+    split edge (pentagons, with a straight angle there)."""
+    make_tmp()
+    var geom = _cubes_sharing_an_edge(triangles=False)
+    ref mesh = geom.mesh()
+    assert_equal(_repeated_edges(mesh), 1)
+    var out = String(TMP, "/quad_cubes_split.obj")
+    write_surface_mesh(geom, out, repeated_edges=RepeatedEdges.SPLIT)
+    var back = read_manifold_surface_mesh(out)
+    ref m = back.mesh()
+    assert_equal(m.n_vertices(), mesh.n_vertices() + 1)
+    assert_equal(m.n_edges(), mesh.n_edges() + 1)
+    assert_equal(m.n_faces(), mesh.n_faces())
+    assert_equal(m.euler_characteristic(), mesh.euler_characteristic())
+    assert_equal(_repeated_edges(m), 0)
+    var pentagons = 0
+    for f in m.faces():
+        if m.degree(f) == 5:
+            pentagons += 1
+    assert_equal(pentagons, 2)
+    assert_equal(_area(back), _area(geom))
+
+
+def test_write_without_repeated_edges_split() raises:
+    """`RepeatedEdges.SPLIT` changes nothing on a mesh without repeated
+    edges."""
+    make_tmp()
+    var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
+    var out = String(TMP, "/bob_split.obj")
+    write_surface_mesh(geom, out, repeated_edges=RepeatedEdges.SPLIT)
+    var soup = SimplePolygonMesh(out)
+    assert_equal(soup.polygons, geom.mesh().get_face_vertex_list())
+    assert_equal(len(soup.vertex_coordinates), geom.mesh().n_vertices())
 
 
 def main() raises:
