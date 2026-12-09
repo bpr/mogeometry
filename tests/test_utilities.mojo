@@ -1,10 +1,10 @@
-# Vector2, Vector3, elementary geometry, and the scalar helpers, against
+# Vector2, Vector3, Quaternion, elementary geometry, and the scalar helpers, against
 # geometry-central: tests/data/utilities/reference.txt is written by
 # tests/data/utilities/reference.cpp (`pixi run -e ref ref-data`), which
 # calls geometry-central on random inputs. Hand-checked cases cover what
 # random inputs do not reach (special values, degenerate input).
 
-from std.math import isnan, sqrt
+from std.math import cos, isnan, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -16,6 +16,7 @@ from std.testing import (
 
 from mogeometry import (
     PI,
+    Quaternion,
     RandomGenerator,
     discrete_cumulative,
     Vector2,
@@ -105,6 +106,10 @@ struct Inputs:
         var y = self.f()
         return Vector3(x, y, self.f())
 
+    def q(mut self) -> Quaternion:
+        var re = self.f()
+        return Quaternion(re, self.v3())
+
 
 struct Outputs:
     """Collects the port's outputs in the order the reference lists them."""
@@ -128,6 +133,10 @@ struct Outputs:
         self.f(v.x)
         self.f(v.y)
         self.f(v.z)
+
+    def q(mut self, q: Quaternion):
+        self.f(q.re)
+        self.v3(q.im)
 
 
 comptime EPS = 2.220446049250313e-16
@@ -354,6 +363,72 @@ def test_space_matches_reference() raises:
     _compare(cases, got, ulps=16)
 
 
+def test_quaternion_matches_reference() raises:
+    var cases = _cases("quaternion")
+    var got = List[List[Float64]]()
+    for c in cases:
+        var r = Inputs(c.inputs)
+        var q = r.q()
+        var p = r.q()
+        var s = r.f()
+        var w = Outputs()
+        w.q(q + p)
+        w.q(q - p)
+        w.q(-q)
+        w.q(q * s)
+        w.q(s * q)
+        w.q(q / s)
+        w.q(q * p)
+        w.q(p * q)
+        w.q(q.bar())
+        w.q(q.conjugate())
+        w.q(q.inv())
+        w.f(q.norm())
+        w.f(q.norm2())
+        w.q(q.unit())
+        var u = q
+        u += p
+        w.q(u)
+        u += s
+        w.q(u)
+        u -= q
+        w.q(u)
+        u -= s
+        w.q(u)
+        u *= s
+        w.q(u)
+        u /= s
+        w.q(u)
+        u *= q
+        w.q(u)
+        u.normalize()
+        w.q(u)
+        var m = q.to_matrix()
+        for i in range(4):
+            for j in range(4):
+                w.f(m[i][j])
+        for i in range(4):
+            w.f(q[i])
+        got.append(List[Float64](copy=w.values))
+    _compare(cases, got, ulps=16)
+
+
+def test_quaternion_slerp_matches_reference() raises:
+    # the port takes the angle from atan2 of the chords, geometry-central
+    # from acos of the dot product, which the driver keeps well-conditioned
+    var cases = _cases("quaternion_slerp")
+    var got = List[List[Float64]]()
+    for c in cases:
+        var r = Inputs(c.inputs)
+        var q = r.q()
+        var p = r.q()
+        var t = r.f()
+        var w = Outputs()
+        w.q(q.slerp(p, t))
+        got.append(List[Float64](copy=w.values))
+    _compare(cases, got, ulps=16)
+
+
 # ===----------------------------------------------------------------------=== #
 # Special values and degenerate input
 # ===----------------------------------------------------------------------=== #
@@ -427,6 +502,180 @@ def test_rotate_around() raises:
         Vector3(0, 0, 3).rotate_around(Vector3(0, 0, 1), 1.0)
         == Vector3(0, 0, 3)
     )
+
+
+def _assert_quaternion_near(
+    got: Quaternion, want: Quaternion, tol: Float64, msg: String = ""
+) raises:
+    for i in range(4):
+        assert_almost_equal(
+            got[i], want[i], atol=tol, rtol=0, msg=String(msg, " [", i, "]")
+        )
+
+
+def test_quaternion_basics() raises:
+    var q = Quaternion(1, 2, 3, 4)
+    assert_equal(q.re, 1)
+    assert_true(q.im == Vector3(2, 3, 4))
+    assert_equal(q[0], 1)
+    assert_equal(q[3], 4)
+    q[0] = -1
+    q[2] = 7
+    assert_true(q == Quaternion(-1, Vector3(2, 7, 4)))
+    assert_true(q != Quaternion(1, 2, 3, 4))
+    assert_true(Quaternion(2.5) == Quaternion(2.5, 0, 0, 0))
+    assert_true(Quaternion(Vector3(1, 2, 3)) == Quaternion(0, 1, 2, 3))
+    assert_true(Quaternion.zero() == Quaternion(0, 0, 0, 0))
+    assert_true(Quaternion.identity() == Quaternion(1.0))
+    assert_equal(String(Quaternion(1, -2, 0.5, 3)), "( 1.0, <-2.0, 0.5, 3.0> )")
+    # norm and norm2 of a quaternion with exact squares
+    assert_equal(Quaternion(1, 2, 2, 4).norm(), 5)
+    assert_equal(Quaternion(1, 2, 2, 4).norm2(), 25)
+    assert_true(Quaternion(1, 2, 3, 4).bar() == Quaternion(1, -2, -3, -4))
+    assert_true(
+        Quaternion(1, 2, 3, 4).conjugate() == Quaternion(1, 2, 3, 4).bar()
+    )
+    # / multiplies the imaginary part by the reciprocal; /= divides
+    var d = Quaternion(3, 3, 3, 3)
+    assert_true(d / 3.0 == Quaternion(1, Vector3(3, 3, 3) / 3.0))
+    d /= 3.0
+    assert_true(d == Quaternion(1, 1, 1, 1))
+    d += 2.0
+    d -= Quaternion(0, 1, 1, 1)
+    assert_true(d == Quaternion(3, 0, 0, 0))
+
+
+def test_quaternion_units_multiply_as_hamilton() raises:
+    # i^2 = j^2 = k^2 = ijk = -1, ij = k = -ji, jk = i, ki = j
+    var one = Quaternion.identity()
+    var i = Quaternion(0, 1, 0, 0)
+    var j = Quaternion(0, 0, 1, 0)
+    var k = Quaternion(0, 0, 0, 1)
+    assert_true(i * i == -one)
+    assert_true(j * j == -one)
+    assert_true(k * k == -one)
+    assert_true(i * j * k == -one)
+    assert_true(i * j == k)
+    assert_true(j * i == -k)
+    assert_true(j * k == i)
+    assert_true(k * i == j)
+    assert_true(one * Quaternion(1, 2, 3, 4) == Quaternion(1, 2, 3, 4))
+    var q = Quaternion(1, 2, 3, 4)
+    q *= i
+    assert_true(q == Quaternion(1, 2, 3, 4) * i)
+
+
+def test_quaternion_algebra() raises:
+    var rng = RandomGenerator(7)
+    for _ in range(50):
+        var q = Quaternion(
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+        )
+        var p = Quaternion(
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+        )
+        var r = Quaternion(
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+        )
+        # associative, the norm multiplicative, conjugation reversing
+        _assert_quaternion_near((q * p) * r, q * (p * r), 64 * EPS)
+        assert_almost_equal(
+            (q * p).norm(), q.norm() * p.norm(), atol=32 * EPS, rtol=0
+        )
+        _assert_quaternion_near((q * p).bar(), p.bar() * q.bar(), 16 * EPS)
+        # q q^-1 = q^-1 q = 1, q bar(q) = |q|^2
+        _assert_quaternion_near(q * q.inv(), Quaternion.identity(), 8 * EPS)
+        _assert_quaternion_near(q.inv() * q, Quaternion.identity(), 8 * EPS)
+        _assert_quaternion_near(q * q.bar(), Quaternion(q.norm2()), 32 * EPS)
+        assert_almost_equal(q.unit().norm(), 1, atol=4 * EPS, rtol=0)
+        var n = q
+        n.normalize()
+        assert_almost_equal(n.norm(), 1, atol=4 * EPS, rtol=0)
+        # the matrix multiplies on the left
+        var m = q.to_matrix()
+        var qp = q * p
+        for row in range(4):
+            var e = 0.0
+            for col in range(4):
+                e += m[row][col] * p[col]
+            assert_almost_equal(e, qp[row], atol=32 * EPS, rtol=0)
+
+
+def test_quaternion_rotates_vectors() raises:
+    # (cos(theta / 2), sin(theta / 2) axis) v its conjugate rotates v by
+    # theta about the axis, as Vector3.rotate_around does
+    var rng = RandomGenerator(11)
+    for _ in range(50):
+        var axis = Vector3(
+            rng.uniform_real(-1, 1),
+            rng.uniform_real(-1, 1),
+            rng.uniform_real(-1, 1),
+        )
+        var v = Vector3(
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+            rng.uniform_real(-2, 2),
+        )
+        var theta = rng.uniform_real(-7, 7)
+        var q = Quaternion(cos(theta / 2), sin(theta / 2) * axis.unit())
+        var r = q * Quaternion(v) * q.bar()
+        var want = v.rotate_around(axis, theta)
+        assert_almost_equal(r.re, 0, atol=16 * EPS, rtol=0)
+        for i in range(3):
+            assert_almost_equal(r.im[i], want[i], atol=32 * EPS, rtol=0)
+        # rotations compose by multiplication: twice q is 2 theta
+        var r2 = (q * q) * Quaternion(v) * (q * q).bar()
+        var want2 = v.rotate_around(axis, 2 * theta)
+        for i in range(3):
+            assert_almost_equal(r2.im[i], want2[i], atol=64 * EPS, rtol=0)
+
+
+def test_quaternion_slerp() raises:
+    var i = Quaternion(0, 1, 0, 0)
+    var j = Quaternion(0, 0, 1, 0)
+    # the ends, and constant speed along a quarter circle
+    _assert_quaternion_near(i.slerp(j, 0), i, 2 * EPS)
+    _assert_quaternion_near(i.slerp(j, 1), j, 2 * EPS)
+    for k in range(11):
+        var t = Float64(k) / 10
+        var a = t * PI / 2
+        _assert_quaternion_near(
+            i.slerp(j, t), Quaternion(0, cos(a), sin(a), 0), 4 * EPS
+        )
+    # the length interpolated linearly, the direction on the arc
+    var s = (2.0 * i).slerp(4.0 * j, 0.5)
+    assert_almost_equal(s.norm(), 3, atol=4 * EPS, rtol=0)
+    _assert_quaternion_near(
+        s, 3.0 * Quaternion(0, sqrt(0.5), sqrt(0.5), 0), 8 * EPS
+    )
+    # equal directions: the direction kept (geometry-central: 0 / 0)
+    var q = Quaternion(1, 2, 3, 4)
+    _assert_quaternion_near(q.slerp(2.0 * q, 0.25), 1.25 * q, 8 * EPS)
+    _assert_quaternion_near(q.slerp(q, 0.7), q, 4 * EPS)
+    # nearly equal directions, 1e-9 apart: the arc's midpoint (their dot
+    # product rounds to 1, so geometry-central's acos gives 0 and 0 / 0)
+    var e = 1e-9
+    var p0 = Quaternion(1, 0, 0, 0)
+    var p1 = Quaternion(cos(e), sin(e), 0, 0)
+    _assert_quaternion_near(
+        p0.slerp(p1, 0.5), Quaternion(cos(e / 2), sin(e / 2), 0, 0), 2 * EPS
+    )
+    # a zero end: the linear interpolation
+    assert_true(Quaternion.zero().slerp(q, 0.5) == 0.5 * q)
+    assert_true(q.slerp(Quaternion.zero(), 0.25) == 0.75 * q)
+    # opposite directions: no arc is singled out
+    var o = q.slerp(-2.0 * q, 0.5)
+    for c in range(4):
+        assert_true(isnan(o[c]))
 
 
 def test_vector2_complex_arithmetic() raises:

@@ -24,9 +24,9 @@ mogeometry and MojoDEC overlap (the cotan Laplacian, dual areas,
 MojoDEC on simplicial complexes of any dimension. mogeometry does not
 depend on MojoDEC; MojoDEC may come to depend on mogeometry.
 
-Status: the start of layer 1 is ported (`Vector2`, `Vector3`, elementary
-geometry, the scalar helpers of `utilities.h`, `DisjointSets`,
-`RandomGenerator`, `NearestNeighborFinder`), and the
+Status: the start of layer 1 is ported (`Vector2`, `Vector3`,
+`Quaternion`, elementary geometry, the scalar helpers of `utilities.h`,
+`DisjointSets`, `RandomGenerator`, `NearestNeighborFinder`), and the
 start of layer 2: `ManifoldSurfaceMesh` built from face lists (or a twin
 list), its
 element handles, navigation and iterators, `MeshData` containers, the

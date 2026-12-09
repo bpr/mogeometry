@@ -1,6 +1,6 @@
 // Reference values for tests/test_utilities.mojo: geometry-central's
-// Vector2, Vector3, elementary geometry, and regularizeAngle on random
-// inputs, and the random numbers its helpers draw (std::mt19937 and
+// Vector2, Vector3, Quaternion, elementary geometry, and regularizeAngle on
+// random inputs, and the random numbers its helpers draw (std::mt19937 and
 // libstdc++'s uniform_real, uniform_int, and discrete distributions). Build and run with `pixi run -e ref ref-data`.
 //
 // Output: one case per line, `name in... -> out...`, every number a double
@@ -8,6 +8,7 @@
 // back exactly. Booleans are written as the doubles 0 and 1.
 
 #include "geometrycentral/utilities/elementary_geometry.h"
+#include "geometrycentral/utilities/quaternion.h"
 #include "geometrycentral/utilities/utilities.h"
 #include "geometrycentral/utilities/vector2.h"
 #include "geometrycentral/utilities/vector3.h"
@@ -20,6 +21,11 @@
 #include <vector>
 
 using namespace geometrycentral;
+
+// defined in quaternion.cpp but declared in no header
+namespace geometrycentral {
+Quaternion slerp(const Quaternion& q0, const Quaternion& q1, double t);
+}
 
 static std::mt19937_64 rng(20261118);
 static double uniform(double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); }
@@ -34,6 +40,8 @@ struct Line {
   void o(double x) { out.push_back(x); }
   void o(Vector2 v) { o(v.x), o(v.y); }
   void o(Vector3 v) { o(v.x), o(v.y), o(v.z); }
+  void i(Quaternion q) { i(q.re()), i(q.im()); }
+  void o(Quaternion q) { o(q.re()), o(q.im()); }
 };
 
 static void put(double x) {
@@ -160,6 +168,49 @@ int main() {
     l.o(tetFourthPoint(a, b, c, norm(d - a), norm(d - b), norm(d - c)));
     emit("space3", l);
   }
+
+  // === Quaternion
+
+  for (int k = 0; k < N; k++) {
+    Line l;
+    Quaternion q(uniform(-2., 2.), rand3()), p(uniform(-2., 2.), rand3());
+    double c = uniform(.5, 3.);
+    l.i(q), l.i(p), l.i(c);
+    l.o(q + p), l.o(q - p), l.o(-q), l.o(q * c), l.o(c * q), l.o(q / c);
+    l.o(q * p), l.o(p * q), l.o(q.bar()), l.o(conjugate(q)), l.o(q.inv());
+    l.o(q.norm()), l.o(q.norm2()), l.o(q.unit());
+    Quaternion w = q;
+    w += p, l.o(w);
+    w += c, l.o(w);
+    w -= q, l.o(w);
+    w -= c, l.o(w);
+    w *= c, l.o(w);
+    w /= c, l.o(w);
+    w *= q, l.o(w);
+    w.normalize(), l.o(w);
+    double m[4][4];
+    q.toMatrix(m);
+    for (int r = 0; r < 4; r++)
+      for (int s = 0; s < 4; s++) l.o(m[r][s]);
+    for (int r = 0; r < 4; r++) l.o(q[r]);
+    emit("quaternion", l);
+  }
+  for (int k = 0; k < N; k++) {
+    Line l;
+    // directions at least 30 degrees from equal and from opposite, where
+    // acos of the dot product (geometry-central's angle) is well-conditioned
+    Quaternion q, p;
+    double cosAngle;
+    do {
+      q = Quaternion(uniform(-2., 2.), rand3()), p = Quaternion(uniform(-2., 2.), rand3());
+      cosAngle = (q.unit().bar() * p.unit()).re();
+    } while (std::fabs(cosAngle) > .866);
+    double t = k % 4 == 0 ? uniform(-.5, 1.5) : uniform(0., 1.);
+    l.i(q), l.i(p), l.i(t);
+    l.o(slerp(q, p, t));
+    emit("quaternion_slerp", l);
+  }
+
   // === Random numbers: std::mt19937 and libstdc++'s distributions, as
   // geometry-central's randomReal, randomIndex, and std::discrete_distribution
   for (unsigned seed : {5489u, 42u, 101u, 4000000000u}) {

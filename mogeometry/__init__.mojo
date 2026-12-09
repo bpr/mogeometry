@@ -295,6 +295,7 @@ from mogeometry.utilities import (
     MarkedDisjointSets,
     MeshData,
     NearestNeighborFinder,
+    Quaternion,
     RandomGenerator,
     RayRayIntersectionResult2D,
     RaySegmentIntersectionResult2D,
