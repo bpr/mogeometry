@@ -71,8 +71,10 @@ library is about 40,000 lines of C++.
    other), which pulls touching solids apart and joins touching cavities;
    the circle's sense is from the edge's lexicographically smaller end,
    ties broken by face index, so all 300 shuffled and flipped inputs read
-   back glued the same. The scans' count of repeated edges (about 1 in
-   200, below) was measured with the old pairing.
+   back glued the same. On the scans (2026-12-09, Performance
+   experiments) it leaves a third as many repeated edges (1 in 800 to
+   3,500 edges, from 1 in 200 to 800), and every repaired scan written
+   with `KEEP` reads back the same (4 of 5 did not before).
    *Deferred:* `MeshData` arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
@@ -419,36 +421,57 @@ measure and where; the result and the decision go in AGENTS.md
     idle).* Once the general `SurfaceMesh` was ported, the benchmark
     reads a file that is not a manifold, oriented mesh again with
     `repair=True` and builds it from its twin list (a repair can leave
-    two edges between the same vertices: about 1 edge in 200 on the
-    scans). That completes the table with the reduced VRIP scans
-    (dragon and Happy Buddha at resolutions 2 and 3, 47,000 to 290,000
-    faces, 337 to 872 components after repair) and the reduced bunny
-    (16,000), which did not load before, and loads the gmsh meshes,
-    which only needed orienting, through the repair. The six kernels in
-    file order over the better of Morton and RCM: 1.46 and 1.16 at
-    resolution 2 (shuffled, 4.2 and 5.7), 1.41, 1.09, and 1.5 for the
-    smaller three (which fit in cache and run in a few milliseconds, so
-    their cache simulation says more: 5 to 8 L1 misses per vertex in
-    file order, 1.7 reordered), and 2.2 and 2.1 for the gmsh sphere and
-    disk (4.6 for the disk in the earlier, loaded run). Their edge spans
-    in file order, 140 to 200 (10 to 12 along a curve), are worse than
-    the full scans' marching-cubes order: decimation and the repair's
-    new vertices, numbered last, scatter them. Reading and repairing
-    took 0.5 to 0.9 s at resolution 2, against 60 to 80 ms to build the
-    mesh. Flat arrays in place of a list per face and per vertex (the
-    twin-list constructor, `to_manifold_mesh`, `is_manifold`, orienting,
-    stripping repeated faces by lowest vertex instead of string keys)
-    brought that to 0.19 and 0.24 s (the gmsh meshes 0.10 and 0.11 s,
-    from 0.3): 4 to 6 times reading the file into a soup, of which
-    building the general mesh, repairing it, and building the manifold
-    mesh take about a quarter each. Then `is_manifold()` was made free
-    right after `separate_nonmanifold_vertices()` (so `to_manifold_mesh`
-    does not check the vertices again) and the vertex lists linked in
-    one pass: 7 to 11% less (A/B alternating under the same load: 180 to
-    185 ms against 161 to 168 on the dragon). Relinking only the split
+    two edges between the same vertices: 1 edge in 200 to 800 on the
+    scans with the pairing of the time). That completes the table with
+    the reduced VRIP scans (dragon and Happy Buddha at resolutions 2 and
+    3, 47,000 to 290,000 faces, 337 to 872 components after repair) and
+    the reduced bunny (16,000), which did not load before, and loads the
+    gmsh meshes, which only needed orienting, through the repair. The
+    six kernels in file order over the better of Morton and RCM: 1.46
+    and 1.16 at resolution 2 (shuffled, 4.2 and 5.7), 1.41, 1.09, and
+    1.5 for the smaller three (which fit in cache and run in a few
+    milliseconds, so their cache simulation says more: 5 to 8 L1 misses
+    per vertex in file order, 1.7 reordered), and 2.2 and 2.1 for the
+    gmsh sphere and disk (4.6 for the disk in the earlier, loaded run).
+    Their edge spans in file order, 140 to 200 (10 to 12 along a curve),
+    are worse than the full scans' marching-cubes order: decimation and
+    the repair's new vertices, numbered last, scatter them. Reading and
+    repairing took 0.5 to 0.9 s at resolution 2, against 60 to 80 ms to
+    build the mesh. Flat arrays in place of a list per face and per
+    vertex (the twin-list constructor, `to_manifold_mesh`,
+    `is_manifold`, orienting, stripping repeated faces by lowest vertex
+    instead of string keys) brought that to 0.19 and 0.24 s (the gmsh
+    meshes 0.10 and 0.11 s, from 0.3): 4 to 6 times reading the file
+    into a soup, of which building the general mesh, repairing it, and
+    building the manifold mesh take about a quarter each. Then
+    `is_manifold()` was made free right after
+    `separate_nonmanifold_vertices()` (so `to_manifold_mesh` does not
+    check the vertices again) and the vertex lists linked in one pass: 7
+    to 11% less (A/B alternating under the same load: 180 to 185 ms
+    against 161 to 168 on the dragon). Relinking only the split
     vertices' lists would save about 5 ms more but would change the
     others' order wherever orienting had reordered them, and the order
     is geometry-central's (it relinks every vertex).
+  - *Repair by angle (2026-12-09, the same machine, otherwise idle).*
+    With faces paired by angle at non-manifold edges and sheets oriented
+    by majority (layer 2), the same seven files again. The repair
+    separates more and splits less: 10 to 25% more components (543, 872,
+    337, 495, 29 became 628, 1093, 394, 579, 32), 19 to 42% fewer new
+    vertices on the VRIP scans (2,969 became 2,235 on the dragon at
+    resolution 2, 6,930 became 4,047 on Happy Buddha; the bunny 7 more),
+    boundary loops within 4%, and 70% fewer repeated edges (560, 921,
+    339, 470, 32 became 199, 296, 82, 123, 7: 1 edge in 800 to 3,500).
+    Written with `KEEP` and read back with `repair=True`, every file
+    gave the same faces and twins (with the old pairing, all but Happy
+    Buddha at resolution 3 came back with other faces or vertices);
+    written with `SPLIT`, each reads back without repair with one vertex
+    more per repeated edge and the same components. The gmsh meshes have
+    no non-manifold edge and are unchanged. Reading and repairing costs
+    the same: alternating the two builds, 162 to 165 ms against 153 to
+    160 on the dragon, 240 against 247 to 252 on Happy Buddha. Element
+    order is unchanged too (spans and simulated misses within 4%; the
+    kernels' file-order ratios, 1.12 to 1.36, moved both ways by noise
+    on millisecond timings).
 
 ## Design questions to settle at layer 2
 
