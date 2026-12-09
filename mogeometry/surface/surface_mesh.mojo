@@ -15,10 +15,14 @@ Its use is to read and repair what `ManifoldSurfaceMesh` rejects: a mesh file
 with such defects is read into a `SurfaceMesh` (`read_surface_mesh`),
 repaired (`separate_nonmanifold_edges()`, `greedily_orient_faces()`,
 `separate_nonmanifold_vertices()`), and converted (`to_manifold_mesh()`).
-`SurfaceMeshWithPositions.repair()` does all three, and between the last
-two cuts the edges no reorientation can fix (`separate_unoriented_edges()`,
-not in geometry-central), carrying the vertex positions and texture
-coordinates along.
+`SurfaceMeshWithPositions.repair()` does all three, carrying the vertex
+positions and texture coordinates along, with three changes (not in
+geometry-central): it orients each sheet of faces first, by majority
+(`orient_faces_by_majority()`), pairs the faces at a non-manifold edge by
+their angles around it (`separate_nonmanifold_edges(positions)`), and
+before splitting vertices cuts the edges no reorientation can fix
+(`separate_unoriented_edges()`). Its result's connectivity then does not
+depend on the order of the faces.
 
 Each halfedge lies in a face (there are no boundary loops or exterior
 halfedges) and has a sibling: the halfedges of an edge form a cycle under
@@ -57,9 +61,11 @@ which `to_manifold_mesh` rejects. Here an edge's halfedge is paired with the
 first sibling pointing the other way, if there is one (else with its
 sibling), and that strip comes out orientable.
 
-Which faces stay glued at an edge of three or more is decided by halfedge
-order and orientation alone (the geometry would be needed to keep a sheet
-whole and cut off a fin). A duplicated face (a face listed twice) stays
+Without positions, which faces stay glued at an edge of three or more is
+decided by halfedge order and orientation alone; with them
+(`separate_nonmanifold_edges(positions)`), by the faces' angles around the
+edge and their orientations: two closed surfaces touching along an edge
+come apart, two cavities are joined. A duplicated face (a face listed twice) stays
 glued to its copy along its boundary edges, pointing the same way, which no
 reorientation repairs (`separate_unoriented_edges()` would cut it off along
 them): strip duplicate faces from the face list first
@@ -97,6 +103,8 @@ from mogeometry.surface.manifold_surface_mesh import (
     FaceSide,
     ManifoldSurfaceMesh,
 )
+from std.math import atan2
+
 from mogeometry.utilities.disjoint_sets import DisjointSets
 from mogeometry.utilities.element import (
     INVALID_IND,
@@ -107,6 +115,7 @@ from mogeometry.utilities.element import (
     ElementMesh,
     MeshTag,
 )
+from mogeometry.utilities.vector3 import Vector3
 
 comptime _Index = Scalar[MESH_INDEX]
 """A stored connectivity entry."""
@@ -2572,7 +2581,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         way, so faces that agree on their orientation stay glued, and with
         its sibling if none does; repeats until the edge is manifold.
         geometry-central always takes the sibling (see the module doc
-        string).
+        string). Which faces stay glued depends on the order of the faces;
+        with positions, `separate_nonmanifold_edges(positions)` pairs them
+        by angle instead.
 
         Raises:
             Error: If the mesh would have too many edges for `MESH_INDEX`.
@@ -2591,6 +2602,173 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                     s = self.sibling(s)
                 _ = self.separate_to_new_edge(a, b)
         self._modification_tick += 1
+
+    def separate_nonmanifold_edges(
+        mut self, positions: VertexData[Vector3]
+    ) raises:
+        """Splits every edge with more than two faces into edges of two
+        faces (and of one), pairing the faces in their order around the
+        edge (not in geometry-central).
+
+        Orient the faces first (`orient_faces_by_majority()`): the pairing
+        keeps their orientations. Around an edge `a -- b`, a face whose
+        halfedge points from `a` to `b` faces counterclockwise (looking
+        from `b` down the edge), so two neighboring faces agree on their
+        orientation exactly when they face toward each other or away from
+        each other. The faces are paired like parentheses, each facing
+        clockwise with the first unpaired one counterclockwise from it
+        facing counterclockwise, so that two faces facing away from each
+        other (the inside of a closed surface between them) stay glued and
+        no two pairs cross: two closed surfaces touching along an edge come
+        apart, two cavities touching along one are joined. Faces left over
+        (more pointing one way than the other) become boundary edges of
+        their own. The pairing depends on the positions and orientations
+        alone, not the order of the faces.
+
+        A face's direction from the edge is to its first vertex after the
+        edge that is off the edge's line; an edge of length zero (or not
+        finite) is split as `separate_nonmanifold_edges()` splits it.
+
+        Args:
+            positions: The position of each vertex.
+
+        Raises:
+            Error: If the mesh would have too many edges for `MESH_INDEX`.
+        """
+        var n = self.n_edges()
+        for i in range(n):
+            var e = Edge(index=i, tag=self._tag)
+            if self.is_manifold(e):
+                continue
+            self._pair_faces_by_angle(e, positions)
+        self._modification_tick += 1
+
+    def _page_after(self, h: Int, g: Int) -> Bool:
+        """Returns whether halfedge `h` comes after `g` among an edge's
+        halfedges at one angle: by face, then halfedge index."""
+        var fh = Int(self._he_face[h])
+        var fg = Int(self._he_face[g])
+        return fh > fg or (fh == fg and h > g)
+
+    def _pair_faces_by_angle(
+        mut self, e: Edge, positions: VertexData[Vector3]
+    ) raises:
+        """Splits non-manifold edge `e` as
+        `separate_nonmanifold_edges(positions)` describes."""
+        var h0 = self.halfedge(e)
+        # from the end with the lexicographically smaller position, so the
+        # circle's sense does not depend on the numbering
+        var a = self.vertex(h0)
+        var b = self.tip_vertex(h0)
+        var pa = positions[a]
+        var pb = positions[b]
+        if pb.x < pa.x or (
+            pb.x == pa.x and (pb.y < pa.y or (pb.y == pa.y and pb.z < pa.z))
+        ):
+            a = b
+            pa = pb
+            pb = positions[self.vertex(h0)]
+        var d = pb - pa
+        var length = d.norm()
+        if not (length > 0.0 and length < Float64.MAX):
+            while not self.is_manifold(e):
+                var g = self.halfedge(e)
+                var t = self.sibling(g)
+                var s = t
+                while s != g:
+                    if self.orientation(s) != self.orientation(g):
+                        t = s
+                        break
+                    s = self.sibling(s)
+                _ = self.separate_to_new_edge(g, t)
+            return
+        d = d / length
+        # a frame across the edge, e1 x e2 = d
+        var ax = abs(d.x)
+        var ay = abs(d.y)
+        var az = abs(d.z)
+        var axis = Vector3(0.0, 0.0, 1.0)
+        if ax <= ay and ax <= az:
+            axis = Vector3(1.0, 0.0, 0.0)
+        elif ay <= az:
+            axis = Vector3(0.0, 1.0, 0.0)
+        var e1 = (axis - d * axis.dot(d)).unit()
+        var e2 = d.cross(e1)
+
+        # == The faces by angle around the edge (ties by face index, which
+        # inverting a face keeps, then halfedge index)
+        var pages = List[Int]()
+        var angle = List[Float64]()
+        var h = h0
+        while True:
+            var theta = 0.0
+            var g = self.next(h)
+            while g != h:
+                var u = positions[self.tip_vertex(g)] - pa
+                var x = u.dot(e1)
+                var y = u.dot(e2)
+                if x != 0.0 or y != 0.0:
+                    theta = atan2(y, x)
+                    break
+                g = self.next(g)
+            var j = len(pages)
+            pages.append(h.index())
+            angle.append(theta)
+            while j > 0 and (
+                angle[j - 1] > theta
+                or (
+                    angle[j - 1] == theta
+                    and self._page_after(pages[j - 1], h.index())
+                )
+            ):
+                pages[j] = pages[j - 1]
+                angle[j] = angle[j - 1]
+                j -= 1
+            pages[j] = h.index()
+            angle[j] = theta
+            h = self.sibling(h)
+            if h == h0:
+                break
+
+        # == Pair like parentheses around the circle: a face facing
+        # clockwise (pointing b to a) opens, one facing counterclockwise
+        # closes; the second pass closes across the start
+        var k = len(pages)
+        var partner = List[Int](length=k, fill=-1)
+        var stack = List[Int]()
+        for sweep in range(2):
+            for i in range(k):
+                if partner[i] >= 0:
+                    continue
+                var opens = Int(self._he_vertex[pages[i]]) != a.index()
+                if opens:
+                    if sweep == 0:
+                        stack.append(i)
+                elif len(stack) > 0:
+                    var o = stack.pop()
+                    partner[o] = i
+                    partner[i] = o
+
+        # == Each pair or single face but the one with h0 to a new edge
+        for i in range(k):
+            if partner[i] >= 0 and partner[i] < i:
+                continue
+            var first = pages[i]
+            var second = pages[partner[i]] if partner[i] >= 0 else first
+            if first == h0.index() or second == h0.index():
+                continue
+            if self.n_edges() + 1 > _MAX_INDEX:
+                raise Error("SurfaceMesh: too large for MESH_INDEX")
+            var new_e = self.n_edges()
+            self._e_halfedge.append(_Index(first))
+            self._remove_from_sibling_list(first)
+            self._he_edge[first] = _Index(new_e)
+            self._he_sibling[first] = _Index(first)
+            if second != first:
+                self._remove_from_sibling_list(second)
+                self._he_edge[second] = _Index(new_e)
+                self._he_sibling[first] = _Index(second)
+                self._he_sibling[second] = _Index(first)
 
     def separate_unoriented_edges(mut self) raises -> Int:
         """Cuts every edge of two faces that disagree on their orientation
@@ -2716,6 +2894,53 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                     h = Int(self._he_next[h])
                     if h == first:
                         break
+
+    def orient_faces_by_majority(mut self):
+        """Orients the faces as `greedily_orient_faces()` does, then inverts
+        every sheet (faces connected across edges of two faces) in which
+        more faces were inverted than kept (not in geometry-central).
+
+        A sheet then keeps the orientation most of its faces had, whatever
+        the order of the faces (its first face's in a tie). Edges of more
+        than two faces are not crossed, so each sheet meeting at one keeps
+        its own orientation (`separate_nonmanifold_edges(positions)` pairs
+        them by it).
+        """
+        var n_f = self.n_faces()
+        var before = List[Bool](capacity=n_f)
+        for f in range(n_f):
+            before.append(self._he_orient[Int(self._f_halfedge[f])])
+        self.greedily_orient_faces()
+        var processed = List[Bool](length=n_f, fill=False)
+        var sheet = List[Int]()
+        for f in range(n_f):
+            if processed[f]:
+                continue
+            sheet.clear()
+            sheet.append(f)
+            processed[f] = True
+            var inverted = 0
+            var i = 0
+            while i < len(sheet):
+                var cur = sheet[i]
+                i += 1
+                var first = Int(self._f_halfedge[cur])
+                if self._he_orient[first] != before[cur]:
+                    inverted += 1
+                var h = first
+                while True:
+                    var t = Int(self._he_sibling[h])
+                    if t != h and Int(self._he_sibling[t]) == h:
+                        var fo = Int(self._he_face[t])
+                        if not processed[fo]:
+                            processed[fo] = True
+                            sheet.append(fo)
+                    h = Int(self._he_next[h])
+                    if h == first:
+                        break
+            if 2 * inverted > len(sheet):
+                for g in sheet:
+                    self.invert_orientation(self._face_at(g))
 
     # --- Validation ---
 

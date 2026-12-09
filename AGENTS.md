@@ -325,7 +325,10 @@ Record each decision here, with its reason, when it is made.
   `separate_nonmanifold_vertices`, `to_manifold_mesh`; and, not in
   geometry-central, `separate_unoriented_edges`, which cuts the edges
   where no orientation agrees, so a repair always yields an oriented
-  mesh: with it the Stanford VRIP scans and gmsh meshes that failed to
+  mesh, and, in `SurfaceMeshWithPositions.repair()`, orientation by
+  majority per sheet first and faces paired by angle around a
+  non-manifold edge, so the result does not depend on face order and a
+  repaired mesh written as a face list reads back the same: with it the Stanford VRIP scans and gmsh meshes that failed to
   load do, in 0.1 to 0.24 s for 90,000 to 290,000 faces, 4 to 6 times
   reading the file). Making the
   geometries generic over both would touch every struct holding a
@@ -1109,7 +1112,13 @@ Record each decision here, with its reason, when it is made.
   rejected and then cut open into a disk, a repeated face cut apart
   from its copy, positions and texture coordinates carried through a repair,
   `MeshData` synced onto new vertices, and an OBJ with every defect read
-  with `repair=True`.
+  with `repair=True`. The pairing by angle (`repair()`; geometry-central
+  has none): touching cubes and prisms pulled apart, touching cavities
+  joined, crossing planes into two L-shaped sheets, the same gluing from
+  shuffled faces with a minority inverted, and a repaired mesh written
+  with `RepeatedEdges.KEEP` reading back glued the same
+  (`tests/test_meshio.mojo`; before, 16 to 21% of shuffled inputs did
+  not).
 - Mesh file reference data (`tests/data/meshio/`) is hashes of what
   geometry-central read (faces, coordinate bit patterns, texture
   coordinates), so the port must read the same doubles. The test files

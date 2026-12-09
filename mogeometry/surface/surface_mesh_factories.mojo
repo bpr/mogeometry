@@ -122,12 +122,19 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         self.param = param^
 
     def repair(mut self) raises:
-        """Makes the mesh manifold and oriented: splits the edges with more
-        than two faces (`separate_nonmanifold_edges()`), orients the faces
-        (`greedily_orient_faces()`), cuts the edges where they still
-        disagree (`separate_unoriented_edges()`), and splits the vertices
-        joining several fans (`separate_nonmanifold_vertices()`).
+        """Makes the mesh manifold and oriented: orients each sheet of faces
+        (`orient_faces_by_majority()`), splits the edges with more than two
+        faces, pairing them in their order around the edge
+        (`separate_nonmanifold_edges(positions)`), cuts the edges where the
+        faces still disagree (`separate_unoriented_edges()`), and splits the
+        vertices joining several fans (`separate_nonmanifold_vertices()`).
 
+        The result's connectivity does not depend on the order of the faces
+        (but for faces at exactly the same angle around an edge, and which
+        orientation a sheet with as many faces each way keeps), only its
+        numbering; and a repaired mesh written as a face list reads back,
+        repaired, glued the same way. Two closed surfaces touching along an
+        edge come apart there (see `separate_nonmanifold_edges(positions)`).
         A new vertex gets its original's position, and texture coordinates
         stay with their corners (rotated with a face that is inverted). A
         non-orientable surface (a Mobius band) is cut open where its
@@ -137,8 +144,6 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         Raises:
             Error: If the mesh would outgrow `MESH_INDEX`.
         """
-        self.mesh.separate_nonmanifold_edges()
-
         # == Orient, then move each inverted face's texture coordinates
         # with its vertices: halfedge h now leaves the vertex its
         # predecessor in the face (its old successor) left
@@ -146,7 +151,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         var orient_before = List[Bool](capacity=n_h)
         for h in self.mesh.halfedges():
             orient_before.append(self.mesh.orientation(h))
-        self.mesh.greedily_orient_faces()
+        self.mesh.orient_faces_by_majority()
         var param = CornerData[Vector2](copy=self.param)
         for f in self.mesh.faces():
             var h0 = self.mesh.halfedge(f)
@@ -157,6 +162,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
                 param[self.mesh.corner(h)] = self.param[self.mesh.corner(p)]
         self.param = param^
 
+        self.mesh.separate_nonmanifold_edges(self.positions)
         _ = self.mesh.separate_unoriented_edges()
         var parents = self.mesh.separate_nonmanifold_vertices()
         self.positions.sync(self.mesh)

@@ -9,6 +9,7 @@
 # and reading a defective file with `repair=True`.
 
 from std.collections import Dict
+from std.math import cos, pi, sin, sqrt
 from std.testing import (
     TestSuite,
     assert_equal,
@@ -25,11 +26,13 @@ from mogeometry import (
     Halfedge,
     ManifoldSurfaceMesh,
     MeshFileType,
+    Quantity,
     SurfaceMesh,
     Vector2,
     Vector3,
     Vertex,
     VertexData,
+    VertexPositionGeometry,
     make_parameterized_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
     read_surface_mesh,
@@ -769,6 +772,334 @@ def test_read_with_repair() raises:
         if p.x == 0.0 and p.y == 0.0 and p.z == 0.0:
             seen_origin += 1
     assert_equal(seen_origin, 2)
+
+
+# ===----------------------------------------------------------------------=== #
+# Pairing faces by angle around an edge
+# ===----------------------------------------------------------------------=== #
+
+
+struct _Soup(Copyable, Movable):
+    var faces: List[List[Int]]
+    var positions: List[Vector3]
+
+    def __init__(out self):
+        self.faces = List[List[Int]]()
+        self.positions = List[Vector3]()
+
+    def add_cube(
+        mut self, offset: Vector3, shared: Dict[Int, Int], inward: Bool
+    ):
+        """Adds a unit cube at `offset` (outward unless `inward`), its corner
+        `x + 2y + 4z` the vertex `shared[i]` if given."""
+        var idx = List[Int]()
+        for i in range(8):
+            var s = shared.get(i)
+            if s:
+                idx.append(s.value())
+            else:
+                idx.append(len(self.positions))
+                self.positions.append(
+                    offset
+                    + Vector3(
+                        Float64(i & 1), Float64((i >> 1) & 1), Float64(i >> 2)
+                    )
+                )
+        var quads: List[List[Int]] = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ]
+        for q in quads:
+            var t1: List[Int] = [idx[q[0]], idx[q[1]], idx[q[2]]]
+            var t2: List[Int] = [idx[q[0]], idx[q[2]], idx[q[3]]]
+            if inward:
+                t1.reverse()
+                t2.reverse()
+            self.faces.append(t1^)
+            self.faces.append(t2^)
+
+    def repaired(self) raises -> VertexPositionGeometry:
+        var soup = make_parameterized_surface_mesh_and_geometry(
+            self.faces, self.positions, List[List[Vector2]]()
+        )
+        soup.repair()
+        return soup.to_manifold_geometry()
+
+
+def _cubes_at_an_edge(n: Int, inward: Bool) -> _Soup:
+    """Returns `n` (2 or 3) unit cubes sharing the edge (1, 1, 0) --
+    (1, 1, 1), vertices 3 and 7: the first at the origin, the second
+    diagonally across the edge, the third beside the first."""
+    var out = _Soup()
+    out.add_cube(Vector3(0, 0, 0), Dict[Int, Int](), inward)
+    var across = Dict[Int, Int]()
+    across[0] = 3
+    across[4] = 7
+    out.add_cube(Vector3(1, 1, 0), across^, inward)
+    if n > 2:
+        var beside = Dict[Int, Int]()
+        beside[1] = 3
+        beside[5] = 7
+        out.add_cube(Vector3(0, 1, 0), beside^, inward)
+    return out^
+
+
+def _prisms_at_an_edge(n: Int, inward: Bool) -> _Soup:
+    """Returns `n` triangular prisms around the edge (0, 0, 0) --
+    (0, 0, 1), vertices 0 and 1, each filling 60 degrees of the circle,
+    `360 / n` degrees apart, triangulated (outward unless `inward`)."""
+    var out = _Soup()
+    out.positions = [Vector3(0, 0, 0), Vector3(0, 0, 1)]
+    for k in range(n):
+        var alpha = 2.0 * pi * Float64(k) / Float64(n)
+        var beta = alpha + pi / 3.0
+        var a = len(out.positions)
+        out.positions.append(Vector3(cos(alpha), sin(alpha), 0.0))
+        out.positions.append(Vector3(cos(alpha), sin(alpha), 1.0))
+        out.positions.append(Vector3(cos(beta), sin(beta), 0.0))
+        out.positions.append(Vector3(cos(beta), sin(beta), 1.0))
+        var a0 = a
+        var a1 = a + 1
+        var b0 = a + 2
+        var b1 = a + 3
+        var tris: List[List[Int]] = [
+            [0, b0, a0],
+            [1, a1, b1],
+            [0, a0, a1],
+            [0, a1, 1],
+            [0, 1, b1],
+            [0, b1, b0],
+            [a0, b0, b1],
+            [a0, b1, a1],
+        ]
+        for ref t in tris:
+            if inward:
+                t.reverse()
+            out.faces.append(t.copy())
+    return out^
+
+
+def _crossing_planes() -> _Soup:
+    """Returns two squares crossing along the edge (0, 0, 0) -- (0, 0, 1),
+    vertices 0 and 1, each oriented consistently."""
+    var out = _Soup()
+    out.positions = [
+        Vector3(0, 0, 0),
+        Vector3(0, 0, 1),
+        Vector3(-1, 0, 0),
+        Vector3(-1, 0, 1),
+        Vector3(1, 0, 0),
+        Vector3(1, 0, 1),
+        Vector3(0, -1, 0),
+        Vector3(0, -1, 1),
+        Vector3(0, 1, 0),
+        Vector3(0, 1, 1),
+    ]
+    # in the plane y = 0, then in x = 0
+    out.faces = [
+        [2, 0, 1],
+        [2, 1, 3],
+        [0, 4, 5],
+        [0, 5, 1],
+        [6, 0, 1],
+        [6, 1, 7],
+        [0, 8, 9],
+        [0, 9, 1],
+    ]
+    return out^
+
+
+def _double_edges(m: ManifoldSurfaceMesh) -> Int:
+    var seen = Dict[Int, Bool]()
+    var n = 0
+    for e in m.edges():
+        var h = m.halfedge(e)
+        var a = m.vertex(h).index()
+        var b = m.tip_vertex(h).index()
+        var key = min(a, b) * m.n_vertices() + max(a, b)
+        if key in seen:
+            n += 1
+        seen[key] = True
+    return n
+
+
+def _point(p: Vector3) -> String:
+    return String(p.x, ",", p.y, ",", p.z)
+
+
+def _gluing(geom: VertexPositionGeometry, original: List[Int]) -> List[String]:
+    """Returns the repaired mesh's gluing, independent of its numbering: for
+    each halfedge, its face's input index (`original[f]`), its ends'
+    positions, and the input index of the face across it (or -1)."""
+    ref m = geom.mesh()
+    ref pos = geom.vertex_positions()
+    var out = List[String]()
+    for h in m.halfedges():
+        if not m.is_interior(h):
+            continue
+        var t = m.twin(h)
+        var across = original[m.face(t).index()] if m.is_interior(t) else -1
+        out.append(
+            String(
+                original[m.face(h).index()],
+                " ",
+                _point(pos[m.vertex(h)]),
+                " ",
+                _point(pos[m.tip_vertex(h)]),
+                " ",
+                across,
+            )
+        )
+    sort(out)
+    return out^
+
+
+def test_repair_pulls_touching_solids_apart() raises:
+    # closed surfaces touching along an edge come apart
+    var geom = _cubes_at_an_edge(2, inward=False).repaired()
+    ref m = geom.mesh()
+    assert_equal(m.n_connected_components(), 2)
+    assert_equal(m.n_vertices(), 16)
+    assert_equal(m.n_boundary_loops(), 0)
+    assert_equal(_double_edges(m), 0)
+    assert_equal(m.euler_characteristic(), 4)
+    for n in [3, 4]:
+        var prisms = _prisms_at_an_edge(n, inward=False).repaired()
+        ref p = prisms.mesh()
+        assert_equal(p.n_connected_components(), n)
+        assert_equal(p.n_vertices(), 6 * n)
+        assert_equal(_double_edges(p), 0)
+        assert_equal(p.euler_characteristic(), 2 * n)
+
+
+def test_repair_joins_touching_cavities_of_prisms() raises:
+    # n cavities around an edge are joined into one surface, which passes
+    # the edge n times
+    for n in [3, 4]:
+        var soup = _prisms_at_an_edge(n, inward=True)
+        var geom = soup.repaired()
+        ref m = geom.mesh()
+        assert_equal(m.n_connected_components(), 1)
+        assert_equal(m.n_vertices(), 2 + 4 * n)
+        assert_equal(_double_edges(m), n - 1)
+        assert_equal(m.get_face_vertex_list(), soup.faces)
+
+
+def test_repair_joins_touching_cavities() raises:
+    # two cavities touching along an edge are joined into one surface, with
+    # two edges between the edge's ends
+    var geom = _cubes_at_an_edge(2, inward=True).repaired()
+    ref m = geom.mesh()
+    assert_equal(m.n_connected_components(), 1)
+    assert_equal(m.n_vertices(), 14)
+    assert_equal(_double_edges(m), 1)
+    assert_equal(m.euler_characteristic(), 2)
+    # every face kept its orientation (inward)
+    var soup = _cubes_at_an_edge(2, inward=True)
+    assert_equal(m.get_face_vertex_list(), soup.faces)
+
+
+def test_repair_crossing_planes() raises:
+    # each face is glued to the perpendicular one it faces away from: two
+    # L-shaped sheets, apart
+    var soup = _crossing_planes()
+    var geom = soup.repaired()
+    geom.require[Quantity.FACE_NORMALS]()
+    ref m = geom.mesh()
+    assert_equal(m.n_connected_components(), 2)
+    assert_equal(m.n_vertices(), 12)
+    assert_equal(m.get_face_vertex_list()[0:2], soup.faces[0:2])
+    for e in m.edges():
+        if m.is_boundary(e):
+            continue
+        var h = m.halfedge(e)
+        var a = geom.vertex_positions()[m.vertex(h)]
+        var b = geom.vertex_positions()[m.tip_vertex(h)]
+        if a.x != 0.0 or a.y != 0.0 or b.x != 0.0 or b.y != 0.0:
+            continue
+        # on the crossing: two perpendicular faces, around the quadrant
+        # x < 0 < y (their normals point out of it) or x > 0 > y (into it)
+        var f = m.face(h)
+        var g = m.face(m.twin(h))
+        assert_equal(geom.face_normals()[f].dot(geom.face_normals()[g]), 0.0)
+        var cf = geom.vertex_positions()[m.tip_vertex(m.next(h))]
+        var cg = geom.vertex_positions()[m.tip_vertex(m.next(m.twin(h)))]
+        var corner = cf + cg
+        assert_equal(corner.x + corner.y, 0.0)
+        assert_equal(abs(corner.x), 1.0)
+        var into = geom.face_normals()[f].dot(cg) > 0.0
+        assert_equal(into, corner.x > 0.0)
+
+
+def test_repair_book_by_angle() raises:
+    # three pages at 0, 120, and 240 degrees around edge 0 -- 1: the two
+    # facing away from each other (1 and 2, around 180 degrees) stay glued
+    var faces: List[List[Int]] = [[0, 1, 2], [1, 0, 3], [0, 1, 4]]
+    var s = sqrt(3.0) / 2.0
+    var positions: List[Vector3] = [
+        Vector3(0, 0, 0),
+        Vector3(0, 0, 1),
+        Vector3(1, 0, 0),
+        Vector3(-0.5, s, 0),
+        Vector3(-0.5, -s, 0),
+    ]
+    var soup = make_parameterized_surface_mesh_and_geometry(
+        faces, positions, List[List[Vector2]]()
+    )
+    soup.repair()
+    var geom = soup.to_manifold_geometry()
+    ref m = geom.mesh()
+    assert_equal(m.n_connected_components(), 2)
+    assert_equal(m.n_vertices(), 7)
+    for h in m.adjacent_halfedges(m.face(0)):
+        assert_false(m.is_interior(m.twin(h)))
+    var glued = 0
+    for h in m.adjacent_halfedges(m.face(1)):
+        var t = m.twin(h)
+        if m.is_interior(t) and m.face(t).index() == 2:
+            glued += 1
+    assert_equal(glued, 1)
+
+
+def test_repair_is_independent_of_face_order() raises:
+    # shuffled faces give the same gluing and orientations; a minority of
+    # faces inverted in each sheet is turned back (not in the crossing
+    # planes, whose half squares are sheets of two faces: a tie)
+    var soups = List[_Soup]()
+    soups.append(_cubes_at_an_edge(2, inward=False))
+    soups.append(_cubes_at_an_edge(2, inward=True))
+    soups.append(_prisms_at_an_edge(3, inward=False))
+    soups.append(_prisms_at_an_edge(4, inward=True))
+    soups.append(_crossing_planes())
+    var mixed = _cubes_at_an_edge(2, inward=False)
+    for i in range(12, 24):
+        mixed.faces[i].reverse()
+    soups.append(mixed^)
+    var seed: UInt64 = 12345
+    for ref soup in soups:
+        var identity = List[Int]()
+        for i in range(len(soup.faces)):
+            identity.append(i)
+        var want = _gluing(soup.repaired(), identity)
+        for trial in range(20):
+            var order = identity.copy()
+            for i in range(len(order) - 1, 0, -1):
+                seed = seed * 6364136223846793005 + 1442695040888963407
+                var j = Int((seed >> 33) % UInt64(i + 1))
+                order.swap_elements(i, j)
+            var shuffled = _Soup()
+            shuffled.positions = soup.positions.copy()
+            for i in range(len(order)):
+                var face = soup.faces[order[i]].copy()
+                # every fifth face of the input inverted (a minority)
+                if order[i] % 5 == 2 and len(soup.faces) > 8:
+                    face.reverse()
+                shuffled.faces.append(face^)
+            assert_equal(_gluing(shuffled.repaired(), order), want)
 
 
 def test_errors() raises:

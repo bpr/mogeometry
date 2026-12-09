@@ -826,9 +826,10 @@ def _cube(
 
 
 def _cubes_sharing_an_edge(triangles: Bool) raises -> VertexPositionGeometry:
-    """Returns two unit cubes sharing the edge (1, 1, 0) -- (1, 1, 1)
-    (vertices 3 and 7), repaired: the repair glues each cube's faces at the
-    edge to the other's, so one surface has two edges between 3 and 7."""
+    """Returns two cube-shaped cavities (faces inward) sharing the edge
+    (1, 1, 0) -- (1, 1, 1) (vertices 3 and 7), repaired: the repair joins
+    them there (two solid cubes it would pull apart), so one surface has two
+    edges between 3 and 7."""
     var faces = List[List[Int]]()
     var positions = List[Vector3]()
     _cube(faces, positions, Vector3(0, 0, 0), Dict[Int, Int](), triangles)
@@ -836,6 +837,8 @@ def _cubes_sharing_an_edge(triangles: Bool) raises -> VertexPositionGeometry:
     shared[0] = 3
     shared[4] = 7
     _cube(faces, positions, Vector3(1, 1, 0), shared, triangles)
+    for i in range(len(faces)):
+        faces[i].reverse()
     var soup = make_parameterized_surface_mesh_and_geometry(
         faces, positions, List[List[Vector2]]()
     )
@@ -971,6 +974,49 @@ def test_write_repeated_edges_split_polygons() raises:
             pentagons += 1
     assert_equal(pentagons, 2)
     assert_equal(_area(back), _area(geom))
+
+
+def test_repaired_mesh_reads_back_repaired() raises:
+    """A repaired mesh written as it is (two edges between vertices 3 and
+    7 in the cavities) reads back with `repair=True` glued the same way,
+    whatever the input's face order and orientations: the repair pairs the
+    faces at an edge by angle."""
+    make_tmp()
+    var out = String(TMP, "/repaired.obj")
+    var seed: UInt64 = 2026
+    for inward in [False, True]:
+        for _ in range(20):
+            var faces = List[List[Int]]()
+            var positions = List[Vector3]()
+            _cube(faces, positions, Vector3(0, 0, 0), Dict[Int, Int](), True)
+            var shared = Dict[Int, Int]()
+            shared[0] = 3
+            shared[4] = 7
+            _cube(faces, positions, Vector3(1, 1, 0), shared, True)
+            for i in range(len(faces) - 1, 0, -1):
+                seed = seed * 6364136223846793005 + 1442695040888963407
+                var j = Int((seed >> 33) % UInt64(i + 1))
+                faces.swap_elements(i, j)
+            for i in range(len(faces)):
+                seed = seed * 6364136223846793005 + 1442695040888963407
+                if inward != ((seed >> 40) & 7 == 0):
+                    faces[i].reverse()
+            var soup = make_parameterized_surface_mesh_and_geometry(
+                faces, positions, List[List[Vector2]]()
+            )
+            soup.repair()
+            var geom = soup.to_manifold_geometry()
+            write_surface_mesh(geom, out)
+            var back = read_manifold_surface_mesh(out, repair=True)
+            ref m = geom.mesh()
+            ref b = back.mesh()
+            assert_equal(b.get_face_vertex_list(), m.get_face_vertex_list())
+            for h in m.halfedges():
+                var t = m.twin(h)
+                var u = b.twin(b.halfedge(h.index()))
+                assert_equal(b.is_interior(u), m.is_interior(t))
+                if m.is_interior(t):
+                    assert_equal(b.face(u).index(), m.face(t).index())
 
 
 def test_write_without_repeated_edges_split() raises:

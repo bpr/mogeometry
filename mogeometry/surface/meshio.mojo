@@ -36,10 +36,11 @@ which owns the mesh, not the mesh and the geometry; the writers take the
 geometry. The general readers return a `SurfaceMeshWithPositions`, and
 `repair` is not in geometry-central. A face list names an edge only by its
 two vertices, so a mesh with two edges between the same vertices (which a
-repair can leave, where it glued the faces at a non-manifold edge across
-two sheets) is written with `RepeatedEdges.SPLIT` to read back as the same
-surface; geometry-central writes the faces as they are, the default here
-too. Not ported: the legacy `load_mesh`
+repair can leave, where it joins two sheets at a non-manifold edge) reads
+back as the same surface only with `repair=True` (which pairs the faces
+there by angle again), or written with `RepeatedEdges.SPLIT`, without;
+geometry-central writes the faces as they are, the default here too. Not
+ported: the legacy `load_mesh`
 and `WavefrontOBJ`, and the Polyscope helpers.
 
 Examples:
@@ -85,12 +86,15 @@ struct RepeatedEdges(Equatable, ImplicitlyCopyable, Writable):
     vertices.
 
     A face list names an edge by its two vertices, so it cannot say which
-    faces such edges glue: a manifold reader rejects the file, and
-    `repair=True` reads it but may glue the faces otherwise (two closed
-    surfaces sharing an edge, joined into one by a repair, can come back as
-    two). A `ManifoldSurfaceMesh` built from a twin list
+    faces such edges glue: a manifold reader rejects the file. A
+    `ManifoldSurfaceMesh` built from a twin list
     (`SurfaceMesh.to_manifold_mesh()`, the readers' `repair=True`) can have
-    such edges.
+    such edges: a repair joins two cavities touching along an edge into one
+    surface that passes the edge twice. Such a mesh, written as it is,
+    reads back with `repair=True` glued the same way, since the repair pairs
+    the faces at an edge by their positions and orientations
+    (`SurfaceMesh.separate_nonmanifold_edges(positions)`); another program
+    may read it otherwise.
     """
 
     # ===------------------------------------------------------------------=== #
@@ -101,8 +105,8 @@ struct RepeatedEdges(Equatable, ImplicitlyCopyable, Writable):
     """Writes the faces as they are (as geometry-central does)."""
     comptime SPLIT = RepeatedEdges(1)
     """Splits every edge but the first (by index) between two vertices at
-    its midpoint, so the file reads back, without repair, as the same
-    surface: a triangle with one split side becomes two triangles (the
+    its midpoint, so the file reads back, without repair (and in any
+    program), as the same surface: a triangle with one split side becomes two triangles (the
     second written after every face), any other face takes the new vertex
     as a corner. New vertices are written after the mesh's; texture
     coordinates at a new corner are the mean of its side's two ends'."""
@@ -331,8 +335,9 @@ def write_surface_mesh(
     geometry-central).
 
     Numbers are written so that they read back exactly. A mesh with two
-    edges between the same vertices reads back as the same surface only if
-    written with `RepeatedEdges.SPLIT` (see `RepeatedEdges`).
+    edges between the same vertices reads back as the same surface with
+    `repair=True`, or without if written with `RepeatedEdges.SPLIT` (see
+    `RepeatedEdges`).
 
     Args:
         geometry: The mesh with its positions.
@@ -358,8 +363,8 @@ def write_surface_mesh(
     its corners to a file (OBJ only, as in geometry-central).
 
     A mesh with two edges between the same vertices reads back as the same
-    surface only if written with `RepeatedEdges.SPLIT` (see
-    `RepeatedEdges`).
+    surface with `repair=True`, or without if written with
+    `RepeatedEdges.SPLIT` (see `RepeatedEdges`).
 
     Args:
         geometry: The mesh with its positions.

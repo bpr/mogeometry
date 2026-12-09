@@ -60,14 +60,19 @@ library is about 40,000 lines of C++.
    (`RepeatedEdges.KEEP`, what other tools read), and
    `RepeatedEdges.SPLIT` splits all but one such edge at its midpoint, so
    the file reads back without repair as the same surface. Reading a
-   `KEEP` file with `repair=True` is not reliable: on two cubes sharing an
+   `KEEP` file with `repair=True` was not reliable: on two cubes sharing an
    edge, repaired, written, and read back, 16 to 21% of shuffled and
    flipped input face orders came back glued otherwise (two cubes instead
-   of one surface), since the repair pairs faces by sibling order and
-   orientation, not geometry. *Open:* pairing the faces at an edge in
-   angular order when positions are known
-   (`SurfaceMeshWithPositions.repair()`), which would make the repair
-   independent of face order.
+   of one surface), since the repair paired faces by sibling order and
+   orientation, not geometry. So (2026-12-07) `repair()` now orients each
+   sheet by majority first and pairs the faces at a non-manifold edge by
+   angle (`separate_nonmanifold_edges(positions)`: like parentheses around
+   the edge, keeping glued two faces whose normals point away from each
+   other), which pulls touching solids apart and joins touching cavities;
+   the circle's sense is from the edge's lexicographically smaller end,
+   ties broken by face index, so all 300 shuffled and flipped inputs read
+   back glued the same. The scans' count of repeated edges (about 1 in
+   200, below) was measured with the old pairing.
    *Deferred:* `MeshData` arithmetic operators, `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
