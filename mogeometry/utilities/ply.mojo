@@ -31,7 +31,11 @@ print(len(ply.positions), len(ply.faces))  # the vertex and face counts
 ```
 """
 
-from mogeometry.utilities.scan import ByteReader
+from std.math import isfinite
+from std.memory import bitcast
+from std.sys import size_of
+
+from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.vector3 import Vector3
 
 
@@ -106,6 +110,958 @@ def read_ply(
     if not have_faces and require_faces:
         raise r.err("no face element")
     return out^
+
+
+# ===----------------------------------------------------------------------=== #
+# PLY data: every element and property (happly's PLYData)
+# ===----------------------------------------------------------------------=== #
+
+
+struct PlyFormat(Equatable, ImplicitlyCopyable, Writable):
+    """Names the encoding of a PLY file's data."""
+
+    # ===------------------------------------------------------------------=== #
+    # Aliases
+    # ===------------------------------------------------------------------=== #
+
+    comptime ASCII = PlyFormat(0)
+    """Text, one element per line."""
+    comptime BINARY = PlyFormat(1)
+    """Binary, little-endian (`binary_little_endian`)."""
+    comptime BINARY_BIG_ENDIAN = PlyFormat(2)
+    """Binary, big-endian (`binary_big_endian`)."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _code: UInt8
+    """The format's code: 0, 1, or 2."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(out self, code: UInt8):
+        """Makes a format from its code; use the named members instead.
+
+        Args:
+            code: 0, 1, or 2.
+        """
+        self._code = code
+
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
+    def __eq__(self, other: Self) -> Bool:
+        """Returns whether two formats are the same.
+
+        Args:
+            other: The other format.
+
+        Returns:
+            True if they are equal.
+        """
+        return self._code == other._code
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
+
+    def write_to(self, mut writer: Some[Writer]):
+        """Writes the format's name in a PLY header.
+
+        Args:
+            writer: The writer.
+        """
+        if self._code == 0:
+            writer.write("ascii")
+        elif self._code == 1:
+            writer.write("binary_little_endian")
+        else:
+            writer.write("binary_big_endian")
+
+
+struct PlyProperty(Copyable, Movable):
+    """Holds one property of a PLY element: a value, or a list of values,
+    for each element.
+
+    Values of every type are held as `Float64`, which represents each of
+    PLY's types exactly; `type` keeps the declared one.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var name: String
+    """The property's name."""
+    var type: Int
+    """The values' type, as a code (see `type_name`)."""
+    var is_list: Bool
+    """Whether each element has a list of values."""
+    var values: List[Float64]
+    """The values; for a list property, all lists one after another."""
+    var starts: List[Int]
+    """For a list property, where each element's list starts in `values`,
+    then the end (one more entry than elements); empty otherwise."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(out self, name: String, type: Int, is_list: Bool):
+        """Creates a property with no values yet.
+
+        Args:
+            name: The property's name.
+            type: The values' type code.
+            is_list: Whether each element has a list of values.
+        """
+        self.name = name
+        self.type = type
+        self.is_list = is_list
+        self.values = List[Float64]()
+        self.starts = List[Int]()
+        if is_list:
+            self.starts.append(0)
+
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def type_name(self) -> String:
+        """Returns the name of the values' type, as a header writes it
+        (`char`, `uchar`, `short`, `ushort`, `int`, `uint`, `float`,
+        `double`).
+
+        Returns:
+            The name.
+        """
+        return _type_name(self.type)
+
+    def size(self) -> Int:
+        """Returns the number of elements the property has values for.
+
+        Returns:
+            The count.
+        """
+        return len(self.starts) - 1 if self.is_list else len(self.values)
+
+
+struct PlyElement(Copyable, Movable):
+    """Holds an element of a PLY file (`vertex`, `face`, ...): how many
+    there are and their properties."""
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var name: String
+    """The element's name."""
+    var count: Int
+    """How many of the element there are."""
+    var properties: List[PlyProperty]
+    """The properties, in the file's order."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(out self, name: String, count: Int):
+        """Creates an element with no properties.
+
+        Args:
+            name: The element's name.
+            count: How many of the element there are.
+        """
+        self.name = name
+        self.count = count
+        self.properties = List[PlyProperty]()
+
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def has_property(self, name: String) -> Bool:
+        """Returns whether the element has a property.
+
+        Args:
+            name: The property's name.
+
+        Returns:
+            True if it has one by that name.
+        """
+        for ref p in self.properties:
+            if p.name == name:
+                return True
+        return False
+
+    def property_names(self) -> List[String]:
+        """Returns the names of the properties, in order.
+
+        Returns:
+            The names.
+        """
+        var out = List[String]()
+        for ref p in self.properties:
+            out.append(p.name)
+        return out^
+
+    def property(
+        ref self, name: String
+    ) raises -> ref[self.properties] PlyProperty:
+        """Returns a property.
+
+        Args:
+            name: The property's name.
+
+        Returns:
+            A reference to it.
+
+        Raises:
+            Error: If the element has no property by that name.
+        """
+        for i in range(len(self.properties)):
+            if self.properties[i].name == name:
+                return self.properties.unsafe_ptr()[unsafe_offset=i]
+        raise Error(
+            String("PLY: element ", self.name, " has no property ", name)
+        )
+
+    def add_property[
+        dtype: DType
+    ](mut self, name: String, values: List[Scalar[dtype]]) raises:
+        """Adds a property, replacing any of the same name.
+
+        A 64-bit integer type (or `Int`) is written as `int` or `uint`
+        (PLY has no 64-bit integers), so its values must fit in 32 bits.
+
+        Parameters:
+            dtype: The values' type: an integer type or `float32` or
+                `float64`.
+
+        Args:
+            name: The property's name.
+            values: One value for each element.
+
+        Raises:
+            Error: If there is not one value per element, or a 64-bit value
+                does not fit in 32 bits.
+        """
+        comptime code = _write_type[dtype]()
+        if len(values) != self.count:
+            raise Error(
+                String(
+                    "PLY: property ",
+                    name,
+                    " has ",
+                    len(values),
+                    " values for ",
+                    self.count,
+                    " elements of ",
+                    self.name,
+                )
+            )
+        var prop = PlyProperty(name, code, False)
+        prop.values.reserve(len(values))
+        for v in values:
+            prop.values.append(_stored[dtype](v, name))
+        self._replace(prop^)
+
+    def add_list_property[
+        dtype: DType
+    ](mut self, name: String, values: List[List[Scalar[dtype]]]) raises:
+        """Adds a list property, replacing any of the same name.
+
+        Parameters:
+            dtype: The values' type, as for `add_property`.
+
+        Args:
+            name: The property's name.
+            values: One list for each element.
+
+        Raises:
+            Error: If there is not one list per element, or a 64-bit value
+                does not fit in 32 bits.
+        """
+        comptime code = _write_type[dtype]()
+        if len(values) != self.count:
+            raise Error(
+                String(
+                    "PLY: list property ",
+                    name,
+                    " has ",
+                    len(values),
+                    " lists for ",
+                    self.count,
+                    " elements of ",
+                    self.name,
+                )
+            )
+        var prop = PlyProperty(name, code, True)
+        for ref l in values:
+            for v in l:
+                prop.values.append(_stored[dtype](v, name))
+            prop.starts.append(len(prop.values))
+        self._replace(prop^)
+
+    def get_property[
+        dtype: DType
+    ](self, name: String) raises -> List[Scalar[dtype]]:
+        """Returns a property's values as a type that holds them exactly.
+
+        As in happly, the property's type must be of the same kind as
+        `dtype` (signed integers, unsigned integers, or floating point) and
+        no wider: `float64` takes `float` and `double`, `int32` takes
+        `char`, `short`, and `int`. 64-bit types (and `Int`) take the
+        32-bit ones and narrower.
+
+        Parameters:
+            dtype: The type wanted.
+
+        Args:
+            name: The property's name.
+
+        Returns:
+            One value for each element.
+
+        Raises:
+            Error: If there is no such scalar property, or its type is
+                not one `dtype` holds.
+        """
+        ref prop = self.property(name)
+        if prop.is_list:
+            raise Error(String("PLY: property ", name, " is a list property"))
+        _require_type[dtype](prop, False)
+        var out = List[Scalar[dtype]](capacity=len(prop.values))
+        for v in prop.values:
+            out.append(_converted[dtype](v))
+        return out^
+
+    def get_list_property[
+        dtype: DType
+    ](self, name: String) raises -> List[List[Scalar[dtype]]]:
+        """Returns a list property's values as a type that holds them
+        exactly (the types `get_property` accepts).
+
+        Parameters:
+            dtype: The type wanted.
+
+        Args:
+            name: The property's name.
+
+        Returns:
+            One list for each element.
+
+        Raises:
+            Error: If there is no such list property, or its type is not
+                one `dtype` holds.
+        """
+        ref prop = self.property(name)
+        _require_list(prop)
+        _require_type[dtype](prop, False)
+        return _lists[dtype](prop)
+
+    def get_list_property_any_sign[
+        dtype: DType
+    ](self, name: String) raises -> List[List[Scalar[dtype]]]:
+        """Returns a list property's values, accepting integers of either
+        sign (no wider than `dtype`), converted as C does (`uint` 2^32 - 1
+        becomes `int32` -1). For indices, which files store either way.
+
+        Parameters:
+            dtype: An integer type.
+
+        Args:
+            name: The property's name.
+
+        Returns:
+            One list for each element.
+
+        Raises:
+            Error: If there is no such list property, or its type is not
+                one `dtype` holds, of either sign.
+        """
+        ref prop = self.property(name)
+        _require_list(prop)
+        _require_type[dtype](prop, True)
+        return _lists[dtype](prop)
+
+    def _replace(mut self, var prop: PlyProperty):
+        """Adds a property, removing any of the same name first."""
+        var kept = List[PlyProperty]()
+        for ref p in self.properties:
+            if p.name != prop.name:
+                kept.append(p.copy())
+        kept.append(prop^)
+        self.properties = kept^
+
+
+struct PlyData(Copyable, Movable):
+    """Holds a PLY file: its elements and their properties, and its
+    comments (happly's `PLYData`).
+
+    Read a file with `PlyData.read(path)` (or `PlyData(bytes)`); build one
+    with `add_element` and the elements' `add_property`; write it with
+    `write(path, format)` or `to_bytes(format)`.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var elements: List[PlyElement]
+    """The elements, in the file's order."""
+    var comments: List[String]
+    """The `comment` lines, written after the format line."""
+    var obj_info: List[String]
+    """The `obj_info` lines, written after the comments."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(out self):
+        """Creates data with no elements."""
+        self.elements = List[PlyElement]()
+        self.comments = List[String]()
+        self.obj_info = List[String]()
+
+    def __init__(out self, var data: List[Byte], suffix: String = "") raises:
+        """Reads the contents of a PLY file.
+
+        Args:
+            data: The file's bytes.
+            suffix: Ends error messages (for example `" in bunny.ply"`).
+
+        Raises:
+            Error: If the data is not a PLY file, its header is malformed
+                or unsupported, a value does not fit its type, or it ends
+                early.
+        """
+        var r = ByteReader(data^, "PlyData", suffix)
+        var header = _Header(r)
+        r.pos = header.data_start
+        r.big_endian = header.format == _BIG_ENDIAN
+        var ascii = header.format == _ASCII
+        self.elements = List[PlyElement]()
+        self.comments = header.comments.copy()
+        self.obj_info = header.obj_info.copy()
+        for ref e in header.elements:
+            # each element takes at least a byte when it has properties
+            if len(e.properties) > 0:
+                r.require_items(e.count, 1)
+            var element = PlyElement(e.name, e.count)
+            for ref p in e.properties:
+                element.properties.append(
+                    PlyProperty(p.name, p.type, p.is_list)
+                )
+            for _ in range(e.count):
+                for k in range(len(e.properties)):
+                    ref decl = e.properties[k]
+                    ref prop = element.properties[k]
+                    if decl.is_list:
+                        var n = _count(r, ascii, decl.count_type)
+                        if n < 0:
+                            raise r.err("negative list length")
+                        r.require_items(n, 1)
+                        for _ in range(n):
+                            prop.values.append(_value(r, ascii, decl.type))
+                        prop.starts.append(len(prop.values))
+                    else:
+                        prop.values.append(_value(r, ascii, decl.type))
+            self.elements.append(element^)
+
+    @staticmethod
+    def read(path: String) raises -> Self:
+        """Reads a PLY file.
+
+        Args:
+            path: The file's path.
+
+        Returns:
+            Its contents.
+
+        Raises:
+            Error: If the file cannot be read, or as `PlyData(bytes)`.
+        """
+        return Self(read_file_bytes(path), String(" in ", path))
+
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def has_element(self, name: String) -> Bool:
+        """Returns whether there is an element.
+
+        Args:
+            name: The element's name.
+
+        Returns:
+            True if there is one by that name.
+        """
+        for ref e in self.elements:
+            if e.name == name:
+                return True
+        return False
+
+    def element_names(self) -> List[String]:
+        """Returns the names of the elements, in order.
+
+        Returns:
+            The names.
+        """
+        var out = List[String]()
+        for ref e in self.elements:
+            out.append(e.name)
+        return out^
+
+    def element(ref self, name: String) raises -> ref[self.elements] PlyElement:
+        """Returns an element.
+
+        Args:
+            name: The element's name.
+
+        Returns:
+            A reference to it.
+
+        Raises:
+            Error: If there is no element by that name.
+        """
+        for i in range(len(self.elements)):
+            if self.elements[i].name == name:
+                return self.elements.unsafe_ptr()[unsafe_offset=i]
+        raise Error(String("PLY: no element ", name))
+
+    def add_element(mut self, name: String, count: Int) raises:
+        """Adds an element with no properties, after the others.
+
+        Args:
+            name: The element's name.
+            count: How many of it there are.
+
+        Raises:
+            Error: If there is already an element by that name, or the
+                count is negative.
+        """
+        if self.has_element(name):
+            raise Error(String("PLY: element ", name, " already exists"))
+        if count < 0:
+            raise Error("PLY: negative element count")
+        self.elements.append(PlyElement(name, count))
+
+    def get_vertex_positions(
+        self, element: String = "vertex"
+    ) raises -> List[Vector3]:
+        """Returns the positions held by an element's `x`, `y`, and `z`
+        properties (`float` or `double`).
+
+        Args:
+            element: The element's name.
+
+        Returns:
+            One position for each element.
+
+        Raises:
+            Error: If the element or a coordinate is missing or not of a
+                floating-point type.
+        """
+        ref e = self.element(element)
+        var x = e.get_property[DType.float64]("x")
+        var y = e.get_property[DType.float64]("y")
+        var z = e.get_property[DType.float64]("z")
+        var out = List[Vector3](capacity=e.count)
+        for i in range(e.count):
+            out.append(Vector3(x[i], y[i], z[i]))
+        return out^
+
+    def add_vertex_positions(mut self, positions: List[Vector3]) raises:
+        """Adds `double` properties `x`, `y`, and `z` to the `vertex`
+        element, adding it if there is none.
+
+        Args:
+            positions: One position for each vertex.
+
+        Raises:
+            Error: If the `vertex` element has another count.
+        """
+        if not self.has_element("vertex"):
+            self.add_element("vertex", len(positions))
+        var names: List[String] = ["x", "y", "z"]
+        for c in range(3):
+            var v = List[Float64](capacity=len(positions))
+            for ref p in positions:
+                v.append(p[c])
+            self.element("vertex").add_property[DType.float64](names[c], v)
+
+    def get_face_indices(self) raises -> List[List[Int]]:
+        """Returns the `face` element's vertex lists, from its
+        `vertex_indices` or else `vertex_index` property, of any integer
+        type and sign.
+
+        Returns:
+            One list of vertex indices for each face.
+
+        Raises:
+            Error: If there is no such property.
+        """
+        if self.has_element("face"):
+            ref f = self.element("face")
+            for name in ["vertex_indices", "vertex_index"]:
+                if f.has_property(name) and f.property(name).is_list:
+                    try:
+                        var lists = f.get_list_property_any_sign[DType.int](
+                            name
+                        )
+                        var out = List[List[Int]](capacity=len(lists))
+                        for ref l in lists:
+                            var face = List[Int](capacity=len(l))
+                            for v in l:
+                                face.append(Int(v))
+                            out.append(face^)
+                        return out^
+                    except:
+                        pass
+        raise Error(
+            "PLY: no face vertex indices (vertex_indices or vertex_index)"
+        )
+
+    def add_face_indices(mut self, faces: List[List[Int]]) raises:
+        """Adds the `face` element's `vertex_indices` list property, as
+        `int`, adding the element if there is none.
+
+        Args:
+            faces: Each face's vertex indices.
+
+        Raises:
+            Error: If the `face` element has another count, or an index
+                does not fit in 32 bits.
+        """
+        if not self.has_element("face"):
+            self.add_element("face", len(faces))
+        self.element("face").add_list_property[DType.int](
+            "vertex_indices", faces
+        )
+
+    def to_bytes(self, format: PlyFormat) raises -> List[Byte]:
+        """Returns the contents of a PLY file holding the data.
+
+        The header lists the comments, the `obj_info` lines, then each
+        element and its properties. A list's length is written as a
+        `uchar` (as happly writes it), or as a `uint` when some list of
+        the property is longer than 255 (happly throws). ASCII values are
+        written in the fewest digits that read back exactly.
+
+        Args:
+            format: The data's encoding.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            Error: If an element's property has values for a different
+                number of elements.
+        """
+        var header = String("ply\nformat ", format, " 1.0\n")
+        for ref c in self.comments:
+            header += String("comment ", c, "\n")
+        for ref c in self.obj_info:
+            header += String("obj_info ", c, "\n")
+        # each list property's count type: uchar, or uint if a list is long
+        var count_types = List[List[Int]]()
+        for ref e in self.elements:
+            header += String("element ", e.name, " ", e.count, "\n")
+            var types = List[Int]()
+            for ref p in e.properties:
+                if p.size() != e.count:
+                    raise Error(
+                        String(
+                            "PLY: property ",
+                            p.name,
+                            " has values for ",
+                            p.size(),
+                            " elements of ",
+                            e.name,
+                            ", which has ",
+                            e.count,
+                        )
+                    )
+                if p.is_list:
+                    var t = _UINT8
+                    for i in range(e.count):
+                        if p.starts[i + 1] - p.starts[i] > 255:
+                            t = _UINT32
+                    types.append(t)
+                    header += String(
+                        "property list ",
+                        _type_name(t),
+                        " ",
+                        p.type_name(),
+                        " ",
+                        p.name,
+                        "\n",
+                    )
+                else:
+                    types.append(-1)
+                    header += String(
+                        "property ", p.type_name(), " ", p.name, "\n"
+                    )
+            count_types.append(types^)
+        header += "end_header\n"
+        var out = List[Byte](header.as_bytes())
+        if format == PlyFormat.ASCII:
+            var text = String()
+            for ei in range(len(self.elements)):
+                ref e = self.elements[ei]
+                for i in range(e.count):
+                    for k in range(len(e.properties)):
+                        ref p = e.properties[k]
+                        if k > 0:
+                            text += " "
+                        if p.is_list:
+                            text += String(p.starts[i + 1] - p.starts[i])
+                            for j in range(p.starts[i], p.starts[i + 1]):
+                                text += " "
+                                _write_ascii(text, p.values[j], p.type)
+                        else:
+                            _write_ascii(text, p.values[i], p.type)
+                    text += "\n"
+            out += List[Byte](text.as_bytes())
+            return out^
+        var big = format == PlyFormat.BINARY_BIG_ENDIAN
+        for ei in range(len(self.elements)):
+            ref e = self.elements[ei]
+            for i in range(e.count):
+                for k in range(len(e.properties)):
+                    ref p = e.properties[k]
+                    if p.is_list:
+                        var n = p.starts[i + 1] - p.starts[i]
+                        _write_binary(out, Float64(n), count_types[ei][k], big)
+                        for j in range(p.starts[i], p.starts[i + 1]):
+                            _write_binary(out, p.values[j], p.type, big)
+                    else:
+                        _write_binary(out, p.values[i], p.type, big)
+        return out^
+
+    def write(self, path: String, format: PlyFormat) raises:
+        """Writes the data to a PLY file.
+
+        Args:
+            path: The file's path.
+            format: The data's encoding.
+
+        Raises:
+            Error: As `to_bytes`, or if the file cannot be written.
+        """
+        var bytes = self.to_bytes(format)
+        with open(path, "w") as f:
+            f.write_bytes(bytes)
+
+
+def _type_name(t: Int) -> String:
+    """Returns the name happly writes for a type code."""
+    if t == _INT8:
+        return "char"
+    if t == _UINT8:
+        return "uchar"
+    if t == _INT16:
+        return "short"
+    if t == _UINT16:
+        return "ushort"
+    if t == _INT32:
+        return "int"
+    if t == _UINT32:
+        return "uint"
+    if t == _FLOAT32:
+        return "float"
+    return "double"
+
+
+def _write_type[dtype: DType]() -> Int:
+    """Returns the type code a property of `dtype` values is written as."""
+    comptime assert (
+        dtype.is_integral() or dtype == DType.float32 or dtype == DType.float64
+    ), "PLY: a property's type must be an integer type, float32, or float64"
+    comptime if dtype == DType.float32:
+        return _FLOAT32
+    elif dtype == DType.float64:
+        return _FLOAT64
+    elif dtype.is_signed():
+        comptime if size_of[dtype]() == 1:
+            return _INT8
+        elif size_of[dtype]() == 2:
+            return _INT16
+        else:
+            return _INT32
+    else:
+        comptime if size_of[dtype]() == 1:
+            return _UINT8
+        elif size_of[dtype]() == 2:
+            return _UINT16
+        else:
+            return _UINT32
+
+
+def _stored[dtype: DType](v: Scalar[dtype], name: String) raises -> Float64:
+    """Returns a value as stored, checking that a 64-bit integer fits the
+    32-bit type it is written as."""
+    comptime if dtype.is_floating_point():
+        return Float64(v)
+    else:
+        comptime if size_of[dtype]() > 4:
+            var i = Int(v)
+            comptime if dtype.is_signed():
+                if i < -(1 << 31) or i >= (1 << 31):
+                    raise Error(
+                        String(
+                            "PLY: value ",
+                            i,
+                            " of property ",
+                            name,
+                            " does not fit in a 32-bit int",
+                        )
+                    )
+            else:
+                if v > Scalar[dtype](0xFFFFFFFF):
+                    raise Error(
+                        String(
+                            "PLY: value ",
+                            v,
+                            " of property ",
+                            name,
+                            " does not fit in a 32-bit uint",
+                        )
+                    )
+            return Float64(i)
+        else:
+            return Float64(Int(v))
+
+
+def _converted[dtype: DType](v: Float64) -> Scalar[dtype]:
+    """Returns a stored value as `dtype` (integers wrap, as C converts
+    them, which matters only across signs)."""
+    comptime if dtype.is_floating_point():
+        return Scalar[dtype](v)
+    else:
+        return Scalar[dtype](Int(v))
+
+
+def _require_type[dtype: DType](prop: PlyProperty, any_sign: Bool) raises:
+    """Raises unless `dtype` holds the property's type: the same kind, no
+    wider (either integer sign when `any_sign`)."""
+    var t = prop.type
+    var size = _type_size(t)
+    var ok: Bool
+    comptime if dtype.is_floating_point():
+        ok = t >= _FLOAT32 and size <= size_of[dtype]()
+    elif dtype.is_integral():
+        var signed = t == _INT8 or t == _INT16 or t == _INT32
+        comptime want_signed = dtype.is_signed()
+        ok = (
+            t < _FLOAT32
+            and size <= size_of[dtype]()
+            and (any_sign or signed == want_signed)
+        )
+    else:
+        ok = False
+    if not ok:
+        raise Error(
+            String(
+                "PLY: property ",
+                prop.name,
+                " has type ",
+                prop.type_name(),
+                ", which ",
+                dtype,
+                " does not hold",
+            )
+        )
+
+
+def _require_list(prop: PlyProperty) raises:
+    """Raises unless the property is a list property."""
+    if not prop.is_list:
+        raise Error(
+            String("PLY: property ", prop.name, " is not a list property")
+        )
+
+
+def _lists[dtype: DType](prop: PlyProperty) -> List[List[Scalar[dtype]]]:
+    """Returns a list property's lists, converted to `dtype`."""
+    var n = len(prop.starts) - 1
+    var out = List[List[Scalar[dtype]]](capacity=n)
+    for i in range(n):
+        var l = List[Scalar[dtype]](
+            capacity=prop.starts[i + 1] - prop.starts[i]
+        )
+        for j in range(prop.starts[i], prop.starts[i + 1]):
+            l.append(_converted[dtype](prop.values[j]))
+        out.append(l^)
+    return out^
+
+
+def _value(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
+    """Reads one value of type `t`, checking that an ASCII integer fits
+    the type."""
+    if t >= _FLOAT32:
+        return _real(r, ascii, t)
+    var v = _int(r, ascii, t)
+    if ascii:
+        var lo = 0
+        var hi = (1 << 32) - 1
+        if t == _INT8:
+            lo = -128
+            hi = 127
+        elif t == _UINT8:
+            hi = 255
+        elif t == _INT16:
+            lo = -32768
+            hi = 32767
+        elif t == _UINT16:
+            hi = 65535
+        elif t == _INT32:
+            lo = -(1 << 31)
+            hi = (1 << 31) - 1
+        if v < lo or v > hi:
+            raise r.err(String("value ", v, " does not fit a ", _type_name(t)))
+    return Float64(v)
+
+
+def _write_ascii(mut text: String, v: Float64, t: Int):
+    """Writes a value of type `t` as text: an integer as one, a `double` in
+    the fewest digits that read back as it, a `float` in the fewest that
+    read back as the same `float` when Mojo's printing finds them (else as
+    the double it is)."""
+    if t == _FLOAT32 and isfinite(v):
+        var short = String(Float32(v))
+        try:
+            if Float32(atof(short)) == Float32(v):
+                text += short
+                return
+        except:
+            pass
+    if t >= _FLOAT32:
+        write_float(text, v)
+    else:
+        text += String(Int(v))
+
+
+def _write_binary(mut out: List[Byte], v: Float64, t: Int, big: Bool):
+    """Appends a value as type `t`'s bytes, in either byte order."""
+    var bits: UInt64
+    var size = _type_size(t)
+    if t == _FLOAT64:
+        bits = bitcast[DType.uint64](v)
+    elif t == _FLOAT32:
+        bits = UInt64(bitcast[DType.uint32](Float32(v)))
+    else:
+        # two's complement of the integer, truncated to the type's size
+        bits = UInt64(Int64(Int(v)))
+    for k in range(size):
+        var shift = 8 * (size - 1 - k) if big else 8 * k
+        out.append(Byte((bits >> UInt64(shift)) & 0xFF))
 
 
 comptime _ASCII = 0
@@ -198,6 +1154,10 @@ struct _Header(Movable):
     """The elements, in the file's order."""
     var data_start: Int
     """The offset of the first byte after the header."""
+    var comments: List[String]
+    """The `comment` lines' text, after `comment `."""
+    var obj_info: List[String]
+    """The `obj_info` lines' text, after `obj_info `."""
 
     def __init__(out self, mut r: ByteReader) raises:
         """Parses the header of the file `r` reads.
@@ -221,11 +1181,21 @@ struct _Header(Movable):
         var text = String(from_utf8_lossy=Span(r.data)[:end])
         var format = String()
         self.elements = List[_Element]()
+        self.comments = List[String]()
+        self.obj_info = List[String]()
         for line in text.splitlines():
             var words = line.split()
             if len(words) == 0:
                 continue
             var key = words[0]
+            if key == "comment" or key == "obj_info":
+                var rest = line.removeprefix(key)
+                rest = rest.removeprefix(" ")
+                if key == "comment":
+                    self.comments.append(String(rest))
+                else:
+                    self.obj_info.append(String(rest))
+                continue
             # words a header line needs, past which it is malformed
             var need = 2 if key == "format" else 3
             if key == "property" and len(words) > 1 and words[1] == "list":

@@ -34,6 +34,7 @@ each with the C++ driver that wrote it:
 | `integer_coordinates_intrinsic_triangulation/` | `integer_coordinates_intrinsic_triangulation/reference.cpp` | `tests/test_integer_coordinates_intrinsic_triangulation.mojo` |
 | `exact_polyhedral_geodesics/` | `exact_polyhedral_geodesics/reference.cpp` | `tests/test_exact_polyhedral_geodesics.mojo` |
 | `point_cloud/` | `point_cloud/reference.cpp` | `tests/test_point_cloud.mojo` |
+| `rich_surface_mesh_data/` | `rich_surface_mesh_data/reference.cpp` | `tests/test_rich_surface_mesh_data.mojo` |
 | `mojodec/`   | `mojodec/export.mojo`      | `tests/test_geometry.mojo`   |
 
 Rebuild with `pixi run -e ref ref-data` (`build_reference.sh`; name
@@ -95,6 +96,12 @@ coordinates' bit patterns, and the texture coordinates. Hashes keep
 geometry-central's unlicensed test meshes out of this repository: the
 test reads those from the checkout, and skips them if it is not there.
 The driver's header gives the layout.
+
+`rich_surface_mesh_data/` holds PLY files in `files/` that
+geometry-central's `RichSurfaceMeshData` wrote (binary, ASCII, and
+big-endian), and `reference.txt`, the mutations replayed and what its
+getters read back from each file (floats as bit patterns). The driver's
+header gives the layout.
 
 `mutation/reference.txt` holds scripts: a starting face list, then
 operations (`op NAME ARGS = RESULTS`, or `= threw`) and, between them,

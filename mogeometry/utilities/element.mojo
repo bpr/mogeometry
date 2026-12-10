@@ -240,6 +240,20 @@ trait ElementMesh:
         """
         ...
 
+    def has_element(self, kind: Int, index: Int) -> Bool:
+        """Returns whether an index holds an element of a kind: in range,
+        not deleted, and for a corner, a halfedge in a face.
+
+        Args:
+            kind: An `ElementKind` value.
+            index: An index below `element_capacity(kind)`, or any.
+
+        Returns:
+            True if the index is an element of the mesh (one its element
+            iterators visit).
+        """
+        ...
+
 
 struct ElementHandle[kind: Int](
     Comparable, Hashable, MeshElement, TrivialRegisterPassable, Writable

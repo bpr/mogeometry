@@ -1,0 +1,106 @@
+ply
+format ascii 1.0
+comment Written with hapPLY (https://github.com/nmwsharp/happly)
+element face 4
+property list uchar uint vertex_indices
+property short f_short
+property ushort f_ushort
+element gc_internal_vertex 6
+property uint gc_internal_vHalfedgeArr
+element gc_internal_halfedge 12
+property uint gc_internal_heNextArr
+property uint gc_internal_heFaceArr
+property uint gc_internal_heVertexArr
+property uint gc_internal_heSiblingArr
+property uint gc_internal_heEdgeArr
+property char gc_internal_heOrientArr
+element gc_internal_edge 9
+property uint gc_internal_eHalfedgeArr
+element gc_internal_face 4
+property uint gc_internal_fHalfedgeArr
+element gc_internal_bl 0
+property uint gc_internal_blHalfedgeArr
+element vertex 6
+property float v_float
+property char v_char
+element halfedge 12
+property int he_int
+element corner 12
+property double c_double
+element edge 9
+property uchar e_uchar
+end_header
+3 0 1 2 0 0
+3 1 0 3 -1 2
+3 0 1 4 -2 4
+3 2 1 5 -3 6
+6
+10
+9
+5
+8
+11
+1 0 0 6 0 1
+2 0 1 9 1 1
+0 0 2 2 2 1
+4 1 1 0 0 0
+5 1 0 4 3 1
+3 1 3 5 4 1
+7 2 0 3 0 1
+8 2 1 7 5 1
+6 2 4 8 6 1
+10 3 2 1 1 0
+11 3 1 10 7 1
+9 3 5 11 8 1
+0
+1
+2
+4
+5
+7
+8
+10
+11
+0
+3
+6
+9
+0 -100
+0.125 -99
+0.25 -98
+0.375 -97
+0.5 -96
+0.625 -95
+-50
+-47
+-44
+-41
+-38
+-35
+-32
+-29
+-26
+-23
+-20
+-17
+0.25
+0.75
+1.25
+1.75
+2.25
+2.75
+3.25
+3.75
+4.25
+4.75
+5.25
+5.75
+0
+1
+2
+3
+4
+5
+6
+7
+8

@@ -980,6 +980,107 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         self._tag = MeshTag.make(MeshTag.id_from_hash(hash), 0)
         self._initialize_halfedge_neighbors()
 
+    def __init__(
+        out self,
+        *,
+        _raw_he_next: List[Int],
+        _raw_he_vertex: List[Int],
+        _raw_he_face: List[Int],
+        _raw_he_sibling: List[Int],
+        _raw_he_edge: List[Int],
+        _raw_he_orient: List[Bool],
+        _raw_v_halfedge: List[Int],
+        _raw_e_halfedge: List[Int],
+        _raw_f_halfedge: List[Int],
+    ) raises:
+        """Builds a mesh from its raw arrays, as `RichSurfaceMeshData`
+        stores them (geometry-central's array constructor, which trusts its
+        input; this one checks every index and then the connectivity).
+
+        Args:
+            _raw_he_next: Each halfedge's next around its face.
+            _raw_he_vertex: Each halfedge's tail.
+            _raw_he_face: Each halfedge's face.
+            _raw_he_sibling: Each halfedge's next around its edge.
+            _raw_he_edge: Each halfedge's edge.
+            _raw_he_orient: Whether each halfedge points along its edge.
+            _raw_v_halfedge: Each vertex's halfedge.
+            _raw_e_halfedge: Each edge's halfedge.
+            _raw_f_halfedge: Each face's halfedge.
+
+        Raises:
+            Error: If the arrays' lengths disagree, an index is out of
+                range (the mesh has no deleted elements), or the
+                connectivity is inconsistent.
+        """
+        var n_h = len(_raw_he_next)
+        var n_v = len(_raw_v_halfedge)
+        var n_e = len(_raw_e_halfedge)
+        var n_f = len(_raw_f_halfedge)
+        if (
+            len(_raw_he_vertex) != n_h
+            or len(_raw_he_face) != n_h
+            or len(_raw_he_sibling) != n_h
+            or len(_raw_he_edge) != n_h
+            or len(_raw_he_orient) != n_h
+        ):
+            raise Error("SurfaceMesh: raw arrays of inconsistent lengths")
+        if (
+            n_h > _MAX_INDEX
+            or n_v > _MAX_INDEX
+            or n_e > _MAX_INDEX
+            or n_f > _MAX_INDEX
+        ):
+            raise Error("SurfaceMesh: too large for MESH_INDEX")
+
+        def checked(
+            values: List[Int], size: Int, what: StaticString
+        ) raises -> List[_Index]:
+            var out = List[_Index](capacity=len(values))
+            for i in range(len(values)):
+                var x = values[i]
+                if x < 0 or x >= size:
+                    raise Error(
+                        String(
+                            "SurfaceMesh: raw ",
+                            what,
+                            "[",
+                            i,
+                            "] = ",
+                            x,
+                            " is out of range (a general mesh has no",
+                            " deleted elements)",
+                        )
+                    )
+                out.append(_Index(x))
+            return out^
+
+        self._he_next = checked(_raw_he_next, n_h, "he_next")
+        self._he_vertex = checked(_raw_he_vertex, n_v, "he_vertex")
+        self._he_face = checked(_raw_he_face, n_f, "he_face")
+        self._he_sibling = checked(_raw_he_sibling, n_h, "he_sibling")
+        self._he_edge = checked(_raw_he_edge, n_e, "he_edge")
+        self._he_orient = _raw_he_orient.copy()
+        self._he_in_next = List[_Index]()
+        self._he_in_prev = List[_Index]()
+        self._he_out_next = List[_Index]()
+        self._he_out_prev = List[_Index]()
+        self._v_halfedge = checked(_raw_v_halfedge, n_h, "v_halfedge")
+        self._v_in_start = List[_Index]()
+        self._v_out_start = List[_Index]()
+        self._e_halfedge = checked(_raw_e_halfedge, n_h, "e_halfedge")
+        self._f_halfedge = checked(_raw_f_halfedge, n_h, "f_halfedge")
+        self._modification_tick = 1
+        self._manifold_tick = -1
+        var hash: UInt64 = 0x84222325CBF29CE5
+        for i in range(n_h):
+            hash = _fnv1a(hash, _raw_he_next[i])
+            hash = _fnv1a(hash, _raw_he_vertex[i])
+            hash = _fnv1a(hash, _raw_he_sibling[i])
+        self._tag = MeshTag.make(MeshTag.id_from_hash(hash), 0)
+        self._initialize_halfedge_neighbors()
+        self.validate_connectivity()
+
     # ===------------------------------------------------------------------=== #
     # Trait implementations
     # ===------------------------------------------------------------------=== #
@@ -1036,6 +1137,19 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             Error: Always.
         """
         raise Error("SurfaceMesh: never renumbered")
+
+    def has_element(self, kind: Int, index: Int) -> Bool:
+        """Returns whether an index holds an element of a kind (the mesh has
+        no deleted elements, no exterior halfedges, and no boundary loops).
+
+        Args:
+            kind: An `ElementKind` value.
+            index: An index.
+
+        Returns:
+            True if the index is in range for the kind.
+        """
+        return 0 <= index < self.element_capacity(kind)
 
     # ===------------------------------------------------------------------=== #
     # Methods

@@ -59,7 +59,14 @@ from mogeometry.utilities.linear_algebra_utilities import (
     real_to_complex,
 )
 from mogeometry.utilities.mesh_data import MeshData
-from mogeometry.utilities.ply import PlyMesh, read_ply
+from mogeometry.utilities.ply import (
+    PlyData,
+    PlyElement,
+    PlyFormat,
+    PlyMesh,
+    PlyProperty,
+    read_ply,
+)
 from mogeometry.utilities.quaternion import Quaternion
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.utilities import (

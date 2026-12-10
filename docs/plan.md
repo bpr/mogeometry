@@ -93,7 +93,17 @@ library is about 40,000 lines of C++.
    (no `double` with `float`), except vectors scaled by a `Float64` or a
    container of them. Tested by geometry-central's six arithmetic cases,
    per-element values, and an uncompressed mesh.
-   *Deferred:* `RichSurfaceMeshData`.
+   *`RichSurfaceMeshData` (2026-12-09):* a mesh, its connectivity
+   arrays, positions, edge lengths, and `MeshData` of any element kind in
+   one PLY file, over a happly-like `PlyData` (`ply.mojo`: elements,
+   typed and list properties with happly's type rules, comments, every
+   encoding). Files are geometry-central's byte for byte (but happly's
+   comment line). Its writer is wrong for a mesh whose face arrays grew
+   past their fill (after `insertVertex` on a disk: boundary halfedges
+   keep their loop's face index in the grown arrays, and the file reads
+   back invalid); the port writes it relative to the file's arrays.
+   Reading validates the arrays and raises; a list longer than 255 gets
+   a `uint` count (happly throws).
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
    `edge_length_geometry`, `vertex_position_geometry`): edge lengths,
@@ -255,8 +265,8 @@ library is about 40,000 lines of C++.
    `RandomGenerator` (`std::mt19937` and libstdc++'s distributions, so
    seeded runs repeat geometry-central's). Layer 7 is done, and with it
    the port of geometry-central's algorithms.
-   *Not ported:* `RichSurfaceMeshData`, `tri_tri_intersection`, and
-   `point_cloud_io`'s stream forms; geometries and algorithms on the
+   *Not ported:* `tri_tri_intersection` and `point_cloud_io`'s stream
+   forms; geometries and algorithms on the
    general `SurfaceMesh` (layer 2 has the mesh itself).
 
 **Beyond geometry-central** (*not scheduled*). geompp

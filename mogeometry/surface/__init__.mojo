@@ -5,7 +5,8 @@ This is geometry-central's `surface/` directory, one module per file:
 `ManifoldSurfaceMesh` and its mutations, the general `SurfaceMesh` and its
 repairs, the cached geometries
 (`VertexPositionGeometry`, `EdgeLengthGeometry`) and the traits they
-conform to, mesh files, and the algorithms that run on a fixed or
+conform to, mesh files (and meshes with their data in PLY files,
+`RichSurfaceMeshData`), and the algorithms that run on a fixed or
 changing mesh.
 """
 
@@ -289,6 +290,13 @@ from mogeometry.surface.meshio import (
     read_parameterized_manifold_surface_mesh,
     read_surface_mesh,
     write_surface_mesh,
+)
+from mogeometry.surface.rich_surface_mesh_data import (
+    ManifoldMeshAndData,
+    RichSurfaceMeshData,
+    SurfaceMeshAndData,
+    read_manifold_mesh_and_data,
+    read_mesh_and_data,
 )
 from mogeometry.surface.signed_heat_method import (
     Curve,

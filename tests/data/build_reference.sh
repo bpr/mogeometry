@@ -67,9 +67,10 @@ declare -A SOURCES=(
     [surgery]="$MESH $GEOMETRY $S/surgery.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [subdivide]="$MESH $GEOMETRY $S/subdivide.cpp $S/mutation_manager.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [point_cloud]="$MESH $GEOMETRY $GC/src/pointcloud/point_cloud.cpp $GC/src/pointcloud/point_position_geometry.cpp $GC/src/pointcloud/point_position_normal_geometry.cpp $GC/src/pointcloud/neighborhoods.cpp $GC/src/pointcloud/local_triangulation.cpp $GC/src/pointcloud/point_cloud_heat_solver.cpp $GC/src/utilities/knn.cpp $S/heat_method_distance.cpp $S/intrinsic_mollification.cpp $S/simple_idt.cpp $S/tufted_laplacian.cpp $S/trace_geodesic.cpp $S/surface_point.cpp $GC/src/numerical/positive_definite_solvers.cpp $GC/src/numerical/linear_algebra_utilities.cpp $GC/src/numerical/linear_solvers.cpp $GC/src/numerical/square_solvers.cpp $GC/src/numerical/qr_solvers.cpp $GC/src/utilities/utilities.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
+    [rich_surface_mesh_data]="$MESH $GEOMETRY $S/rich_surface_mesh_data.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
     [manager]="$MESH $GEOMETRY $S/mutation_manager.cpp $GC/src/utilities/elementary_geometry.cpp $S/simple_polygon_mesh.cpp $S/meshio.cpp $S/surface_mesh_factories.cpp $S/mesh_ray_tracer.cpp"
 )
-mkdir -p tests/data/meshio/files
+mkdir -p tests/data/meshio/files tests/data/rich_surface_mesh_data/files
 AREAS=("$@")
 [ ${#AREAS[@]} -eq 0 ] && AREAS=("${!SOURCES[@]}")
 for area in "${AREAS[@]}"; do

@@ -36,7 +36,8 @@ out) through `SimplePolygonMesh` and `meshio`, with an optional
 reordering for memory locality (`ElementOrder`), and the general
 `SurfaceMesh` (non-manifold edges and vertices, any orientation) with
 its repairs into a `ManifoldSurfaceMesh` (`read_surface_mesh`, or
-`repair=True` on the manifold readers); and the start of layer 3:
+`repair=True` on the manifold readers), and meshes with their data in
+PLY files (`RichSurfaceMeshData`, over `PlyData`); and the start of layer 3:
 the cached geometry (`VertexPositionGeometry`, `EdgeLengthGeometry`)
 with every quantity and every operator (molina `CSRMatrix`es): the
 cotan Laplacian, the mass matrices, the DEC operators, the connection
@@ -1143,6 +1144,21 @@ Record each decision here, with its reason, when it is made.
   the driver writes are committed with it; geometry-central's own test
   meshes are read from its checkout (`$GEOMETRY_CENTRAL_PATH`) and
   skipped with a note when it is not there.
+- Rich mesh data reference data (`tests/data/rich_surface_mesh_data/`)
+  is PLY files geometry-central's `RichSurfaceMeshData` wrote (committed
+  in `files/`, every encoding): a grid, a grid after collapses, a torus
+  after splits, a disk after insertions, and a general mesh (three faces
+  on an edge), each with its connectivity, positions, edge lengths,
+  colors, and data of eight types on every element kind; and what its
+  getters read back, in each type (happly's promotions and refusals).
+  The port must read the same values and meshes, and write the same
+  bytes (but happly's comment line; ASCII floats compared as values,
+  the port writing fewer digits). geometry-central reads its own file
+  of the grown disk back invalid (the module's doc string): the port
+  refuses that file, and writes and reads its own. Exact answers:
+  `has_element` against the iterators, geometries round tripping,
+  happly's type rules, lists over 255 entries, comments, malformed and
+  corrupt files, data from another mesh.
 - Element order (`tests/test_element_order.mojo`) has no reference
   (geometry-central keeps the input order), so its tests are exact
   answers: each order is a permutation that keeps the mesh (faces,

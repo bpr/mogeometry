@@ -189,6 +189,18 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
         """
         raise Error("PointCloud: a point cloud is never renumbered")
 
+    def has_element(self, kind: Int, index: Int) -> Bool:
+        """Returns whether an index is a point (clouds have no other kind).
+
+        Args:
+            kind: An `ElementKind` value.
+            index: An index.
+
+        Returns:
+            True for a point index in range.
+        """
+        return kind == ElementKind.POINT and 0 <= index < self._n_points
+
     def write_to(self, mut writer: Some[Writer]):
         """Writes `PointCloud(N points)`.
 

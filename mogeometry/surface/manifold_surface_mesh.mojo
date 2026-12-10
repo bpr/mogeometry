@@ -923,6 +923,161 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._renumberings = List[_Renumbering]()
         self._renumbering_history = DEFAULT_RENUMBERING_HISTORY
 
+    def __init__(
+        out self,
+        *,
+        _raw_he_next: List[Int],
+        _raw_he_vertex: List[Int],
+        _raw_he_face: List[Int],
+        _raw_v_halfedge: List[Int],
+        _raw_f_halfedge: List[Int],
+        _raw_n_boundary_loops: Int,
+    ) raises:
+        """Builds a mesh from its raw arrays, deleted elements included
+        (`INVALID_IND` where geometry-central stores it), as
+        `RichSurfaceMeshData` stores them: geometry-central's array
+        constructor, which trusts its input; this one checks every index
+        and then the connectivity.
+
+        Args:
+            _raw_he_next: Each halfedge's next (`INVALID_IND` if deleted).
+            _raw_he_vertex: Each halfedge's tail.
+            _raw_he_face: Each halfedge's face, or boundary loop's face
+                index (counted from the end of `_raw_f_halfedge`).
+            _raw_v_halfedge: Each vertex's halfedge (`INVALID_IND` if
+                deleted).
+            _raw_f_halfedge: Each face's halfedge, then each boundary
+                loop's, the last loop first (`INVALID_IND` if deleted).
+            _raw_n_boundary_loops: How many entries of `_raw_f_halfedge`
+                are boundary loops'.
+
+        Raises:
+            Error: If the arrays' lengths disagree, an index is out of
+                range, or the connectivity is inconsistent.
+        """
+        var n_he = len(_raw_he_next)
+        var n_v = len(_raw_v_halfedge)
+        var cap_f = len(_raw_f_halfedge)
+        var n_bl = _raw_n_boundary_loops
+        var n_f = cap_f - n_bl
+        if (
+            n_he % 2 != 0
+            or len(_raw_he_vertex) != n_he
+            or len(_raw_he_face) != n_he
+            or n_bl < 0
+            or n_f < 0
+        ):
+            raise Error(
+                "ManifoldSurfaceMesh: raw arrays of inconsistent lengths"
+            )
+        if n_he > _MAX_INDEX or n_v > _MAX_INDEX or cap_f > _MAX_INDEX:
+            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+
+        def bad(what: String, i: Int, value: Int) -> Error:
+            return Error(
+                String(
+                    "ManifoldSurfaceMesh: raw ",
+                    what,
+                    "[",
+                    i,
+                    "] = ",
+                    value,
+                    " is out of range",
+                )
+            )
+
+        var hash: UInt64 = 0x9E3779B97F4A7C15
+        for i in range(n_he):
+            var nx = _raw_he_next[i]
+            hash = _fnv1a(hash, nx)
+            if nx == INVALID_IND:
+                continue
+            if nx < 0 or nx >= n_he:
+                raise bad("he_next", i, nx)
+            var v = _raw_he_vertex[i]
+            if v < 0 or v >= n_v:
+                raise bad("he_vertex", i, v)
+            var f = _raw_he_face[i]
+            if f < 0 or f >= cap_f:
+                raise bad("he_face", i, f)
+            hash = _fnv1a(_fnv1a(hash, v), f)
+        for i in range(n_v):
+            var h = _raw_v_halfedge[i]
+            if h != INVALID_IND and (h < 0 or h >= n_he):
+                raise bad("v_halfedge", i, h)
+        for i in range(cap_f):
+            var h = _raw_f_halfedge[i]
+            if h != INVALID_IND and (h < 0 or h >= n_he):
+                raise bad("f_halfedge", i, h)
+
+        def stored(values: List[Int]) -> List[_Index]:
+            var out = List[_Index](capacity=len(values))
+            for x in values:
+                out.append(_Index(x))
+            return out^
+
+        self._he_next_arr = stored(_raw_he_next)
+        self._he_vertex_arr = stored(_raw_he_vertex)
+        self._he_face_arr = stored(_raw_he_face)
+        self._v_halfedge_arr = stored(_raw_v_halfedge)
+        self._f_halfedge_arr = stored(_raw_f_halfedge)
+        # geometry-central's counts: everything allocated is filled, then
+        # the deleted elements are subtracted
+        var compressed = True
+        var n_live_v = 0
+        for i in range(n_v):
+            if _raw_v_halfedge[i] != INVALID_IND:
+                n_live_v += 1
+        var n_live_he = 0
+        var n_interior = 0
+        for i in range(n_he):
+            if _raw_he_next[i] != INVALID_IND:
+                n_live_he += 1
+                if _raw_he_face[i] < n_f:
+                    n_interior += 1
+        var n_live_e = 0
+        for i in range(n_he // 2):
+            if _raw_he_next[2 * i] != INVALID_IND:
+                n_live_e += 1
+        var n_live_f = 0
+        for i in range(n_f):
+            if _raw_f_halfedge[i] != INVALID_IND:
+                n_live_f += 1
+        var n_live_bl = 0
+        for i in range(n_f, cap_f):
+            if _raw_f_halfedge[i] != INVALID_IND:
+                n_live_bl += 1
+        if (
+            n_live_v < n_v
+            or n_live_he < n_he
+            or n_live_f < n_f
+            or n_live_bl < n_bl
+        ):
+            compressed = False
+        self._n_halfedges_count = n_live_he
+        self._n_interior_halfedges_count = n_interior
+        self._n_edges_count = n_live_e
+        self._n_vertices_count = n_live_v
+        self._n_faces_count = n_live_f
+        self._n_boundary_loops_count = n_live_bl
+        self._n_vertices_capacity_count = n_v
+        self._n_halfedges_capacity_count = n_he
+        self._n_edges_capacity_count = n_he // 2
+        self._n_faces_capacity_count = cap_f
+        self._n_vertices_fill_count = n_v
+        self._n_halfedges_fill_count = n_he
+        self._n_edges_fill_count = n_he // 2
+        self._n_faces_fill_count = n_f
+        self._n_boundary_loops_fill_count = n_bl
+        self._is_compressed = compressed
+        self._modification_tick = 1
+        self._id = MeshTag.id_from_hash(hash)
+        self._generation = 0
+        self._tag = MeshTag.make(self._id, self._generation)
+        self._renumberings = List[_Renumbering]()
+        self._renumbering_history = DEFAULT_RENUMBERING_HISTORY
+        self.validate_connectivity()
+
     # ===------------------------------------------------------------------=== #
     # Trait implementations
     # ===------------------------------------------------------------------=== #
@@ -1003,6 +1158,58 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 " set_renumbering_history)",
             )
         )
+
+    def has_element(self, kind: Int, index: Int) -> Bool:
+        """Returns whether an index holds an element of a kind: in range,
+        not deleted, and for a corner, an interior halfedge.
+
+        Args:
+            kind: An `ElementKind` value.
+            index: An index.
+
+        Returns:
+            True if the element iterators of the kind visit the index.
+        """
+        if index < 0:
+            return False
+        if kind == ElementKind.VERTEX:
+            return (
+                index < self._n_vertices_fill_count
+                and Int(self._v_halfedge_arr[index]) != INVALID_IND
+            )
+        if kind == ElementKind.HALFEDGE or kind == ElementKind.CORNER:
+            if (
+                index >= self._n_halfedges_fill_count
+                or Int(self._he_next_arr[index]) == INVALID_IND
+            ):
+                return False
+            return (
+                kind == ElementKind.HALFEDGE
+                or not self._face_is_boundary_loop(
+                    Int(self._he_face_arr[index])
+                )
+            )
+        if kind == ElementKind.EDGE:
+            return (
+                index < self._n_edges_fill_count
+                and Int(self._he_next_arr[2 * index]) != INVALID_IND
+            )
+        if kind == ElementKind.FACE:
+            return (
+                index < self._n_faces_fill_count
+                and Int(self._f_halfedge_arr[index]) != INVALID_IND
+            )
+        if kind == ElementKind.BOUNDARY_LOOP:
+            return (
+                index < self._n_boundary_loops_fill_count
+                and Int(
+                    self._f_halfedge_arr[
+                        self._n_faces_capacity_count - 1 - index
+                    ]
+                )
+                != INVALID_IND
+            )
+        return False
 
     # ===------------------------------------------------------------------=== #
     # Methods

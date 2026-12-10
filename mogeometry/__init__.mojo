@@ -260,6 +260,11 @@ from mogeometry.surface import (
     shared_face,
     union_meshes,
     write_surface_mesh,
+    ManifoldMeshAndData,
+    RichSurfaceMeshData,
+    SurfaceMeshAndData,
+    read_manifold_mesh_and_data,
+    read_mesh_and_data,
 )
 from mogeometry.pointcloud import (
     Neighborhoods,
@@ -338,4 +343,8 @@ from mogeometry.utilities import (
     tet_fourth_point,
     triangle_area,
     triangle_is_valid,
+    PlyData,
+    PlyElement,
+    PlyFormat,
+    PlyProperty,
 )
