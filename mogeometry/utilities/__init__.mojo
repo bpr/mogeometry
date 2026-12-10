@@ -1,10 +1,11 @@
 """Provides the small building blocks that meshes and algorithms share.
 
 This is geometry-central's `utilities/` directory: small vectors
-(`Vector2`, `Vector3`), quaternions, elementary geometry, disjoint sets,
-the element handles and data containers of meshes (with traits naming
-the arithmetic operators their values have, `Addable`, ...), and number
-and file parsing; and, from its `numerical/`, complex systems in real
+(`Vector2`, `Vector3`), quaternions, elementary geometry (with
+triangle-triangle intersection), disjoint sets, the element handles
+and data containers of meshes (with traits naming the arithmetic
+operators their values have, `Addable`, ...), and number and file
+parsing; and, from its `numerical/`, complex systems in real
 form (`ComplexTriplets`).
 """
 
@@ -69,6 +70,10 @@ from mogeometry.utilities.ply import (
 )
 from mogeometry.utilities.quaternion import Quaternion
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
+from mogeometry.utilities.tri_tri_intersect import (
+    TriTriIntersectionResult3D,
+    tri_tri_intersection,
+)
 from mogeometry.utilities.utilities import (
     PI,
     RandomGenerator,

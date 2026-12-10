@@ -47,6 +47,10 @@
 //   pts F B0 B1 B2 X Y Z ...           with std::mt19937 seeded SEED
 //   end
 //
+//   cloudfile PATH TYPE N             the first cloud (cube), written by
+//                                     writePointCloud to an ostream; the
+//                                     istream reader read the same points
+//
 //   poisson NAME SEED R K AVOID       a corrected copy of PoissonDiskSampler
 //   faces ... / positions ...          (the mesh; AVOID: 0 none, 1 3D, 2
 //   avoid KIND IDX ... RADIUS           geodesic), geometry-central's global
@@ -59,6 +63,7 @@
 #include "geometrycentral/numerical/linear_solvers.h"
 #include "geometrycentral/pointcloud/point_cloud.h"
 #include "geometrycentral/pointcloud/point_cloud_heat_solver.h"
+#include "geometrycentral/pointcloud/point_cloud_io.h"
 #include "geometrycentral/pointcloud/point_position_geometry.h"
 #include "geometrycentral/pointcloud/point_position_normal_geometry.h"
 #include "geometrycentral/pointcloud/local_triangulation.h"
@@ -77,7 +82,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <map>
+#include <stdexcept>
 #include <memory>
 #include <random>
 #include <string>
@@ -712,7 +720,31 @@ static Vector3 wavy(double x, double y) {
 int main(int argc, char** argv) {
   std::string meshes = "tests/meshes/";
 
-  runCloud("cube", randomCube(256), 3);
+  {
+    std::vector<Vector3> cube = randomCube(256);
+    runCloud("cube", cube, 3);
+    // the stream forms of point_cloud_io
+    PointCloud cloud(cube.size());
+    PointPositionGeometry geom(cloud);
+    for (size_t i = 0; i < cube.size(); i++) geom.positions[i] = cube[i];
+    for (std::string type : {"ply", "obj"}) {
+      std::string path = "tests/data/point_cloud/files/cube." + type;
+      {
+        std::ofstream out(path, std::ios::binary);
+        writePointCloud(cloud, geom, out, type);
+      }
+      std::ifstream in(path, std::ios::binary);
+      std::unique_ptr<PointCloud> backCloud;
+      std::unique_ptr<PointPositionGeometry> backGeom;
+      std::tie(backCloud, backGeom) = readPointCloud(in, type);
+      if (backCloud->nPoints() != cube.size()) throw std::runtime_error("point count");
+      // OBJ is written in decimal: equal to 1e-8, as geometry-central's tests ask
+      for (size_t i = 0; i < cube.size(); i++)
+        if (norm(backGeom->positions[i] - cube[i]) > (type == "ply" ? 0. : 1e-8))
+          throw std::runtime_error("read back " + type);
+      std::printf("cloudfile %s %s %zu\n", path.c_str(), type.c_str(), cube.size());
+    }
+  }
   {
     std::vector<Vector3> pts;
     for (int i = 0; i < 300; i++) {

@@ -25,7 +25,8 @@ MojoDEC on simplicial complexes of any dimension. mogeometry does not
 depend on MojoDEC; MojoDEC may come to depend on mogeometry.
 
 Status: the start of layer 1 is ported (`Vector2`, `Vector3`,
-`Quaternion`, elementary geometry, the scalar helpers of `utilities.h`,
+`Quaternion`, elementary geometry with `tri_tri_intersection`, the
+scalar helpers of `utilities.h`,
 `DisjointSets`, `RandomGenerator`, `NearestNeighborFinder`), and the
 start of layer 2: `ManifoldSurfaceMesh` built from face lists (or a twin
 list), its
@@ -602,6 +603,13 @@ Record each decision here, with its reason, when it is made.
   difference per family. The drivers keep random inputs well-conditioned
   (no nearly parallel lines, no flat tetrahedra) so the tolerance can be
   tight (16 roundoffs); degenerate input gets hand-written tests.
+  `tri_tri_intersection` is compared on random pairs and on pairs in
+  eighths (exact plane distances: coplanar, shared vertices and edges,
+  vertices on a plane), its flags exactly; where geometry-central leaves
+  an output unset, the driver records that and the port's must be false
+  or zero. Its fixes have exact-answer tests: answers scaling exactly by
+  powers of two (geometry-central's change for all 300 pairs at 2^-14),
+  and a slightly tilted large triangle through a small one.
 - Mesh reference data (`tests/data/surface/`) is integers, compared
   exactly: the port numbers halfedges, edges, and boundary loops as
   geometry-central does, so its connectivity arrays and element queries
@@ -1110,8 +1118,11 @@ Record each decision here, with its reason, when it is made.
   mesh's tufted Laplacian equal to its intrinsic Delaunay Laplacian;
   soups' Laplacians (symmetric, rows summing to zero, Delaunay, mass the
   soup's area); Poisson samples at least `min_dist` apart and maximal;
-  exact repeats; files round tripping; k-d tree queries against brute
-  force, ties included; geometry-central's GoogleTest cases.
+  exact repeats; files round tripping, and the files geometry-central's
+  stream writers wrote read exactly from the file and from its bytes
+  (the port's PLY its bytes but for happly's comment line); k-d tree
+  queries against brute force, ties included; geometry-central's
+  GoogleTest cases.
 - General mesh reference data (`tests/data/general_surface_mesh/`) is
   scripts on geometry-central's `SurfaceMesh` (books of three and four
   faces at an edge, bow ties, two cubes sharing an edge or a vertex,

@@ -4,7 +4,7 @@
 # calls geometry-central on random inputs. Hand-checked cases cover what
 # random inputs do not reach (special values, degenerate input).
 
-from std.math import cos, isnan, sin, sqrt
+from std.math import cos, isnan, ldexp, nan, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -35,6 +35,7 @@ from mogeometry import (
     regularize_angle,
     segment_segment_intersection,
     tet_fourth_point,
+    tri_tri_intersection,
     triangle_area,
     triangle_is_valid,
 )
@@ -850,6 +851,268 @@ def test_tet_fourth_point() raises:
 # ===----------------------------------------------------------------------=== #
 # Random numbers
 # ===----------------------------------------------------------------------=== #
+
+
+# ===----------------------------------------------------------------------=== #
+# Triangle-triangle intersection
+# ===----------------------------------------------------------------------=== #
+
+
+def _tri_tri_outputs(c: Case) raises -> List[Float64]:
+    """The port's outputs for a tri_tri case, in the reference's form:
+    where geometry-central leaves `coplanar` or the ends unset (-1, NaN),
+    the port's must be False or zero, and are written as unset."""
+    var r = Inputs(c.inputs)
+    var p_a = r.v3()
+    var p_b = r.v3()
+    var p_c = r.v3()
+    var q_a = r.v3()
+    var q_b = r.v3()
+    var q_c = r.v3()
+    var res = tri_tri_intersection(p_a, p_b, p_c, q_a, q_b, q_c)
+    var w = Outputs()
+    w.b(res.intersect)
+    if c.outputs[1] == -1.0:
+        assert_false(res.coplanar, "coplanar where geometry-central is not")
+        w.f(-1.0)
+    else:
+        w.b(res.coplanar)
+    if isnan(c.outputs[2]):
+        assert_true(res.x_a == Vector3.zero() and res.x_b == Vector3.zero())
+        for _ in range(6):
+            w.f(nan[DType.float64]())
+    else:
+        w.v3(res.x_a)
+        w.v3(res.x_b)
+    return List[Float64](copy=w.values)
+
+
+def test_tri_tri_matches_reference() raises:
+    # random, well-conditioned pairs: the flags exactly, the segment's ends
+    # in roundoffs (each a crossing of an edge with a plane)
+    var cases = _cases("tri_tri")
+    var got = List[List[Float64]]()
+    for c in cases:
+        got.append(_tri_tri_outputs(c))
+    _compare(cases, got, ulps=16)
+
+
+def test_tri_tri_exact_matches_reference() raises:
+    # coordinates in eighths, so every plane distance is exact: coplanar
+    # pairs, shared vertices and edges, vertices on the other's plane
+    var cases = _cases("tri_tri_exact")
+    var got = List[List[Float64]]()
+    for c in cases:
+        got.append(_tri_tri_outputs(c))
+    _compare(cases, got, ulps=16)
+
+
+def test_tri_tri_scale_invariant() raises:
+    # geometry-central's absolute tolerance takes every pair scaled by
+    # 2^-14 for coplanar (the reference records how many answers change);
+    # the port's answers scale exactly, by any power of two
+    for c in _cases("tri_tri_scale"):
+        if c.inputs[0] < 1.0:
+            assert_equal(c.outputs[0], c.outputs[1])
+        else:
+            assert_equal(c.outputs[0], 0.0)
+    var cases = _cases("tri_tri")
+    for k in range(len(cases)):
+        var r = Inputs(cases[k].inputs)
+        var v = List[Vector3]()
+        for _ in range(6):
+            v.append(r.v3())
+        var base = tri_tri_intersection(v[0], v[1], v[2], v[3], v[4], v[5])
+        for e in [-40, -14, 14, 40]:
+            var s = ldexp(1.0, Int32(e))
+            var res = tri_tri_intersection(
+                v[0] * s, v[1] * s, v[2] * s, v[3] * s, v[4] * s, v[5] * s
+            )
+            var at = String("case ", k, " scale 2^", e)
+            assert_equal(res.intersect, base.intersect, at)
+            assert_equal(res.coplanar, base.coplanar, at)
+            assert_true(res.x_a == base.x_a * s, at)
+            assert_true(res.x_b == base.x_b * s, at)
+
+
+def _assert_segment(
+    got_a: Vector3, got_b: Vector3, a: Vector3, b: Vector3, tol: Float64
+) raises:
+    """The segment `got_a got_b` is `a b`, either way round."""
+    var same = (got_a - a).norm() <= tol and (got_b - b).norm() <= tol
+    var swapped = (got_a - b).norm() <= tol and (got_b - a).norm() <= tol
+    assert_true(
+        same or swapped, String(got_a, " ", got_b, " is not ", a, " ", b)
+    )
+
+
+def test_tri_tri_segments() raises:
+    # a vertical triangle through a horizontal one
+    var p_a = Vector3(0.0, 0.0, 0.0)
+    var p_b = Vector3(2.0, 0.0, 0.0)
+    var p_c = Vector3(0.0, 2.0, 0.0)
+    var r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        Vector3(0.5, 0.5, -1.0),
+        Vector3(0.5, 0.5, 1.0),
+        Vector3(1.0, 0.5, 1.0),
+    )
+    assert_true(r.intersect)
+    assert_false(r.coplanar)
+    _assert_segment(
+        r.x_a, r.x_b, Vector3(0.5, 0.5, 0.0), Vector3(0.75, 0.5, 0.0), 1e-15
+    )
+    # the order of the triangles, and of their vertices, does not matter
+    var s = tri_tri_intersection(
+        Vector3(1.0, 0.5, 1.0),
+        Vector3(0.5, 0.5, -1.0),
+        Vector3(0.5, 0.5, 1.0),
+        p_b,
+        p_c,
+        p_a,
+    )
+    assert_true(s.intersect)
+    _assert_segment(
+        s.x_a, s.x_b, Vector3(0.5, 0.5, 0.0), Vector3(0.75, 0.5, 0.0), 1e-15
+    )
+    # clipped by both: a wide vertical triangle across the corner at p_b
+    r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        Vector3(1.0, -5.0, -1.0),
+        Vector3(1.0, 5.0, -1.0),
+        Vector3(1.0, 0.0, 3.0),
+    )
+    assert_true(r.intersect)
+    _assert_segment(
+        r.x_a, r.x_b, Vector3(1.0, 0.0, 0.0), Vector3(1.0, 1.0, 0.0), 1e-15
+    )
+    # touching at a vertex: a point; touching along an edge: the edge
+    r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        Vector3(0.5, 0.5, 0.0),
+        Vector3(0.5, 0.0, 1.0),
+        Vector3(0.0, 0.5, 1.0),
+    )
+    assert_true(r.intersect)
+    _assert_segment(
+        r.x_a, r.x_b, Vector3(0.5, 0.5, 0.0), Vector3(0.5, 0.5, 0.0), 0.0
+    )
+    r = tri_tri_intersection(p_a, p_b, p_c, p_b, p_a, Vector3(0.5, 0.5, 1.0))
+    assert_true(r.intersect)
+    _assert_segment(r.x_a, r.x_b, p_a, p_b, 0.0)
+    # just apart, above the plane or beside the triangle
+    r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        Vector3(0.5, 0.5, 1e-9),
+        Vector3(0.5, 0.0, 1.0),
+        Vector3(0.0, 0.5, 1.0),
+    )
+    assert_false(r.intersect)
+    assert_false(r.coplanar)
+    assert_true(r.x_a == Vector3.zero() and r.x_b == Vector3.zero())
+    r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        Vector3(1.5, 1.5, -1.0),
+        Vector3(1.5, 1.5, 1.0),
+        Vector3(2.0, 2.0, 0.0),
+    )
+    assert_false(r.intersect)
+
+
+def test_tri_tri_coplanar() raises:
+    var p_a = Vector3(0.0, 0.0, 1.0)
+    var p_b = Vector3(2.0, 0.0, 1.0)
+    var p_c = Vector3(0.0, 2.0, 1.0)
+
+    def at(x: Float64, y: Float64) -> Vector3:
+        return Vector3(x, y, 1.0)
+
+    # overlapping, one inside the other (both ways), sharing an edge from
+    # the other side, touching at a vertex, apart
+    var cases: List[List[Vector3]] = [
+        [at(1.0, 1.0), at(3.0, 0.0), at(3.0, 2.0)],
+        [at(0.2, 0.2), at(0.6, 0.2), at(0.2, 0.6)],
+        [at(-1.0, -1.0), at(5.0, -1.0), at(-1.0, 5.0)],
+        [p_a, p_b, at(1.0, -1.0)],
+        [p_b, at(3.0, 0.0), at(3.0, 1.0)],
+        [at(1.5, 1.5), at(3.0, 1.0), at(1.0, 3.0)],
+    ]
+    var want: List[Bool] = [True, True, True, True, True, False]
+    for k in range(len(cases)):
+        ref q = cases[k]
+        var r = tri_tri_intersection(p_a, p_b, p_c, q[0], q[1], q[2])
+        assert_true(r.coplanar, String("case ", k))
+        assert_equal(r.intersect, want[k], String("case ", k))
+        var s = tri_tri_intersection(q[0], q[1], q[2], p_a, p_b, p_c)
+        assert_true(s.coplanar, String("swapped case ", k))
+        assert_equal(s.intersect, want[k], String("swapped case ", k))
+    # within the tolerance of a plane: a small triangle tilted by 1e-15
+    var r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        at(0.5, 0.5),
+        at(0.6, 0.5) + Vector3(0.0, 0.0, 1e-16),
+        at(0.5, 0.6),
+    )
+    assert_true(r.coplanar)
+    assert_true(r.intersect)
+
+
+def test_tri_tri_one_sided_plane() raises:
+    # a large triangle tilted by 2e-7 through a small one: the large one's
+    # vertices are within geometry-central's absolute tolerance of the
+    # small one's plane, the small one's are not within it of the large
+    # one's, and geometry-central reads interval ends it never computed.
+    # Measured against the longest edge, neither is on the other's plane,
+    # and the large plane crosses the small triangle along x = 0.303.
+    var theta = 2e-7
+
+    def q(x: Float64, y: Float64, theta: Float64) -> Vector3:
+        return Vector3(x, y, theta * (x - 0.303))
+
+    var p_a = Vector3(0.3, 0.3, 0.0)
+    var p_b = Vector3(0.31, 0.3, 0.0)
+    var p_c = Vector3(0.3, 0.31, 0.0)
+    var r = tri_tri_intersection(
+        p_a,
+        p_b,
+        p_c,
+        q(-1.0, -1.0, theta),
+        q(2.0, -1.0, theta),
+        q(-1.0, 2.0, theta),
+    )
+    assert_true(r.intersect)
+    assert_false(r.coplanar)
+    _assert_segment(
+        r.x_a,
+        r.x_b,
+        Vector3(0.303, 0.3, 0.0),
+        Vector3(0.303, 0.307, 0.0),
+        1e-12,
+    )
+    # the other way round: the small triangle's vertices all within the
+    # tolerance of the large one's plane, but not the reverse; coplanar
+    r = tri_tri_intersection(
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+        Vector3(0.2, 0.2, 5e-11),
+        Vector3(0.2001, 0.2, -5e-11),
+        Vector3(0.2, 0.2001, 0.0),
+    )
+    assert_true(r.coplanar)
+    assert_true(r.intersect)
 
 
 def test_mt19937_matches_reference() raises:

@@ -13,7 +13,11 @@
 #include "geometrycentral/utilities/vector2.h"
 #include "geometrycentral/utilities/vector3.h"
 
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -26,6 +30,12 @@ using namespace geometrycentral;
 namespace geometrycentral {
 Quaternion slerp(const Quaternion& q0, const Quaternion& q1, double t);
 }
+
+// defined at file scope in tri_tri_intersect.cpp, declared in no header;
+// triTriIntersection wraps it but leaves its outputs uninitialized where it
+// does not set them, so the driver calls it with outputs it can recognize
+int tri_tri_intersect_with_isectline(double V0[3], double V1[3], double V2[3], double U0[3], double U1[3],
+                                     double U2[3], int* coplanar, double isectpt1[3], double isectpt2[3]);
 
 static std::mt19937_64 rng(20261118);
 static double uniform(double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); }
@@ -248,6 +258,109 @@ int main() {
       std::discrete_distribution<size_t> d(w.begin(), w.end());
       for (int k = 0; k < 20; k++) l.o((double)d(g));
       emit("discrete", l);
+    }
+  }
+  // === Triangle-triangle intersection
+  // Outputs: intersect (0 or 1), coplanar (-1 where geometry-central leaves
+  // it unset: one triangle on one side of the other's plane), then the two
+  // ends of the segment of intersection (NaN where unset: no intersection,
+  // or coplanar triangles).
+  //   tri_tri        random pairs, well-conditioned (no slivers, planes 15
+  //                  degrees or more apart, no vertex within 0.05 of the
+  //                  other's plane)
+  //   tri_tri_exact  coordinates in multiples of 1/8, so every plane
+  //                  distance is exact: coplanar pairs, shared vertices and
+  //                  edges, vertices on the other's plane
+  //   tri_tri_scale  SCALE -> N M: of the tri_tri pairs scaled by SCALE, N
+  //                  whose intersect or coplanar differ from scale 1, of M
+  {
+    std::vector<std::array<Vector3, 6>> pairs;
+    auto wellConditioned = [](const std::array<Vector3, 6>& t) {
+      Vector3 n[2];
+      for (int s = 0; s < 2; s++) {
+        Vector3 a = t[3 * s], b = t[3 * s + 1], c = t[3 * s + 2];
+        n[s] = cross(b - a, c - a);
+        if (norm(n[s]) < .25 * norm(b - a) * norm(c - a)) return false;
+        n[s] = unit(n[s]);
+      }
+      if (norm(cross(n[0], n[1])) < .25) return false;
+      for (int s = 0; s < 2; s++)
+        for (int k = 0; k < 3; k++)
+          if (std::fabs(dot(n[s], t[3 * (1 - s) + k] - t[3 * s])) < .05) return false;
+      return true;
+    };
+    while (pairs.size() < 300) {
+      std::array<Vector3, 6> t;
+      for (int k = 0; k < 3; k++) t[k] = rand3(1.);
+      Vector3 center = pairs.size() % 2 ? Vector3{0., 0., 0.} : (t[0] + t[1] + t[2]) / 3.;
+      for (int k = 3; k < 6; k++) t[k] = center + rand3(pairs.size() % 2 ? 1. : .7);
+      if (wellConditioned(t)) pairs.push_back(t);
+    }
+    auto run = [](const std::array<Vector3, 6>& t, Line& l) {
+      double v[6][3];
+      for (int k = 0; k < 6; k++)
+        for (int j = 0; j < 3; j++) v[k][j] = t[k][j];
+      int coplanar = -1;
+      double nan = std::numeric_limits<double>::quiet_NaN();
+      double x1[3] = {nan, nan, nan}, x2[3] = {nan, nan, nan};
+      int hit = tri_tri_intersect_with_isectline(v[0], v[1], v[2], v[3], v[4], v[5], &coplanar, x1, x2);
+      TriTriIntersectionResult3D r = triTriIntersection(t[0], t[1], t[2], t[3], t[4], t[5]);
+      if (r.intersect != (hit != 0)) std::abort();
+      l.o((double)hit), l.o((double)coplanar);
+      for (int j = 0; j < 3; j++) l.o(x1[j]);
+      for (int j = 0; j < 3; j++) l.o(x2[j]);
+      return std::make_pair(hit, coplanar);
+    };
+    std::vector<std::pair<int, int>> unit;
+    for (auto& t : pairs) {
+      Line l;
+      for (auto& x : t) l.i(x);
+      unit.push_back(run(t, l));
+      emit("tri_tri", l);
+    }
+    for (double scale : {std::ldexp(1., -14), std::ldexp(1., 14)}) {
+      int differ = 0;
+      for (size_t k = 0; k < pairs.size(); k++) {
+        std::array<Vector3, 6> t = pairs[k];
+        for (auto& x : t) x *= scale;
+        Line ignored;
+        auto got = run(t, ignored);
+        // coplanar is unset where both early-return: compare it only when set
+        differ += got.first != unit[k].first || (got.second != -1 && unit[k].second != -1 && got.second != unit[k].second) ||
+                  ((got.second == -1) != (unit[k].second == -1));
+      }
+      Line l;
+      l.i(scale), l.o((double)differ), l.o((double)pairs.size());
+      emit("tri_tri_scale", l);
+    }
+
+    auto dy = [](double r) { return (double)std::uniform_int_distribution<int>((int)(-8 * r), (int)(8 * r))(rng) / 8.; };
+    auto dy3 = [&](double r) { return Vector3{dy(r), dy(r), dy(r)}; };
+    auto area = [](Vector3 a, Vector3 b, Vector3 c) { return norm2(cross(b - a, c - a)); };
+    for (int kind = 0; kind < 6; kind++) {
+      for (int k = 0; k < 40; k++) {
+        std::array<Vector3, 6> t;
+        do {
+          for (int j = 0; j < 6; j++) t[j] = dy3(2.);
+          if (kind == 0) // coplanar, z = 1/4
+            for (auto& x : t) x.z = .25;
+          if (kind == 1) // coplanar, x + y + z = 1/2
+            for (auto& x : t) x.z = .5 - x.x - x.y;
+          if (kind == 2) t[3] = t[0];                // a shared vertex
+          if (kind == 3) t[3] = t[1], t[4] = t[0];   // a shared edge
+          if (kind >= 4) { // p in z = 0; one or two vertices of q on it
+            for (int j = 0; j < 3; j++) t[j].z = 0.;
+            for (int j = 3; j < 6; j++)
+              if (t[j].z == 0.) t[j].z = .5;
+            t[3].z = 0.;
+            if (kind == 5) t[4].z = 0.;
+          }
+        } while (area(t[0], t[1], t[2]) == 0. || area(t[3], t[4], t[5]) == 0.);
+        Line l;
+        for (auto& x : t) l.i(x);
+        run(t, l);
+        emit("tri_tri_exact", l);
+      }
     }
   }
   return 0;

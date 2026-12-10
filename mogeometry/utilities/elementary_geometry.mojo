@@ -19,9 +19,8 @@ None of these functions guards against degenerate input: as in
 geometry-central, colinear lines give infinite or NaN parameters, and a
 triangle that violates the triangle inequality has area 0.
 
-*Differences from geometry-central:* `tri_tri_intersection`
-(`src/utilities/tri_tri_intersect.cpp`) is not ported yet; it has no
-users before the mesh-changing algorithms.
+geometry-central declares `tri_tri_intersection` with these; it is in
+`tri_tri_intersect`, after the C++ file that defines it.
 
 Examples:
 

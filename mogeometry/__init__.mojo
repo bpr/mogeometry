@@ -347,4 +347,6 @@ from mogeometry.utilities import (
     PlyElement,
     PlyFormat,
     PlyProperty,
+    TriTriIntersectionResult3D,
+    tri_tri_intersection,
 )

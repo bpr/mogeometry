@@ -12,9 +12,8 @@ library is about 40,000 lines of C++.
    `Quaternion`, `elementary_geometry` (triangle and segment helpers),
    `DisjointSets`, k-nearest neighbors (geometry-central wraps nanoflann;
    a kd-tree in Mojo).
-   *Done:* `Vector2`, `Vector3`, `elementary_geometry` except
-   `tri_tri_intersection` (744 lines, `tri_tri_intersect.cpp`; no users
-   before layer 5), and `utilities.h`'s `PI`, `clamp`,
+   *Done:* `Vector2`, `Vector3`, `elementary_geometry`, and
+   `utilities.h`'s `PI`, `clamp`,
    `regularize_angle`, `DisjointSets`; with layer 7, the random-number
    helpers (`RandomGenerator`) and k-nearest neighbors
    (`NearestNeighborFinder`, a k-d tree written here: MojoDEC's `KDTree`
@@ -29,6 +28,14 @@ library is about 40,000 lines of C++.
    have and is not in its build, so there is nothing to port but its
    `interpolate`, which `Quaternion.slerp` and `Vector3.rotate_around`
    cover.
+   `tri_tri_intersection` (2026-12-09; geometry-central has no users or
+   tests of it): Moller's test with the segment of intersection, in its
+   own module after the C++ file. Three faults fixed (the module's doc
+   string): outputs left unset (garbage `coplanar` and ends), a
+   tolerance on plane distances that is absolute (every random pair
+   scaled by 2^-14 taken for coplanar), and coplanarity tested on one
+   triangle only (uncomputed interval ends read when the other lies on
+   its plane).
 2. **Surface mesh** (`surface/surface_mesh`, `manifold_surface_mesh`,
    `halfedge_element_types`, `surface_mesh_factories`, `meshio`):
    the halfedge arrays, element handles and their navigation,
@@ -265,9 +272,12 @@ library is about 40,000 lines of C++.
    `RandomGenerator` (`std::mt19937` and libstdc++'s distributions, so
    seeded runs repeat geometry-central's). Layer 7 is done, and with it
    the port of geometry-central's algorithms.
-   *Not ported:* `tri_tri_intersection` and `point_cloud_io`'s stream
-   forms; geometries and algorithms on the
-   general `SurfaceMesh` (layer 2 has the mesh itself).
+   `point_cloud_io`'s stream forms (2026-12-09) are byte forms
+   (`read_point_cloud(data, type)`, `write_point_cloud_to_bytes`), tested
+   on files geometry-central's stream writers wrote; an empty type no
+   longer writes PLY silently.
+   *Not ported:* geometries and algorithms on the general `SurfaceMesh`
+   (layer 2 has the mesh itself).
 
 **Beyond geometry-central** (*not scheduled*). geompp
 (https://github.com/amastrobera/geompp, MIT, C++20; surveyed at

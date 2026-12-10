@@ -17,6 +17,8 @@ from std.testing import (
 
 from molina import CSRMatrix, real_vector
 
+from mogeometry.utilities.scan import read_file_bytes
+
 from mogeometry import (
     EdgeData,
     EdgeLengthGeometry,
@@ -48,6 +50,7 @@ from mogeometry import (
     read_point_cloud,
     uniformly_sample_points_on_surface,
     write_point_cloud,
+    write_point_cloud_to_bytes,
 )
 
 comptime REFERENCE = "tests/data/point_cloud/reference.txt"
@@ -1068,6 +1071,83 @@ def test_read_write_point_clouds() raises:
             assert_true(back.positions()[i] == geom.positions()[i])
     with assert_raises(contains="not a supported file type"):
         write_point_cloud(geom, "build/test_cloud.stl")
+
+
+def test_point_cloud_streams_match_geometry_central() raises:
+    """The files geometry-central's stream writers wrote (`cloudfile`
+    records) read to its cube cloud exactly, from the file and from its bytes; the port
+    writes the same PLY bytes but for happly's comment line, and an OBJ
+    that reads back the same."""
+    var cube = _records("cloud")[0].copy()
+    assert_equal(cube.head[1], "cube")
+    var want = _vec3s(cube.line("positions"), 1)
+    var text: String
+    with open(REFERENCE, "r") as f:
+        text = f.read()
+    var n = 0
+    for line in text.splitlines():
+        var w = line.split(" ")
+        if len(w) == 0 or w[0] != "cloudfile":
+            continue
+        var path = String(w[1])
+        var type = String(w[2])
+        assert_equal(atol(w[3]), len(want))
+        var data = read_file_bytes(path)
+        for ref geom in [
+            read_point_cloud(path),
+            read_point_cloud(data.copy(), type),
+        ]:
+            assert_equal(geom.cloud().n_points(), len(want), path)
+            for i in range(len(want)):
+                assert_true(geom.positions()[i] == want[i], path)
+        var mine = write_point_cloud_to_bytes(read_point_cloud(path), type)
+        if type == "ply":
+            var comment = String(
+                "comment Written with hapPLY",
+                " (https://github.com/nmwsharp/happly)\n",
+            )
+            var theirs = String(from_utf8_lossy=Span(data))
+            var at = theirs.find(comment)
+            assert_true(at > 0)
+            var expected = List[Byte](capacity=len(data))
+            for i in range(len(data)):
+                if i < at or i >= at + comment.byte_length():
+                    expected.append(data[i])
+            assert_true(mine == expected, path)
+        var back = read_point_cloud(mine^, type)
+        for i in range(len(want)):
+            assert_true(back.positions()[i] == want[i], path)
+        n += 1
+    assert_equal(n, 2)
+
+
+def test_point_cloud_bytes() raises:
+    """The byte forms round trip exactly, write what the file forms
+    write, and, like geometry-central's streams, need the type."""
+    var geom = _random_cloud(100, 7)
+    for type in ["ply", "obj"]:
+        var data = write_point_cloud_to_bytes(geom, type)
+        var path = String("build/test_cloud_bytes.", type)
+        write_point_cloud(geom, path)
+        assert_true(read_file_bytes(path) == data)
+        var back = read_point_cloud(data^, type)
+        assert_equal(back.cloud().n_points(), 100)
+        for i in range(100):
+            assert_true(back.positions()[i] == geom.positions()[i])
+    for type in ["", "PLY", "stl"]:
+        with assert_raises(contains="Did not recognize point cloud file type"):
+            _ = write_point_cloud_to_bytes(geom, type)
+        with assert_raises(contains="Did not recognize point cloud file type"):
+            _ = read_point_cloud(List[Byte](), type)
+    # an OBJ's faces are ignored; a PLY needs a vertex element
+    var obj = "v 1 2 3\nv 4 5 6\nv 7 8 9.5\nf 1 2 3\n"
+    var tri = read_point_cloud(List[Byte](obj.as_bytes()), "obj")
+    assert_equal(tri.cloud().n_points(), 3)
+    assert_true(tri.positions()[2] == Vector3(7.0, 8.0, 9.5))
+    with assert_raises():
+        _ = read_point_cloud(
+            List[Byte]("ply\nformat ascii 1.0\nend_header\n".as_bytes()), "ply"
+        )
 
 
 def test_uniform_sampling() raises:
