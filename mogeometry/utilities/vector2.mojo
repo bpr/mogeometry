@@ -53,6 +53,14 @@ from std.math import (
     sqrt,
 )
 
+from mogeometry.utilities.arithmetic import (
+    Addable,
+    Multipliable,
+    Negatable,
+    Scalable,
+    Subtractable,
+    TrueDivable,
+)
 from mogeometry.utilities.utilities import (
     clamp,
     fmax,
@@ -64,7 +72,17 @@ from mogeometry.utilities.vector3 import Vector3
 
 
 @fieldwise_init
-struct Vector2(Equatable, TrivialRegisterPassable, Writable):
+struct Vector2(
+    Addable,
+    Equatable,
+    Multipliable,
+    Negatable,
+    Scalable,
+    Subtractable,
+    TrivialRegisterPassable,
+    TrueDivable,
+    Writable,
+):
     """Represents a vector in 2D, `(x, y)`, which is also the complex number
     `x + iy`.
 

@@ -33,8 +33,25 @@ reading the wrong value.
   `reinterpret_to`.
 - A default value is always given (`VertexData[Float64](mesh, 0.0)`):
   Mojo has no `T()` for every `T`.
-- No elementwise arithmetic operators (`A + B`, `A *= 2`) yet; loop over
-  `raw()`.
+- Arithmetic (`a + b`, `2.0 * a`, `-a`, `a %= 3`, `~mask`) applies an
+  operator to every value, as geometry-central's does, but both operands
+  have one value type: `+`, `-`, `*`, `/`, `//`, `%`, `&`, `|`, `^`, `<<`,
+  `>>` between two containers, or a container and a value, on either
+  side, and the compound assignments; unary `-`, `+`, `~`. A value type
+  has an operator when it declares its trait (`Addable`, ...; see
+  `mogeometry.utilities.arithmetic`), which the numbers, `Bool`, and the
+  vectors do; a type without it is a compile error naming the trait.
+  geometry-central's mixed types (`VertexData<double> +
+  VertexData<float>`) need a conversion first, except scaling: vectors
+  (`Scalable`) multiply and divide by a `Float64` or by a container of
+  them (`areas * normals`). `!`, `&&`, and `||` are `~`, `&`, and `|`
+  (Mojo cannot overload the logical operators). A compound assignment
+  applies the binary operator (`a[e] = a[e] + b[e]`), not the value
+  type's own `+=`. A result has the left container's default (the
+  container's, with a value on the left). Two containers must be on one
+  mesh and synced alike: a length mismatch stops the program, and in
+  debug builds so do different mesh tags (geometry-central compares
+  mesh pointers).
 
 Examples:
 
@@ -44,9 +61,26 @@ areas[f] = 1.5
 print(areas[f])  # 1.5
 mesh.flip(e)
 areas.sync(mesh)  # grows or renumbers after mutations
+var doubled = 2.0 * areas  # elementwise arithmetic
 ```
 """
 
+from mogeometry.utilities.arithmetic import (
+    Addable,
+    Andable,
+    FloorDivable,
+    Invertable,
+    LeftShiftable,
+    Modable,
+    Multipliable,
+    Negatable,
+    Orable,
+    RightShiftable,
+    Scalable,
+    Subtractable,
+    TrueDivable,
+    Xorable,
+)
 from mogeometry.utilities.element import (
     MESH_CHECKS,
     ElementMesh,
@@ -125,6 +159,25 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         self._tag = mesh.mesh_tag()
         self._generation = mesh.mesh_generation()
 
+    def __init__(
+        out self,
+        *,
+        var _values: List[Self.ValueType],
+        _like: Self,
+    ):
+        """Creates a container holding `_values`, with another's mesh and
+        default.
+
+        Args:
+            _values: The values, by element index (as many as `_like` has).
+            _like: The container whose mesh, generation, and default the
+                new one takes.
+        """
+        self._data = _values^
+        self._default = Self.ValueType(copy=_like._default)
+        self._tag = _like._tag
+        self._generation = _like._generation
+
     # ===------------------------------------------------------------------=== #
     # Operator dunders
     # ===------------------------------------------------------------------=== #
@@ -186,6 +239,1034 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             i,
         )
         return self._data.unsafe_ptr()[unsafe_offset=i]
+
+    # ===------------------------------------------------------------------=== #
+    # Arithmetic
+    # ===------------------------------------------------------------------=== #
+
+    def __pos__(self) -> Self:
+        """Returns a copy (unary `+`).
+
+        Returns:
+            A copy of the container.
+        """
+        return self.copy()
+
+    def __neg__(self) -> Self:
+        """Returns the elementwise negation `-self[e]`.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Negatable
+        ), "MeshData: `-` needs a ValueType that is Negatable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(-self._data[i])
+        return self._like(out^)
+
+    def __invert__(self) -> Self:
+        """Returns the elementwise inversion `~self[e]`.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Invertable
+        ), "MeshData: `~` needs a ValueType that is Invertable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(~self._data[i])
+        return self._like(out^)
+
+    def __add__(self, other: Self) -> Self:
+        """Returns the elementwise sum `self[e] + other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Addable
+        ), "MeshData: `+` needs a ValueType that is Addable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] + other._data[i])
+        return self._like(out^)
+
+    def __add__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise sum `self[e] + value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Addable
+        ), "MeshData: `+` needs a ValueType that is Addable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] + value)
+        return self._like(out^)
+
+    def __radd__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise sum `value + self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Addable
+        ), "MeshData: `+` needs a ValueType that is Addable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value + self._data[i])
+        return self._like(out^)
+
+    def __iadd__(mut self, other: Self):
+        """Sets each value to `self[e] + other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Addable
+        ), "MeshData: `+` needs a ValueType that is Addable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] + other._data[i]
+
+    def __iadd__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] + value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Addable
+        ), "MeshData: `+` needs a ValueType that is Addable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] + value
+
+    def __sub__(self, other: Self) -> Self:
+        """Returns the elementwise difference `self[e] - other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Subtractable
+        ), "MeshData: `-` needs a ValueType that is Subtractable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] - other._data[i])
+        return self._like(out^)
+
+    def __sub__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise difference `self[e] - value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Subtractable
+        ), "MeshData: `-` needs a ValueType that is Subtractable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] - value)
+        return self._like(out^)
+
+    def __rsub__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise difference `value - self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Subtractable
+        ), "MeshData: `-` needs a ValueType that is Subtractable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value - self._data[i])
+        return self._like(out^)
+
+    def __isub__(mut self, other: Self):
+        """Sets each value to `self[e] - other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Subtractable
+        ), "MeshData: `-` needs a ValueType that is Subtractable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] - other._data[i]
+
+    def __isub__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] - value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Subtractable
+        ), "MeshData: `-` needs a ValueType that is Subtractable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] - value
+
+    def __mul__(self, other: Self) -> Self:
+        """Returns the elementwise product `self[e] * other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Multipliable
+        ), "MeshData: `*` needs a ValueType that is Multipliable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] * other._data[i])
+        return self._like(out^)
+
+    def __mul__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise product `self[e] * value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Multipliable
+        ), "MeshData: `*` needs a ValueType that is Multipliable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] * value)
+        return self._like(out^)
+
+    def __rmul__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise product `value * self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Multipliable
+        ), "MeshData: `*` needs a ValueType that is Multipliable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value * self._data[i])
+        return self._like(out^)
+
+    def __imul__(mut self, other: Self):
+        """Sets each value to `self[e] * other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Multipliable
+        ), "MeshData: `*` needs a ValueType that is Multipliable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] * other._data[i]
+
+    def __imul__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] * value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Multipliable
+        ), "MeshData: `*` needs a ValueType that is Multipliable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] * value
+
+    def __truediv__(self, other: Self) -> Self:
+        """Returns the elementwise quotient `self[e] / other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, TrueDivable
+        ), "MeshData: `/` needs a ValueType that is TrueDivable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] / other._data[i])
+        return self._like(out^)
+
+    def __truediv__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise quotient `self[e] / value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, TrueDivable
+        ), "MeshData: `/` needs a ValueType that is TrueDivable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] / value)
+        return self._like(out^)
+
+    def __rtruediv__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise quotient `value / self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, TrueDivable
+        ), "MeshData: `/` needs a ValueType that is TrueDivable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value / self._data[i])
+        return self._like(out^)
+
+    def __itruediv__(mut self, other: Self):
+        """Sets each value to `self[e] / other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, TrueDivable
+        ), "MeshData: `/` needs a ValueType that is TrueDivable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] / other._data[i]
+
+    def __itruediv__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] / value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, TrueDivable
+        ), "MeshData: `/` needs a ValueType that is TrueDivable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] / value
+
+    def __floordiv__(self, other: Self) -> Self:
+        """Returns the elementwise quotient rounded down `self[e] // other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, FloorDivable
+        ), "MeshData: `//` needs a ValueType that is FloorDivable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] // other._data[i])
+        return self._like(out^)
+
+    def __floordiv__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise quotient rounded down `self[e] // value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, FloorDivable
+        ), "MeshData: `//` needs a ValueType that is FloorDivable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] // value)
+        return self._like(out^)
+
+    def __rfloordiv__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise quotient rounded down `value // self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, FloorDivable
+        ), "MeshData: `//` needs a ValueType that is FloorDivable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value // self._data[i])
+        return self._like(out^)
+
+    def __ifloordiv__(mut self, other: Self):
+        """Sets each value to `self[e] // other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, FloorDivable
+        ), "MeshData: `//` needs a ValueType that is FloorDivable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] // other._data[i]
+
+    def __ifloordiv__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] // value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, FloorDivable
+        ), "MeshData: `//` needs a ValueType that is FloorDivable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] // value
+
+    def __mod__(self, other: Self) -> Self:
+        """Returns the elementwise remainder `self[e] % other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Modable
+        ), "MeshData: `%` needs a ValueType that is Modable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] % other._data[i])
+        return self._like(out^)
+
+    def __mod__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise remainder `self[e] % value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Modable
+        ), "MeshData: `%` needs a ValueType that is Modable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] % value)
+        return self._like(out^)
+
+    def __rmod__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise remainder `value % self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Modable
+        ), "MeshData: `%` needs a ValueType that is Modable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value % self._data[i])
+        return self._like(out^)
+
+    def __imod__(mut self, other: Self):
+        """Sets each value to `self[e] % other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Modable
+        ), "MeshData: `%` needs a ValueType that is Modable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] % other._data[i]
+
+    def __imod__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] % value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Modable
+        ), "MeshData: `%` needs a ValueType that is Modable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] % value
+
+    def __and__(self, other: Self) -> Self:
+        """Returns the elementwise conjunction `self[e] & other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Andable
+        ), "MeshData: `&` needs a ValueType that is Andable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] & other._data[i])
+        return self._like(out^)
+
+    def __and__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise conjunction `self[e] & value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Andable
+        ), "MeshData: `&` needs a ValueType that is Andable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] & value)
+        return self._like(out^)
+
+    def __rand__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise conjunction `value & self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Andable
+        ), "MeshData: `&` needs a ValueType that is Andable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value & self._data[i])
+        return self._like(out^)
+
+    def __iand__(mut self, other: Self):
+        """Sets each value to `self[e] & other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Andable
+        ), "MeshData: `&` needs a ValueType that is Andable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] & other._data[i]
+
+    def __iand__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] & value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Andable
+        ), "MeshData: `&` needs a ValueType that is Andable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] & value
+
+    def __or__(self, other: Self) -> Self:
+        """Returns the elementwise disjunction `self[e] | other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Orable
+        ), "MeshData: `|` needs a ValueType that is Orable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] | other._data[i])
+        return self._like(out^)
+
+    def __or__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise disjunction `self[e] | value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Orable
+        ), "MeshData: `|` needs a ValueType that is Orable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] | value)
+        return self._like(out^)
+
+    def __ror__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise disjunction `value | self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Orable
+        ), "MeshData: `|` needs a ValueType that is Orable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value | self._data[i])
+        return self._like(out^)
+
+    def __ior__(mut self, other: Self):
+        """Sets each value to `self[e] | other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Orable
+        ), "MeshData: `|` needs a ValueType that is Orable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] | other._data[i]
+
+    def __ior__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] | value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Orable
+        ), "MeshData: `|` needs a ValueType that is Orable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] | value
+
+    def __xor__(self, other: Self) -> Self:
+        """Returns the elementwise exclusive or `self[e] ^ other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Xorable
+        ), "MeshData: `^` needs a ValueType that is Xorable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] ^ other._data[i])
+        return self._like(out^)
+
+    def __xor__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise exclusive or `self[e] ^ value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Xorable
+        ), "MeshData: `^` needs a ValueType that is Xorable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] ^ value)
+        return self._like(out^)
+
+    def __rxor__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise exclusive or `value ^ self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Xorable
+        ), "MeshData: `^` needs a ValueType that is Xorable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value ^ self._data[i])
+        return self._like(out^)
+
+    def __ixor__(mut self, other: Self):
+        """Sets each value to `self[e] ^ other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Xorable
+        ), "MeshData: `^` needs a ValueType that is Xorable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] ^ other._data[i]
+
+    def __ixor__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] ^ value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, Xorable
+        ), "MeshData: `^` needs a ValueType that is Xorable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] ^ value
+
+    def __lshift__(self, other: Self) -> Self:
+        """Returns the elementwise left shift `self[e] << other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, LeftShiftable
+        ), "MeshData: `<<` needs a ValueType that is LeftShiftable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] << other._data[i])
+        return self._like(out^)
+
+    def __lshift__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise left shift `self[e] << value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, LeftShiftable
+        ), "MeshData: `<<` needs a ValueType that is LeftShiftable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] << value)
+        return self._like(out^)
+
+    def __rlshift__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise left shift `value << self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, LeftShiftable
+        ), "MeshData: `<<` needs a ValueType that is LeftShiftable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value << self._data[i])
+        return self._like(out^)
+
+    def __ilshift__(mut self, other: Self):
+        """Sets each value to `self[e] << other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, LeftShiftable
+        ), "MeshData: `<<` needs a ValueType that is LeftShiftable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] << other._data[i]
+
+    def __ilshift__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] << value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, LeftShiftable
+        ), "MeshData: `<<` needs a ValueType that is LeftShiftable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] << value
+
+    def __rshift__(self, other: Self) -> Self:
+        """Returns the elementwise right shift `self[e] >> other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, RightShiftable
+        ), "MeshData: `>>` needs a ValueType that is RightShiftable"
+        self._check_matches(other)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] >> other._data[i])
+        return self._like(out^)
+
+    def __rshift__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise right shift `self[e] >> value`.
+
+        Args:
+            value: The right operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, RightShiftable
+        ), "MeshData: `>>` needs a ValueType that is RightShiftable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] >> value)
+        return self._like(out^)
+
+    def __rrshift__(self, value: Self.ValueType) -> Self:
+        """Returns the elementwise right shift `value >> self[e]`.
+
+        Args:
+            value: The left operand for every element.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, RightShiftable
+        ), "MeshData: `>>` needs a ValueType that is RightShiftable"
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(value >> self._data[i])
+        return self._like(out^)
+
+    def __irshift__(mut self, other: Self):
+        """Sets each value to `self[e] >> other[e]`.
+
+        Args:
+            other: Values on the same mesh, synced alike.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, RightShiftable
+        ), "MeshData: `>>` needs a ValueType that is RightShiftable"
+        self._check_matches(other)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] >> other._data[i]
+
+    def __irshift__(mut self, value: Self.ValueType):
+        """Sets each value to `self[e] >> value`.
+
+        Args:
+            value: The right operand for every element.
+        """
+        comptime assert conforms_to(
+            Self.ValueType, RightShiftable
+        ), "MeshData: `>>` needs a ValueType that is RightShiftable"
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] >> value
+
+    def __mul__(
+        self, s: Float64
+    ) -> Self where conforms_to(Self.ValueType, Scalable):
+        """Returns each value scaled by `s`.
+
+        Args:
+            s: The number.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] * s)
+        return self._like(out^)
+
+    def __mul__(
+        self, scales: MeshData[Self.ElementType, Float64]
+    ) -> Self where conforms_to(Self.ValueType, Scalable):
+        """Returns each value scaled by its element's number,
+        `self[e] * scales[e]`.
+
+        Args:
+            scales: Numbers on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        self._check_matches(scales)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] * scales._data[i])
+        return self._like(out^)
+
+    def __imul__(
+        mut self, s: Float64
+    ) where conforms_to(Self.ValueType, Scalable):
+        """Sets each value to itself scaled by `s`.
+
+        Args:
+            s: The number.
+        """
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] * s
+
+    def __imul__(
+        mut self, scales: MeshData[Self.ElementType, Float64]
+    ) where conforms_to(Self.ValueType, Scalable):
+        """Sets each value to itself scaled by its element's number.
+
+        Args:
+            scales: Numbers on the same mesh, synced alike.
+        """
+        self._check_matches(scales)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] * scales._data[i]
+
+    def __truediv__(
+        self, s: Float64
+    ) -> Self where conforms_to(Self.ValueType, Scalable):
+        """Returns each value divided by `s`.
+
+        Args:
+            s: The number.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] / s)
+        return self._like(out^)
+
+    def __truediv__(
+        self, scales: MeshData[Self.ElementType, Float64]
+    ) -> Self where conforms_to(Self.ValueType, Scalable):
+        """Returns each value divided by its element's number,
+        `self[e] / scales[e]`.
+
+        Args:
+            scales: Numbers on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        self._check_matches(scales)
+        var out = List[Self.ValueType](capacity=len(self._data))
+        for i in range(len(self._data)):
+            out.append(self._data[i] / scales._data[i])
+        return self._like(out^)
+
+    def __itruediv__(
+        mut self, s: Float64
+    ) where conforms_to(Self.ValueType, Scalable):
+        """Sets each value to itself divided by `s`.
+
+        Args:
+            s: The number.
+        """
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] / s
+
+    def __itruediv__(
+        mut self, scales: MeshData[Self.ElementType, Float64]
+    ) where conforms_to(Self.ValueType, Scalable):
+        """Sets each value to itself divided by its element's number.
+
+        Args:
+            scales: Numbers on the same mesh, synced alike.
+        """
+        self._check_matches(scales)
+        for i in range(len(self._data)):
+            self._data[i] = self._data[i] / scales._data[i]
+
+    def __rmul__(
+        self, s: Float64
+    ) -> Self where conforms_to(Self.ValueType, Scalable):
+        """Returns each value scaled by `s` (`s * self`).
+
+        Args:
+            s: The number.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        return self * s
+
+    def __rmul__(
+        self, scales: MeshData[Self.ElementType, Float64]
+    ) -> Self where conforms_to(Self.ValueType, Scalable):
+        """Returns each value scaled by its element's number
+        (`scales * self`).
+
+        Args:
+            scales: Numbers on the same mesh, synced alike.
+
+        Returns:
+            A container on the same mesh, with `self`'s default.
+        """
+        return self * scales
 
     # ===------------------------------------------------------------------=== #
     # Trait implementations
@@ -295,3 +1376,37 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             self._data.resize(n, Self.ValueType(copy=self._default))
         while len(self._data) < n:
             self._data.append(Self.ValueType(copy=self._default))
+
+    # ===------------------------------------------------------------------=== #
+    # Private helpers
+    # ===------------------------------------------------------------------=== #
+
+    @always_inline
+    def _like(self, var values: List[Self.ValueType]) -> Self:
+        """Returns a container on `self`'s mesh holding `values`, with
+        `self`'s default."""
+        return Self(_values=values^, _like=self)
+
+    @always_inline
+    def _check_matches[
+        OtherValue: Copyable & Deinitable
+    ](self, other: MeshData[Self.ElementType, OtherValue]):
+        """Checks that `other` is on the same mesh and synced alike
+        (stops the program otherwise; the tags only in debug builds)."""
+        comptime if MESH_CHECKS:
+            debug_assert[assert_mode="safe"](
+                self._tag == other._tag,
+                "MeshData: expected operands on one mesh, synced alike;",
+                " found tags ",
+                self._tag,
+                " and ",
+                other._tag,
+            )
+        debug_assert[assert_mode="safe"](
+            len(self._data) == len(other._data),
+            "MeshData: expected operands of equal length (synced alike);",
+            " found ",
+            len(self._data),
+            " and ",
+            len(other._data),
+        )

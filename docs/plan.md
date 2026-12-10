@@ -83,7 +83,17 @@ library is about 40,000 lines of C++.
    experiments) it leaves a third as many repeated edges (1 in 800 to
    3,500 edges, from 1 in 200 to 800), and every repaired scan written
    with `KEEP` reads back the same (4 of 5 did not before).
-   *Deferred:* `MeshData` arithmetic operators, `RichSurfaceMeshData`.
+   *`MeshData` arithmetic (2026-12-09):* every operator of
+   geometry-central's (`+ - * / % & | ^ << >>` between containers, or a
+   container and a value on either side, the compound assignments,
+   unary `- + ~`), plus `//`, for value types declaring the operator's
+   trait (`mogeometry/utilities/arithmetic.mojo`; the numbers and `Bool`
+   through an `__extension` of `SIMD` and `Bool`, since the standard
+   library names no arithmetic traits). Operands have one value type
+   (no `double` with `float`), except vectors scaled by a `Float64` or a
+   container of them. Tested by geometry-central's six arithmetic cases,
+   per-element values, and an uncompressed mesh.
+   *Deferred:* `RichSurfaceMeshData`.
 3. **Geometry** (`base_geometry_interface`, `intrinsic_`,
    `extrinsic_`, `embedded_geometry_interface`,
    `edge_length_geometry`, `vertex_position_geometry`): edge lengths,
@@ -245,8 +255,7 @@ library is about 40,000 lines of C++.
    `RandomGenerator` (`std::mt19937` and libstdc++'s distributions, so
    seeded runs repeat geometry-central's). Layer 7 is done, and with it
    the port of geometry-central's algorithms.
-   *Not ported:* `RichSurfaceMeshData`,
-   `MeshData` arithmetic, `tri_tri_intersection`, and
+   *Not ported:* `RichSurfaceMeshData`, `tri_tri_intersection`, and
    `point_cloud_io`'s stream forms; geometries and algorithms on the
    general `SurfaceMesh` (layer 2 has the mesh itself).
 

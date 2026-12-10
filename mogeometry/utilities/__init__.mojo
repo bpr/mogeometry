@@ -2,11 +2,28 @@
 
 This is geometry-central's `utilities/` directory: small vectors
 (`Vector2`, `Vector3`), quaternions, elementary geometry, disjoint sets,
-the element handles and data containers of meshes, and number and file
-parsing; and, from its `numerical/`, complex systems in real form
-(`ComplexTriplets`).
+the element handles and data containers of meshes (with traits naming
+the arithmetic operators their values have, `Addable`, ...), and number
+and file parsing; and, from its `numerical/`, complex systems in real
+form (`ComplexTriplets`).
 """
 
+from mogeometry.utilities.arithmetic import (
+    Addable,
+    Andable,
+    FloorDivable,
+    Invertable,
+    LeftShiftable,
+    Modable,
+    Multipliable,
+    Negatable,
+    Orable,
+    RightShiftable,
+    Scalable,
+    Subtractable,
+    TrueDivable,
+    Xorable,
+)
 from mogeometry.utilities.disjoint_sets import DisjointSets, MarkedDisjointSets
 from mogeometry.utilities.element import (
     INVALID_IND,

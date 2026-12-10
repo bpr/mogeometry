@@ -43,6 +43,12 @@ print(Vector3(2.0, 3.0, 6.0).norm())  # 7.0
 
 from std.math import acos, atan2, cos, inf, isfinite, isnan, nan, sin, sqrt
 
+from mogeometry.utilities.arithmetic import (
+    Addable,
+    Negatable,
+    Scalable,
+    Subtractable,
+)
 from mogeometry.utilities.utilities import clamp, fmax, fmin
 
 
@@ -65,7 +71,15 @@ struct TangentBasis(TrivialRegisterPassable, Writable):
         writer.write("(", self.basis_x, ", ", self.basis_y, ")")
 
 
-struct Vector3(Equatable, TrivialRegisterPassable, Writable):
+struct Vector3(
+    Addable,
+    Equatable,
+    Negatable,
+    Scalable,
+    Subtractable,
+    TrivialRegisterPassable,
+    Writable,
+):
     """Represents a vector in 3D, `(x, y, z)`.
 
     Arithmetic is componentwise; `*` and `/` take a scalar. Dividing by a

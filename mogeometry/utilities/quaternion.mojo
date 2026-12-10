@@ -59,10 +59,26 @@ print((q * Quaternion(Vector3(1.0, 0.0, 0.0)) * q.bar()).im)  # ~<0, 1, 0>
 
 from std.math import atan2, nan, sin, sqrt
 
+from mogeometry.utilities.arithmetic import (
+    Addable,
+    Multipliable,
+    Negatable,
+    Scalable,
+    Subtractable,
+)
 from mogeometry.utilities.vector3 import Vector3
 
 
-struct Quaternion(Equatable, TrivialRegisterPassable, Writable):
+struct Quaternion(
+    Addable,
+    Equatable,
+    Multipliable,
+    Negatable,
+    Scalable,
+    Subtractable,
+    TrivialRegisterPassable,
+    Writable,
+):
     """Represents a quaternion `re + im.x i + im.y j + im.z k`.
 
     `+`, `-`, and scaling act on all four components; `*` between two

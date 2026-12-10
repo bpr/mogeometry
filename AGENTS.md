@@ -29,7 +29,8 @@ Status: the start of layer 1 is ported (`Vector2`, `Vector3`,
 `DisjointSets`, `RandomGenerator`, `NearestNeighborFinder`), and the
 start of layer 2: `ManifoldSurfaceMesh` built from face lists (or a twin
 list), its
-element handles, navigation and iterators, `MeshData` containers, the
+element handles, navigation and iterators, `MeshData` containers (with
+elementwise arithmetic), the
 mutations and `compress()`, and mesh files (OBJ, PLY, STL, OFF in; OBJ
 out) through `SimplePolygonMesh` and `meshio`, with an optional
 reordering for memory locality (`ElementOrder`), and the general
@@ -118,11 +119,12 @@ Packages follow geometry-central's directories, so a C++ file maps to one
 Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 `mogeometry/surface/heat_method_distance.mojo`):
 
-- `mogeometry/utilities`: vectors, quaternions, elementary geometry,
-  disjoint sets, nearest neighbors, and what meshes and point clouds
-  share: element handles (`element.mojo`), `MeshData`, and file reading
-  (`scan.mojo`, a byte reader with correctly rounded number parsing;
-  `ply.mojo`, after happly, geometry-central's PLY library).
+- `mogeometry/utilities`: vectors, quaternions, operator traits
+  (`arithmetic.mojo`), elementary geometry, disjoint sets, nearest
+  neighbors, and what meshes and point clouds share: element handles
+  (`element.mojo`), `MeshData`, and file reading (`scan.mojo`, a byte
+  reader with correctly rounded number parsing; `ply.mojo`, after
+  happly, geometry-central's PLY library).
 - `mogeometry/surface`: meshes, mesh data, geometry, algorithms.
 - `mogeometry/pointcloud`: point clouds.
 - `mogeometry/__init__.mojo` re-exports the public API (add new public
@@ -309,6 +311,22 @@ Record each decision here, with its reason, when it is made.
   more compressions behind than that raises in `sync`. A `compress()`
   always bumps the generation, even when nothing was deleted, since
   trimming the face capacity moves the boundary loops' face indices.
+- **Container arithmetic is gated by per-operator traits.**
+  `MeshData`'s operators (`a + b`, `2.0 * a`, `mask &= b`) exist for every
+  value type and check in their body, `comptime assert
+  conforms_to(Self.ValueType, Addable)`, so a type without the operator
+  is a compile error naming the trait. The traits are declared in
+  `mogeometry/utilities/arithmetic.mojo` (the standard library has none)
+  and the numbers and `Bool` get them by `__extension SIMD(...)` and
+  `__extension Bool(...)`. Two Mojo behaviors shaped this (checked on
+  1.3.0.dev2026110305): a `where conforms_to(...)` clause on a method
+  does not see an extension's conformance for a concrete type
+  (`MeshData[Vertex, Float64]` fails it), while a `comptime assert` in
+  the body does, and refines the type so `+` resolves; and a method's
+  `self` cannot be rebound to a narrower type. The vector scalings
+  (`Scalable`: times or divided by a `Float64`) do use `where`, which
+  keeps them away from number containers, whose `* value` overload
+  would otherwise be ambiguous with them.
 - **Two mesh types; the algorithms take the manifold one.** The mesh
   the geometries and algorithms use is geometry-central's
   `ManifoldSurfaceMesh`: implicit twins (`twin(h) = h ^ 1`,

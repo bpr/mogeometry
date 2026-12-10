@@ -30,6 +30,9 @@ from mogeometry import (
     Halfedge,
     ManifoldSurfaceMesh,
     MarkedDisjointSets,
+    Quaternion,
+    Vector2,
+    Vector3,
     Vertex,
     VertexData,
 )
@@ -671,6 +674,252 @@ def test_container_sync() raises:
     var other = _mesh("annulus")
     with assert_raises(contains="not the mesh"):
         data.sync(other)
+
+
+# ===----------------------------------------------------------------------=== #
+# Container arithmetic
+# ===----------------------------------------------------------------------=== #
+# geometry-central's ContainerArithmetic* tests, on bob_small (they use spot;
+# the operators don't look at the mesh). Their "different type" cases
+# (double with float) need a conversion here, so they are left out.
+
+
+def _all_equal[
+    T: Copyable & Deinitable & Equatable & Writable
+](mesh: ManifoldSurfaceMesh, data: VertexData[T], want: T) raises:
+    for v in mesh.vertices():
+        assert_equal(data[v], want)
+
+
+def test_container_arithmetic_plus() raises:
+    var mesh = _mesh("bob_small")
+    var a = VertexData[Float64](mesh, 1.0)
+    var b = VertexData[Float64](mesh, 2.0)
+    _all_equal(mesh, a + b, 3.0)
+    a += b
+    _all_equal(mesh, a, 3.0)
+    var c = VertexData[Float64](mesh, 1.0)
+    var x = 2.0
+    c = c + x
+    c = x + c
+    c += x
+    c = c + 3.0
+    c = 3.0 + c
+    c += 3.0
+    _all_equal(mesh, c, 16.0)
+    _all_equal(mesh, +c, 16.0)
+
+
+def test_container_arithmetic_minus() raises:
+    var mesh = _mesh("bob_small")
+    var a = VertexData[Float64](mesh, 1.0)
+    var b = VertexData[Float64](mesh, 2.0)
+    _all_equal(mesh, a - b, -1.0)
+    a -= b
+    _all_equal(mesh, a, -1.0)
+    var c = VertexData[Float64](mesh, 1.0)
+    c = c - 2.0  # -1
+    c = 2.0 - c  # 3
+    c -= 2.0  # 1
+    c = c - 3.0  # -2
+    c = 3.0 - c  # 5
+    c -= 3.0  # 2
+    _all_equal(mesh, c, 2.0)
+
+
+def test_container_arithmetic_mult() raises:
+    var mesh = _mesh("bob_small")
+    _all_equal(
+        mesh,
+        VertexData[Float64](mesh, 3.0) * VertexData[Float64](mesh, 2.0),
+        6.0,
+    )
+    # "very different type": numbers times vectors
+    var a = VertexData[Float64](mesh, 2.0)
+    var b = VertexData[Vector3](mesh, Vector3(1.0, 2.0, 3.0))
+    _all_equal(mesh, a * b, Vector3(2.0, 4.0, 6.0))
+    _all_equal(mesh, b * a, Vector3(2.0, 4.0, 6.0))
+    var c = VertexData[Float64](mesh, 2.0)
+    c *= VertexData[Float64](mesh, 3.0)
+    _all_equal(mesh, c, 6.0)
+    var d = VertexData[Float64](mesh, 1.0)
+    d = d * 2.0  # 2
+    d = 2.0 * d  # 4
+    d *= 2.0  # 8
+    d = d * 3.0  # 24
+    d = 3.0 * d  # 72
+    d *= 3.0  # 216
+    _all_equal(mesh, d, 216.0)
+
+
+def test_container_arithmetic_div() raises:
+    var mesh = _mesh("bob_small")
+    var a = VertexData[Float64](mesh, 3.0)
+    var b = VertexData[Float64](mesh, 2.0)
+    _all_equal(mesh, a / b, 1.5)
+    a /= b
+    _all_equal(mesh, a, 1.5)
+    var c = VertexData[Float64](mesh, 1.0)
+    c = c / 1.0
+    c = 1.0 / c
+    c /= 1.0
+    _all_equal(mesh, c, 1.0)
+    var d = VertexData[Float64](mesh, 3.0)
+    d = 6.0 / d  # 2
+    d = d / 4.0  # 0.5
+    _all_equal(mesh, d, 0.5)
+
+
+def test_container_arithmetic_mod() raises:
+    var mesh = _mesh("bob_small")
+    var a = VertexData[Int](mesh, 3)
+    var b = VertexData[Int](mesh, 2)
+    _all_equal(mesh, a % b, 1)
+    a %= b
+    _all_equal(mesh, a, 1)
+    var c = VertexData[Int](mesh, 9)
+    _all_equal(mesh, c % 7, 2)
+    _all_equal(mesh, 7 % c, 7)
+    c %= 7
+    _all_equal(mesh, c, 2)
+    _all_equal(mesh, VertexData[Int](mesh, -7) // 2, -4)  # floors
+    _all_equal(mesh, VertexData[Float64](mesh, 7.5) % 2.0, 1.5)
+
+
+def test_container_arithmetic_unary() raises:
+    var mesh = _mesh("bob_small")
+    var a = VertexData[Float64](mesh, 3.0)
+    _all_equal(mesh, +a, 3.0)
+    _all_equal(mesh, -a, -3.0)
+    _all_equal(mesh, ~VertexData[Bool](mesh, False), True)  # `!A`
+    _all_equal(mesh, ~VertexData[Int](mesh, 5), -6)
+    _all_equal(
+        mesh,
+        -VertexData[Vector3](mesh, Vector3(1.0, -2.0, 0.5)),
+        Vector3(-1.0, 2.0, -0.5),
+    )
+
+
+def test_container_arithmetic_bitwise() raises:
+    var mesh = _mesh("bob_small")
+    var t = VertexData[Bool](mesh, True)
+    var f = VertexData[Bool](mesh, False)
+    _all_equal(mesh, t & f, False)
+    _all_equal(mesh, t | f, True)
+    _all_equal(mesh, t ^ t, False)
+    _all_equal(mesh, False | t, True)
+    var m = VertexData[Bool](mesh, True)
+    m &= f
+    _all_equal(mesh, m, False)
+    m |= True
+    _all_equal(mesh, m, True)
+    m ^= t
+    _all_equal(mesh, m, False)
+    var i = VertexData[Int](mesh, 12)
+    _all_equal(mesh, i & 10, 8)
+    _all_equal(mesh, i | 3, 15)
+    _all_equal(mesh, i ^ 4, 8)
+    _all_equal(mesh, i << 2, 48)
+    _all_equal(mesh, i >> 2, 3)
+    _all_equal(mesh, 1 << VertexData[Int](mesh, 4), 16)
+    i <<= 1
+    i >>= 3
+    _all_equal(mesh, i, 3)
+
+
+def test_container_arithmetic_per_element() raises:
+    # Values that differ by element, so a shifted or reversed loop fails.
+    var mesh = _mesh("bob_small")
+    var a = VertexData[Float64](mesh, 0.0)
+    var b = VertexData[Float64](mesh, 0.0)
+    var p = VertexData[Vector3](mesh, Vector3(0.0, 0.0, 0.0))
+    for v in mesh.vertices():
+        var k = Float64(v.index())
+        a[v] = k
+        b[v] = 2.0 * k + 1.0
+        p[v] = Vector3(k, 1.0, -k)
+    var s = a + b
+    var q = b / (a + 1.0)
+    var r = a * p
+    var u = p / b
+    var w = (p - p * 2.0) + p
+    for v in mesh.vertices():
+        var k = Float64(v.index())
+        assert_equal(s[v], 3.0 * k + 1.0)
+        assert_equal(q[v], (2.0 * k + 1.0) / (k + 1.0))
+        assert_equal(r[v], Vector3(k * k, k, -k * k))
+        assert_equal(u[v], Vector3(k, 1.0, -k) / (2.0 * k + 1.0))
+        assert_equal(w[v], Vector3(0.0, 0.0, 0.0))
+    p /= b
+    p *= 2.0
+    p /= 2.0
+    p *= b
+    for v in mesh.vertices():
+        var k = Float64(v.index())
+        var want = Vector3(k, 1.0, -k) / (2.0 * k + 1.0) * (2.0 * k + 1.0)
+        assert_equal(p[v], want)
+
+
+def test_container_arithmetic_vector_types() raises:
+    var mesh = _mesh("tet")
+    var z = VertexData[Vector2](mesh, Vector2(1.0, 2.0))
+    _all_equal(mesh, z * z, Vector2(-3.0, 4.0))  # complex product
+    _all_equal(mesh, (z * z) / z, Vector2(1.0, 2.0))
+    _all_equal(mesh, 0.5 * z - z, Vector2(-0.5, -1.0))
+    var i = Quaternion(0.0, 1.0, 0.0, 0.0)
+    var j = Quaternion(0.0, 0.0, 1.0, 0.0)
+    var q = FaceData[Quaternion](mesh, i)
+    _all_faces_equal(mesh, q * j, Quaternion(0.0, 0.0, 0.0, 1.0))
+    _all_faces_equal(mesh, j * q, Quaternion(0.0, 0.0, 0.0, -1.0))
+    _all_faces_equal(mesh, q * 2.0 + q, 3.0 * i)
+
+
+def _all_faces_equal[
+    T: Copyable & Deinitable & Equatable & Writable
+](mesh: ManifoldSurfaceMesh, data: FaceData[T], want: T) raises:
+    for f in mesh.faces():
+        assert_equal(data[f], want)
+
+
+def test_container_arithmetic_defaults_and_mutation() raises:
+    # geometry-central's TODO: a mesh with deleted elements. The operators
+    # run over every index, dead ones included, and the results sync like
+    # any container.
+    var mesh = _mesh("grid_triangles")
+    var a = VertexData[Float64](mesh, 1.0)
+    var b = VertexData[Float64](mesh, 2.0)
+    for v in mesh.vertices():
+        a[v] = Float64(v.index())
+    var interior = Edge()
+    for e in mesh.edges():
+        if not mesh.is_boundary(e):
+            interior = e
+            break
+    _ = mesh.collapse_edge_triangular(interior)
+    assert_false(mesh.is_compressed())
+    a.sync(mesh)
+    b.sync(mesh)
+    var c = a * b
+    assert_equal(len(c), len(a))
+    assert_equal(c.default(), a.default())
+    assert_equal((3.0 - b).default(), b.default())
+    var want = Dict[Int, Float64]()
+    for v in mesh.vertices():
+        assert_equal(c[v], 2.0 * Float64(v.index()))
+        want[v.index()] = c[v]
+    var old = List[Int]()
+    for v in mesh.vertices():
+        old.append(v.index())
+    mesh.compress()
+    c.sync(mesh)
+    var k = 0
+    for v in mesh.vertices():
+        assert_equal(c[v], want[old[k]])
+        k += 1
+    # a new vertex gets the result's default (the left operand's)
+    _ = mesh.insert_vertex(mesh.face(0))
+    c.sync(mesh)
+    assert_equal(c[mesh.vertex(mesh.n_vertices() - 1)], 1.0)
 
 
 # ===----------------------------------------------------------------------=== #
