@@ -2,7 +2,8 @@
 
 This is geometry-central's `utilities/` directory: small vectors
 (`Vector2`, `Vector3`), quaternions, elementary geometry (with
-triangle-triangle intersection), disjoint sets, the element handles
+triangle-triangle intersection, and polygons split into triangles by
+ear clipping), disjoint sets, the element handles
 and data containers of meshes (with traits naming the arithmetic
 operators their values have, `Addable`, ...), and number and file
 parsing; and, from its `numerical/`, complex systems in real
@@ -68,6 +69,7 @@ from mogeometry.utilities.ply import (
     PlyProperty,
     read_ply,
 )
+from mogeometry.utilities.polygon_triangulation import triangulate_polygon
 from mogeometry.utilities.quaternion import Quaternion
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.tri_tri_intersect import (

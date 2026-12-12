@@ -771,6 +771,66 @@ def test_triangulate_splits_texture_coordinates() raises:
         bad.triangulate()
 
 
+def test_triangulate_nonconvex_faces() raises:
+    """An L-shaped prism whose L faces start beside the reflex corner (so
+    their fans would overlap), turned inside out, is oriented outward and
+    triangulated into a closed surface of the prism's area and volume, its
+    texture coordinates following the corners."""
+    var l: List[Vector2] = [
+        Vector2(2, 1),
+        Vector2(1, 1),
+        Vector2(1, 2),
+        Vector2(0, 2),
+        Vector2(0, 0),
+        Vector2(2, 0),
+    ]
+    var text = String()
+    for z in range(2):
+        for p in l:
+            text += String("v ", p.x, " ", p.y, " ", z, "\n")
+            text += String("vt ", p.x, " ", p.y, "\n")
+
+    def corner(i: Int) -> String:
+        return String(" ", i + 1, "/", i + 1)
+
+    text += "f" + corner(0)
+    for i in range(5, 0, -1):
+        text += corner(i)
+    text += "\nf"
+    for i in range(6):
+        text += corner(6 + i)
+    text += "\n"
+    for i in range(6):
+        var j = (i + 1) % 6
+        text += String(
+            "f", corner(i), corner(j), corner(6 + j), corner(6 + i), "\n"
+        )
+    var m = obj(text)
+    for i in range(len(m.polygons)):
+        m.polygons[i].reverse()
+        m.param_coordinates[i].reverse()
+    m.consistently_orient_faces()
+    m.triangulate()
+    assert_equal(len(m.polygons), 2 * 4 + 6 * 2)
+    var area = 0.0
+    var six_volumes = 0.0
+    for f in range(len(m.polygons)):
+        ref t = m.polygons[f]
+        var a = m.vertex_coordinates[t[0]]
+        var b = m.vertex_coordinates[t[1]]
+        var c = m.vertex_coordinates[t[2]]
+        area += 0.5 * (b - a).cross(c - a).norm()
+        six_volumes += a.dot(b.cross(c))
+        for k in range(3):
+            var p = m.vertex_coordinates[t[k]]
+            assert_true(m.param_coordinates[f][k] == Vector2(p.x, p.y))
+    assert_equal(area, 2.0 * 3.0 + 8.0)
+    assert_equal(six_volumes, 6.0 * 3.0)
+    var mesh = ManifoldSurfaceMesh(m.polygons)
+    assert_equal(mesh.n_boundary_loops(), 0)
+    assert_equal(mesh.euler_characteristic(), 2)
+
+
 def test_consistently_orient_faces_makes_a_mesh() raises:
     # the misoriented strips become a manifold, oriented mesh once the
     # nonmanifold fan is dropped

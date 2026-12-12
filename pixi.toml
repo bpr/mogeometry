@@ -22,6 +22,9 @@ format = "mojo format mogeometry tests benchmarks"
 bench-handles = "mojo run -D ASSERT=none -I . benchmarks/bench_handles.mojo"
 bench-vector3 = "mojo run -D ASSERT=none -I . benchmarks/bench_vector3_layout.mojo"
 bench-order = "mojo run -D ASSERT=none -I . benchmarks/bench_element_order.mojo"
+# mogeometry against geometry-central, stage by stage (build geometry-central's
+# side first: `pixi run -e gcbench bench-gc-build`)
+bench-gc = "bash benchmarks/bench_vs_geometry_central.sh run"
 # MojoDEC's DEC operators on the geometry meshes (needs ../MojoDEC)
 ref-mojodec = "bash tests/data/build_mojodec_reference.sh"
 # `pixi run doc-check [--update | --list PATTERN]`: doc string warnings
@@ -50,5 +53,16 @@ eigen = "==3.3.9"
 [feature.ref.tasks]
 ref-data = "bash tests/data/build_reference.sh"
 
+# Timing against geometry-central (benchmarks/bench_vs_geometry_central.sh):
+# the reference environment and SuiteSparse, which geometry-central's CMake
+# uses when it finds it (CHOLMOD and UMFPACK in place of Eigen's solvers).
+# `pixi run -e gcbench bench-gc-build`
+[feature.gcbench.dependencies]
+suitesparse = "*"
+
+[feature.gcbench.tasks]
+bench-gc-build = "bash benchmarks/bench_vs_geometry_central.sh build"
+
 [environments]
 ref = { features = ["ref"], no-default-feature = true }
+gcbench = { features = ["ref", "gcbench"], no-default-feature = true }

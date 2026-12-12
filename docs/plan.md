@@ -294,9 +294,17 @@ Visvalingam-Whyatt); polygon booleans by map overlay; polygonization
 but not keep its numerics: every predicate compares against one
 absolute, thread-global tolerance (`DECIMAL_PRECISION`, about 1e-9), so
 results depend on scale, and its "minimum" bounding ball is Ritter's
-approximation (Welzl's algorithm is exact). Its ear clipping would also
-fix `SimplePolygonMesh.triangulate`, which fans non-convex faces. A
-reference driver can build it with the `ref` environment's gcc 15.
+approximation (Welzl's algorithm is exact). A reference driver can
+build it with the `ref` environment's gcc 15.
+*Done:* ear clipping (2026-12-11, written from Eberly's description, not
+geompp's code), `triangulate_polygon`: each polygon projected onto the
+coordinate plane most nearly perpendicular to its area vector (no
+rounding), corners tried in the fan's order so strictly convex faces
+keep geometry-central's fan, and a best-shaped corner clipped when a
+polygon that is not simple runs out of ears. `SimplePolygonMesh`'s
+`triangulate` and the outward votes of `consistently_orient_faces` use
+it (geometry-central fans every face, covering part of a non-convex one
+twice).
 
 `numerical/` (Eigen and SuiteSparse wrappers) is not ported: its users
 call molina's `CSRMatrix`, `SparseLDLT`/`SparseCholesky`, `cg`,
@@ -339,6 +347,34 @@ is the block `[[a, -b], [b, a]]` at rows `2i, 2i + 1` and columns
 Comparisons to run before a choice hardens. Each records what to
 measure and where; the result and the decision go in AGENTS.md
 (Architecture).
+
+- **Against geometry-central** (2026-12-11, i7-10875H, otherwise idle;
+  `pixi run bench-gc tests/meshes/spot.ply`, medians of three runs, one
+  thread). geometry-central built with `-O3 -march=native -DNDEBUG`,
+  with Eigen's solvers and with SuiteSparse; ratios are its time over
+  the port's (above 1: the port is faster).
+  - Faster: building a mesh from faces (1M-face torus: 245 ms against
+    1,430, 5.8x; reading spot 2.5x), the heat method's factorizations
+    (molina's supernodal Cholesky: 14.2 s against 44.3 with Eigen's
+    `SimplicialLDLT` and 22.1 with CHOLMOD on the 1M torus; 3.1 and 1.6x,
+    3.2 and 4.1x at 100K faces), exact geodesics (1.3x), the point
+    cloud's heat solver and first distance (1.4 and 1.8x), edge lengths
+    and face areas (1.4 to 1.6x).
+  - Even (within 10%): fast marching, the heat method's distance query,
+    the cotan Laplacian's assembly, the point cloud's neighbors, tangent
+    coordinates (Eigen build), and tufted triangulation (5.7 s against
+    5.3).
+  - Slower: point cloud normals (1,394 ms against 357: 0.26), the point
+    cloud Laplacian (0.61), and on the 1M torus the lumped mass matrix
+    (0.62) and cotan weights (0.79), though not at 100K faces; spot's
+    heat factorization (10.6 ms against 6.9, 0.65: small systems).
+  - So the serial hot spots to fix first are the normals and the
+    tufted triangulation (5.7 of the cloud's 12.7 s, as in
+    geometry-central), then the point cloud Laplacian. `best_fit_normal`
+    allocates four lists per point and runs its Jacobi sweeps over all
+    30 rows; a QR to a 3 x 3 triangle first (as Eigen's `JacobiSVD`
+    preconditions a tall matrix) would leave the sweeps 3 x 3 and keep
+    the accuracy.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

@@ -4,6 +4,7 @@
 # calls geometry-central on random inputs. Hand-checked cases cover what
 # random inputs do not reach (special values, degenerate input).
 
+from std.collections import Dict
 from std.math import cos, isnan, ldexp, nan, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
@@ -11,6 +12,7 @@ from std.testing import (
     assert_almost_equal,
     assert_equal,
     assert_false,
+    assert_raises,
     assert_true,
 )
 
@@ -38,6 +40,7 @@ from mogeometry import (
     tri_tri_intersection,
     triangle_area,
     triangle_is_valid,
+    triangulate_polygon,
 )
 
 comptime REFERENCE = "tests/data/utilities/reference.txt"
@@ -1160,6 +1163,339 @@ def test_discrete_matches_reference() raises:
         var cp = discrete_cumulative(c.inputs)
         for k in range(20):
             assert_equal(Float64(g.discrete(cp)), c.outputs[k])
+
+
+# ===----------------------------------------------------------------------=== #
+# Polygon triangulation (not in geometry-central: exact answers)
+# ===----------------------------------------------------------------------=== #
+
+
+def _identity(n: Int) -> List[Int]:
+    var out = List[Int](capacity=n)
+    for i in range(n):
+        out.append(i)
+    return out^
+
+
+def _planar(xy: List[Vector2]) -> List[Vector3]:
+    var out = List[Vector3](capacity=len(xy))
+    for p in xy:
+        out.append(Vector3(p.x, p.y, 0.0))
+    return out^
+
+
+def _area_vector(points: List[Vector3], poly: List[Int]) -> Vector3:
+    var a = Vector3.zero()
+    var p0 = points[poly[0]]
+    for i in range(2, len(poly)):
+        a += (points[poly[i - 1]] - p0).cross(points[poly[i]] - p0)
+    return 0.5 * a
+
+
+def _check_cycle(n: Int, tris: List[Int], label: String) raises:
+    """The triangles are a combinatorial disk bounded by the polygon: each
+    of its edges once and in its direction, each other edge once each way.
+    """
+    assert_equal(len(tris), 3 * (n - 2), label)
+    var count = Dict[Int, Int]()
+    for t in range(0, len(tris), 3):
+        for k in range(3):
+            var a = tris[t + k]
+            var b = tris[t + (k + 1) % 3]
+            assert_true(a >= 0 and a < n and a != b, label)
+            var key = a * n + b
+            count[key] = count.get(key, 0) + 1
+    for entry in count.items():
+        var a = entry.key // n
+        var b = entry.key % n
+        assert_equal(entry.value, 1, String(label, ": edge ", a, " ", b))
+        if b != (a + 1) % n:
+            # an interior edge: also there the other way round
+            assert_true(
+                b * n + a in count, String(label, ": diagonal ", a, " ", b)
+            )
+    for a in range(n):
+        assert_true(a * n + (a + 1) % n in count, String(label, ": side ", a))
+
+
+def _check_cover(
+    points: List[Vector3],
+    poly: List[Int],
+    tris: List[Int],
+    label: String,
+    tol: Float64 = 0.0,
+) raises:
+    """The triangles of a flat simple polygon turn its way and their areas
+    sum to its area (so they cover it once)."""
+    _check_cycle(len(poly), tris, label)
+    var area = _area_vector(points, poly)
+    var unit = area.unit()
+    var total = 0.0
+    for t in range(0, len(tris), 3):
+        var a = points[poly[tris[t]]]
+        var b = points[poly[tris[t + 1]]]
+        var c = points[poly[tris[t + 2]]]
+        var s = 0.5 * (b - a).cross(c - a).dot(unit)
+        assert_true(s > 0.0, String(label, ": triangle ", t // 3, " ", s))
+        total += s
+    assert_almost_equal(total, area.norm(), atol=tol, rtol=0, msg=label)
+
+
+def _l_shape() -> List[Vector2]:
+    return [
+        Vector2(0, 0),
+        Vector2(2, 0),
+        Vector2(2, 1),
+        Vector2(1, 1),
+        Vector2(1, 2),
+        Vector2(0, 2),
+    ]
+
+
+def _comb(teeth: Int) -> List[Vector2]:
+    """A comb of `teeth` teeth, 1 wide and 2 tall, on a bar 1 tall,
+    counterclockwise."""
+    var k = teeth
+    var out: List[Vector2] = [Vector2(0, 0), Vector2(Float64(2 * k - 1), 0)]
+    for t in range(k - 1, -1, -1):
+        out.append(Vector2(Float64(2 * t + 1), 3))
+        out.append(Vector2(Float64(2 * t), 3))
+        if t > 0:
+            out.append(Vector2(Float64(2 * t), 1))
+            out.append(Vector2(Float64(2 * t - 1), 1))
+    return out^
+
+
+def _rotated(poly: List[Int], start: Int) -> List[Int]:
+    var out = List[Int](capacity=len(poly))
+    for i in range(len(poly)):
+        out.append(poly[(start + i) % len(poly)])
+    return out^
+
+
+def _reversed(poly: List[Int]) -> List[Int]:
+    var out = List[Int](copy=poly)
+    out.reverse()
+    return out^
+
+
+def test_triangulate_convex_polygon_is_fan() raises:
+    """A strictly convex polygon gets the fan from its first corner, in
+    the plane and tilted in space, either way round."""
+    for n in range(3, 13):
+        var points = List[Vector3]()
+        for i in range(n):
+            var t = 2.0 * PI * Float64(i) / Float64(n)
+            points.append(
+                Vector3(cos(t), sin(t), 0.0).rotate_around(
+                    Vector3(1.0, 2.0, 3.0), 0.3 * Float64(n)
+                )
+            )
+        var fan = List[Int]()
+        for i in range(2, n):
+            fan.append(0)
+            fan.append(i - 1)
+            fan.append(i)
+        var poly = _identity(n)
+        assert_equal(triangulate_polygon(points, poly), fan, String(n))
+        assert_equal(
+            triangulate_polygon(points, _reversed(poly)), fan, String(n)
+        )
+
+
+def test_triangulate_nonconvex_polygons() raises:
+    """L shapes from every corner, either way round, combs, and a square
+    with corners in the middle of its sides are covered once; the L from
+    beside its reflex corner is not a fan."""
+    var l_points = _planar(_l_shape())
+    var l_poly = _identity(6)
+    for start in range(6):
+        var poly = _rotated(l_poly, start)
+        _check_cover(l_points, poly, triangulate_polygon(l_points, poly), "L")
+        var rev = _reversed(poly)
+        _check_cover(l_points, rev, triangulate_polygon(l_points, rev), "L")
+    var want: List[Int] = [1, 2, 3, 1, 3, 4, 1, 4, 5, 1, 5, 0]
+    assert_equal(triangulate_polygon(l_points, _rotated(l_poly, 2)), want)
+    for teeth in range(1, 8):
+        var points = _planar(_comb(teeth))
+        var poly = _identity(len(points))
+        for start in range(len(poly)):
+            var p = _rotated(poly, start)
+            _check_cover(
+                points,
+                p,
+                triangulate_polygon(points, p),
+                String("comb ", teeth),
+            )
+    # collinear corners: no triangle of no area
+    var square = _planar(
+        [
+            Vector2(0, 0),
+            Vector2(1, 0),
+            Vector2(2, 0),
+            Vector2(2, 1),
+            Vector2(2, 2),
+            Vector2(1, 2),
+            Vector2(0, 2),
+            Vector2(0, 1),
+        ]
+    )
+    for start in range(8):
+        var p = _rotated(_identity(8), start)
+        _check_cover(square, p, triangulate_polygon(square, p), "square")
+
+
+def test_triangulate_random_star_polygons() raises:
+    """Random polygons star-shaped about the origin (radii from 0.1 to 1)
+    are covered once."""
+    var rng = RandomGenerator(17)
+    for trial in range(200):
+        var n = 4 + trial % 30
+        var points = List[Vector3]()
+        for i in range(n):
+            var t = (
+                2.0
+                * PI
+                * (Float64(i) + rng.uniform_real(0.0, 0.5))
+                / Float64(n)
+            )
+            var r = rng.uniform_real(0.1, 1.0)
+            points.append(Vector3(r * cos(t), r * sin(t), 0.0))
+        var poly = _identity(n)
+        _check_cover(
+            points,
+            poly,
+            triangulate_polygon(points, poly),
+            String("star ", trial),
+            tol=1e-14,
+        )
+
+
+def test_triangulate_keyhole() raises:
+    """A square with a square hole, joined by a slit (corners repeated at
+    the same points), is covered once."""
+    var points = _planar(
+        [
+            Vector2(0, 0),
+            Vector2(4, 0),
+            Vector2(4, 4),
+            Vector2(0, 4),
+            Vector2(0, 0),
+            Vector2(1, 1),
+            Vector2(1, 3),
+            Vector2(3, 3),
+            Vector2(3, 1),
+            Vector2(1, 1),
+        ]
+    )
+    for start in range(10):
+        var poly = _rotated(_identity(10), start)
+        var tris = triangulate_polygon(points, poly)
+        _check_cover(points, poly, tris, String("keyhole ", start))
+
+
+def test_triangulate_in_space() raises:
+    """The comb in each coordinate plane, either way round, and tilted, is
+    covered once with its triangles turning its way; the triangulation of
+    each coordinate plane's comb is the same."""
+    var xy = _comb(4)
+    var n = len(xy)
+    var first = triangulate_polygon(_planar(xy), _identity(n))
+    for axis in range(3):
+        for flip in range(2):
+            var points = List[Vector3]()
+            for p in xy:
+                var c = Vector3.zero()
+                c[(axis + 1) % 3] = p.x
+                c[(axis + 2) % 3] = p.y
+                c[axis] = 5.0
+                points.append(c)
+            var poly = _identity(n)
+            if flip == 1:
+                poly = _reversed(poly)
+            var tris = triangulate_polygon(points, poly)
+            _check_cover(points, poly, tris, String("axis ", axis))
+            if flip == 0:
+                assert_equal(tris, first)
+    var tilted = List[Vector3]()
+    for p in xy:
+        tilted.append(
+            Vector3(p.x, p.y, 0.0).rotate_around(Vector3(1.0, -2.0, 0.5), 1.1)
+            + Vector3(3.0, 4.0, 5.0)
+        )
+    var poly = _identity(n)
+    _check_cover(
+        tilted, poly, triangulate_polygon(tilted, poly), "tilted", tol=1e-13
+    )
+    # a bent face: still n - 2 triangles bounded by its sides
+    var bent = _planar(xy)
+    for i in range(n):
+        bent[i].z = 0.1 * xy[i].x * xy[i].y
+    _check_cycle(n, triangulate_polygon(bent, poly), "bent")
+
+
+def test_triangulate_scale_invariant() raises:
+    """Scaling by a power of two changes nothing."""
+    var xy = _comb(5)
+    var poly = _identity(len(xy))
+    var want = triangulate_polygon(_planar(xy), poly)
+    for e in [-60, -20, 20, 60]:
+        var points = List[Vector3]()
+        for p in xy:
+            points.append(
+                ldexp(1.0, Int32(e)) * Vector3(p.x + 0.3, p.y - 0.7, 1.0)
+            )
+        assert_equal(triangulate_polygon(points, poly), want, String(e))
+
+
+def test_triangulate_degenerate() raises:
+    """Collinear or non-finite corners get the fan; a self-crossing polygon
+    still gets `n - 2` triangles bounded by its sides; too few corners or an
+    index out of range raise."""
+    var fan: List[Int] = [0, 1, 2, 0, 2, 3]
+    var line = _planar(
+        [Vector2(0, 0), Vector2(1, 0), Vector2(2, 0), Vector2(3, 0)]
+    )
+    assert_equal(triangulate_polygon(line, _identity(4)), fan)
+    var bad = _planar(_l_shape())
+    bad[3].x = nan[DType.float64]()
+    var fan6 = List[Int]()
+    for i in range(2, 6):
+        fan6.append(0)
+        fan6.append(i - 1)
+        fan6.append(i)
+    assert_equal(triangulate_polygon(bad, _identity(6)), fan6)
+    # a bow tie's area vector is zero: the fan
+    var bow = _planar(
+        [Vector2(0, 0), Vector2(2, 2), Vector2(2, 0), Vector2(0, 2)]
+    )
+    assert_equal(triangulate_polygon(bow, _identity(4)), fan)
+    # a pentagram and a figure eight with lobes of different sizes
+    var star = List[Vector3]()
+    for i in range(5):
+        var t = 2.0 * PI * Float64(2 * i) / 5.0
+        star.append(Vector3(cos(t), sin(t), 0.0))
+    _check_cycle(5, triangulate_polygon(star, _identity(5)), "pentagram")
+    var eight = _planar(
+        [
+            Vector2(0, 0),
+            Vector2(3, 3),
+            Vector2(3, 0),
+            Vector2(0, 3),
+            Vector2(-1, 2),
+            Vector2(-1, 1),
+        ]
+    )
+    _check_cycle(6, triangulate_polygon(eight, _identity(6)), "eight")
+    var two: List[Int] = [0, 1]
+    with assert_raises(contains="corners"):
+        _ = triangulate_polygon(line, two)
+    var out: List[Int] = [0, 1, 2, 4]
+    with assert_raises(contains="out of range"):
+        _ = triangulate_polygon(line, out)
+    var negative: List[Int] = [0, 1, 2, -1]
+    with assert_raises(contains="out of range"):
+        _ = triangulate_polygon(line, negative)
 
 
 def main() raises:

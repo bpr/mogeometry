@@ -349,4 +349,5 @@ from mogeometry.utilities import (
     PlyProperty,
     TriTriIntersectionResult3D,
     tri_tri_intersection,
+    triangulate_polygon,
 )

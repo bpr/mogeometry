@@ -25,7 +25,9 @@ MojoDEC on simplicial complexes of any dimension. mogeometry does not
 depend on MojoDEC; MojoDEC may come to depend on mogeometry.
 
 Status: the start of layer 1 is ported (`Vector2`, `Vector3`,
-`Quaternion`, elementary geometry with `tri_tri_intersection`, the
+`Quaternion`, elementary geometry with `tri_tri_intersection`,
+polygon triangulation by ear clipping (`triangulate_polygon`, not in
+geometry-central), the
 scalar helpers of `utilities.h`,
 `DisjointSets`, `RandomGenerator`, `NearestNeighborFinder`), and the
 start of layer 2: `ManifoldSurfaceMesh` built from face lists (or a twin
@@ -98,7 +100,16 @@ pixi run -e ref ref-data     # rebuild tests/data/*/reference.txt from geometry-
 pixi run ref-mojodec         # rebuild tests/data/mojodec/ from ../MojoDEC
 pixi run bench-handles       # the element-handle experiment (release build)
 pixi run bench-order [files] # element order: file order vs reorderings
+pixi run -e gcbench bench-gc-build  # compile geometry-central's timing side
+pixi run bench-gc [args]     # mogeometry vs geometry-central, stage by stage
 ```
+
+The `gcbench` environment is `ref` plus SuiteSparse: `bench-gc-build`
+compiles geometry-central with its release flags twice, with Eigen's
+solvers and with CHOLMOD/UMFPACK; `bench-gc` runs those and the Mojo
+side on the same inputs (`benchmarks/bench_vs_geometry_central.mojo`
+lists the stages and arguments) and prints medians, on one thread
+unless `BENCH_THREADS=1`.
 
 The `ref` environment has a C++ compiler and Eigen 3.3.9 (the version
 geometry-central's CMake downloads), and no Mojo. It compiles each
@@ -1170,6 +1181,18 @@ Record each decision here, with its reason, when it is made.
   `has_element` against the iterators, geometries round tripping,
   happly's type rules, lists over 255 entries, comments, malformed and
   corrupt files, data from another mesh.
+- Polygon triangulation (`triangulate_polygon`, in
+  `tests/test_utilities.mojo`) has no reference (geometry-central fans),
+  so its tests are exact answers: strictly convex polygons get the fan
+  from their first corner; L shapes from every corner, combs, keyholes,
+  collinear corners, and random star-shaped polygons are covered once
+  (every triangle turning the polygon's way, the areas summing to its
+  area, each side once and each diagonal both ways), in each coordinate
+  plane and tilted; scaling by powers of two changes nothing; collinear
+  and non-finite corners get the fan; self-crossing polygons still get
+  `n - 2` triangles bounded by their sides. `SimplePolygonMesh`: an
+  L-shaped prism inside out is oriented and triangulated into a closed
+  surface of its area and volume (`tests/test_meshio.mojo`).
 - Element order (`tests/test_element_order.mojo`) has no reference
   (geometry-central keeps the input order), so its tests are exact
   answers: each order is a permutation that keeps the mesh (faces,

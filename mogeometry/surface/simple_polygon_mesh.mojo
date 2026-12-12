@@ -40,8 +40,13 @@ rounded, as C++'s `>> double` does).
 - `strip_duplicate_faces` keeps the first of each set of duplicates
   (geometry-central's unstable sort keeps one of them, which one being
   up to the C++ library).
-- `triangulate` splits the texture coordinates with the faces
-  (geometry-central leaves them as they were, no longer lining up).
+- `triangulate` clips ears (`triangulate_polygon`), so a face that is
+  not convex is covered once; geometry-central fans every face from its
+  first vertex, which covers part of a non-convex face twice. Faces
+  whose fan is a triangulation (strictly convex ones, for example) are
+  split as geometry-central splits them. It splits the texture
+  coordinates with the faces (geometry-central leaves them as they were,
+  no longer lining up).
 - `consistently_orient_faces(outward_orient=True)` decides outward by
   the even-odd rule along rays from deterministic points, and a patch's
   faces vote only where the two sides' parities differ.
@@ -53,7 +58,7 @@ rounded, as C++'s `>> double` does).
   through the wall (every run of geometry-central's turned an outward
   pipe inward). And it builds its ray tracer from the polygons as they
   are, so it raises for any mesh that is not all triangles. The port traces each
-  polygon's fan triangles, and casts rays from at most 256 faces of a
+  polygon's triangles (as `triangulate` makes them), and casts rays from at most 256 faces of a
   patch (geometry-central from all of them).
 - `read_mesh_from_file` returns the file type it used
   (geometry-central's overload with an output argument).
@@ -81,6 +86,7 @@ from mogeometry.surface.element_order import (
 from mogeometry.surface.mesh_ray_tracer import MeshRayTracer
 from mogeometry.utilities.element import INVALID_IND
 from mogeometry.utilities.ply import read_ply
+from mogeometry.utilities.polygon_triangulation import triangulate_polygon
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
@@ -586,12 +592,20 @@ struct SimplePolygonMesh(Copyable, Movable):
         self._keep_faces(keep)
 
     def triangulate(mut self) raises:
-        """Splits each face into a fan of triangles around its first vertex
-        (and its texture coordinates with it).
+        """Splits each face into triangles by ear clipping (and its texture
+        coordinates with it).
+
+        Each face is triangulated by `triangulate_polygon`, so the
+        triangles of a face that is a simple polygon (after projection onto
+        the coordinate plane most nearly perpendicular to its area vector)
+        cover it exactly, turning its way. A strictly convex face, and any
+        face whose fan from its first vertex is a triangulation of it, gets
+        that fan, as in geometry-central; geometry-central fans every face,
+        so a non-convex face's triangles overlap.
 
         Raises:
-            Error: If a face has fewer than 3 vertices (the mesh is
-                unchanged).
+            Error: If a face has fewer than 3 vertices or a vertex index of a
+                face of more than 3 is out of range (the mesh is unchanged).
         """
         var faces = List[List[Int]]()
         var params = List[List[Vector2]]()
@@ -599,11 +613,20 @@ struct SimplePolygonMesh(Copyable, Movable):
             ref poly = self.polygons[f]
             if len(poly) <= 2:
                 raise Error("SimplePolygonMesh has degree < 3 polygon")
-            for i in range(2, len(poly)):
-                faces.append([poly[0], poly[i - 1], poly[i]])
+            if len(poly) == 3:
+                faces.append(List[Int](copy=poly))
+                if self.has_parameterization():
+                    params.append(List[Vector2](copy=self.param_coordinates[f]))
+                continue
+            var corners = triangulate_polygon(self.vertex_coordinates, poly)
+            for t in range(0, len(corners), 3):
+                var i = corners[t]
+                var j = corners[t + 1]
+                var k = corners[t + 2]
+                faces.append([poly[i], poly[j], poly[k]])
                 if self.has_parameterization():
                     ref uv = self.param_coordinates[f]
-                    params.append([uv[0], uv[i - 1], uv[i]])
+                    params.append([uv[i], uv[j], uv[k]])
         self.polygons = faces^
         if self.has_parameterization():
             self.param_coordinates = params^
@@ -1195,7 +1218,7 @@ def _outward_votes(
     points on its faces (`consistently_orient_faces`).
 
     The points are a low-discrepancy sequence (Roberts' R2) over each face's
-    fan triangles, so the result is deterministic; the rays go along the
+    triangles (by ear clipping, as `triangulate` makes them), so the result is deterministic; the rays go along the
     polygon's area vector. A point whose rays cross a triangle exactly on
     an edge or vertex does not vote.
     """
@@ -1203,13 +1226,20 @@ def _outward_votes(
     ref coords = mesh.vertex_coordinates
     var vertices = List[Int]()
     var faces = List[Int]()
+    # each face's triangles, as corners of the face, from first_triangle[f]
+    var corners = List[Int]()
+    var first_triangle = List[Int](capacity=len(polygons) + 1)
+    first_triangle.append(0)
     for f in range(len(polygons)):
         ref poly = polygons[f]
-        for i in range(2, len(poly)):
-            vertices.append(poly[0])
-            vertices.append(poly[i - 1])
-            vertices.append(poly[i])
-            faces.append(f)
+        if len(poly) >= 3:
+            var triangles = triangulate_polygon(coords, poly)
+            for t in range(0, len(triangles), 3):
+                for k in range(t, t + 3):
+                    corners.append(triangles[k])
+                    vertices.append(poly[triangles[k]])
+                faces.append(f)
+        first_triangle.append(len(corners) // 3)
     var tracer = MeshRayTracer(List[Vector3](copy=coords), vertices^, faces^)
     var votes = List[Int](length=n_patches, fill=0)
     var size = List[Int](length=n_patches, fill=0)
@@ -1234,12 +1264,13 @@ def _outward_votes(
         if normal == Vector3.zero():
             continue
         for s in range(_RAYS_PER_FACE):
-            var j = 2 + s % (d - 2)
-            var p1 = coords[poly[j - 1]]
-            var p2 = coords[poly[j]]
-            # a fan triangle turned against the polygon (at a reflex
-            # corner) gives no points
-            if (p1 - p0).cross(p2 - p0).dot(normal) <= 0.0:
+            var t = 3 * (first_triangle[f] + s % (d - 2))
+            var q0 = coords[poly[corners[t]]]
+            var q1 = coords[poly[corners[t + 1]]]
+            var q2 = coords[poly[corners[t + 2]]]
+            # a triangle turned against the polygon (where ear clipping
+            # gave up: not a simple polygon) gives no points
+            if (q1 - q0).cross(q2 - q0).dot(normal) <= 0.0:
                 continue
             var n = Float64(sample)
             sample += 1
@@ -1248,9 +1279,9 @@ def _outward_votes(
             r1 -= floor(r1)
             r2 -= floor(r2)
             var root = (
-                (1.0 - sqrt(r1)) * p0
-                + (sqrt(r1) * (1.0 - r2)) * p1
-                + (sqrt(r1) * r2) * p2
+                (1.0 - sqrt(r1)) * q0
+                + (sqrt(r1) * (1.0 - r2)) * q1
+                + (sqrt(r1) * r2) * q2
             )
             var up = tracer._count_crossings(root, normal, f)
             var down = tracer._count_crossings(root, -normal, f)
