@@ -1104,7 +1104,7 @@ Record each decision here, with its reason, when it is made.
   clouds (geometry-central's own test cloud, 256 points in a cube; 300
   on a torus, on a sphere, and on a wavy patch with ten points repeated
   1e-9 away), the neighbors (compared exactly), the normals (up to sign,
-  within 256 roundoffs; observed 36), and, on a geometry given those
+  within 256 roundoffs; observed 34), and, on a geometry given those
   normals signed by the port's rule, the tangent bases, coordinates, and
   transport (64; observed 6.5), the local triangulations with and
   without the degeneracy heuristic (exactly), the Laplacian, connection

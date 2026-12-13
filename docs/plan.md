@@ -370,11 +370,19 @@ measure and where; the result and the decision go in AGENTS.md
     heat factorization (10.6 ms against 6.9, 0.65: small systems).
   - So the serial hot spots to fix first are the normals and the
     tufted triangulation (5.7 of the cloud's 12.7 s, as in
-    geometry-central), then the point cloud Laplacian. `best_fit_normal`
-    allocates four lists per point and runs its Jacobi sweeps over all
-    30 rows; a QR to a 3 x 3 triangle first (as Eigen's `JacobiSVD`
-    preconditions a tall matrix) would leave the sweeps 3 x 3 and keep
-    the accuracy.
+    geometry-central), then the point cloud Laplacian.
+  - *Done (2026-12-12):* the normals, 1,394 ms to 158 (2.3x
+    geometry-central's 358). `best_fit_normal` allocated four lists per
+    point and ran its Jacobi sweeps over all 30 rows, and its stopping
+    test (`|gamma| <= 1e-17 sqrt(alpha beta)`, below roundoff) almost
+    never passed, so 99% of points ran all 60 sweeps. Now Householder
+    reflections reduce the rows to a 3 x 3 triangle (one SIMD row at a
+    time), the sweeps run on its columns and stop at Demmel and
+    Veselic's `3 eps` (three or four sweeps), and the offsets go into
+    one buffer for the whole cloud. The normals are as close to
+    geometry-central's as before (34 roundoffs at worst, against 36),
+    and the stopping test no longer overflows at coordinates near
+    `2^300` or underflows near `2^-300` (it was `sqrt(alpha beta)`).
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

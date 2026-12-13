@@ -210,9 +210,11 @@ def best_fit_normal(offsets: List[Vector3]) -> Vector3:
     smallest singular value, signed so its largest component (the first of
     equal ones) is positive.
 
-    The singular vectors come from one-sided Jacobi rotations of the
-    matrix's three columns (accurate to roundoff relative to the largest
-    singular value, as an SVD is).
+    Householder reflections reduce the matrix to a 3 x 3 triangle with the
+    same right singular vectors, and one-sided Jacobi rotations of the
+    triangle's columns find them (both backward stable, so the normal is
+    accurate to roundoff relative to the largest singular value, as an
+    SVD's is).
 
     Args:
         offsets: The vectors (rows of the matrix).
@@ -220,65 +222,67 @@ def best_fit_normal(offsets: List[Vector3]) -> Vector3:
     Returns:
         The normal; NaN if it is undefined (no offsets, or all zero).
     """
-    var k = len(offsets)
-    var cols = List[List[Float64]]()
-    for c in range(3):
-        var col = List[Float64](capacity=k)
-        for i in range(k):
-            col.append(offsets[i][c])
-        cols.append(col^)
-    var v: List[Vector3] = [
-        Vector3(1.0, 0.0, 0.0),
-        Vector3(0.0, 1.0, 0.0),
-        Vector3(0.0, 0.0, 1.0),
-    ]
+    var rows = List[Vector3](copy=offsets)
+    return _best_fit_normal_in_place(rows)
+
+
+def _best_fit_normal_in_place(mut rows: List[Vector3]) -> Vector3:
+    """Returns `best_fit_normal(rows)`, overwriting `rows`."""
+    while len(rows) < 3:
+        rows.append(Vector3.zero())
+    var k = len(rows)
+    # Householder QR: rows[j] becomes row j of the triangle R. Each
+    # reflection works on all three columns at once (a row is one SIMD
+    # value): w = v^T A, then A -= tau v w.
+    comptime for j in range(2):
+        var sigma = 0.0
+        var partial = Vector3.zero()
+        for i in range(j + 1, k):
+            var x = rows[i][j]
+            sigma += x * x
+            partial += x * rows[i]
+        if sigma == 0.0:
+            continue
+        var x0 = rows[j][j]
+        var norm = sqrt(x0 * x0 + sigma)
+        var alpha = -norm if x0 >= 0.0 else norm
+        var head = x0 - alpha
+        var tau = 2.0 / (head * head + sigma)
+        var w = partial + head * rows[j]
+        rows[j] -= (tau * head) * w
+        rows[j][j] = alpha
+        for i in range(j + 1, k):
+            rows[i] -= (tau * rows[i][j]) * w
+    var r22 = 0.0
+    for i in range(2, k):
+        r22 += rows[i][2] * rows[i][2]
+    # the triangle's columns, and the rotations applied to them
+    var c0 = Vector3(rows[0][0], 0.0, 0.0)
+    var c1 = Vector3(rows[0][1], rows[1][1], 0.0)
+    var c2 = Vector3(rows[0][2], rows[1][2], sqrt(r22))
+    var v0 = Vector3(1.0, 0.0, 0.0)
+    var v1 = Vector3(0.0, 1.0, 0.0)
+    var v2 = Vector3(0.0, 0.0, 1.0)
     for _sweep in range(60):
-        var rotated = False
-        for pair in range(3):
-            var a = 0 if pair < 2 else 1
-            var b = 1 if pair == 0 else 2
-            var alpha = 0.0
-            var beta = 0.0
-            var gamma = 0.0
-            for i in range(k):
-                alpha += cols[a][i] * cols[a][i]
-                beta += cols[b][i] * cols[b][i]
-                gamma += cols[a][i] * cols[b][i]
-            if abs(gamma) <= 1e-17 * sqrt(alpha * beta) or gamma == 0.0:
-                continue
-            rotated = True
-            var zeta = (beta - alpha) / (2.0 * gamma)
-            var t = (1.0 if zeta >= 0.0 else -1.0) / (
-                abs(zeta) + sqrt(1.0 + zeta * zeta)
-            )
-            var c = 1.0 / sqrt(1.0 + t * t)
-            var s = c * t
-            for i in range(k):
-                var x = cols[a][i]
-                var y = cols[b][i]
-                cols[a][i] = c * x - s * y
-                cols[b][i] = s * x + c * y
-            var va = v[a]
-            var vb = v[b]
-            v[a] = c * va - s * vb
-            v[b] = s * va + c * vb
+        var rotated = _jacobi_rotate(c0, c1, v0, v1)
+        rotated = _jacobi_rotate(c0, c2, v0, v2) or rotated
+        rotated = _jacobi_rotate(c1, c2, v1, v2) or rotated
         if not rotated:
             break
     # the column of smallest norm is the smallest singular value's
-    var best = 0
-    var best_norm = Float64.MAX
-    var largest = 0.0
-    for c in range(3):
-        var n2 = 0.0
-        for i in range(k):
-            n2 += cols[c][i] * cols[c][i]
-        largest = max(largest, n2)
-        if n2 < best_norm:
-            best_norm = n2
-            best = c
-    if not (largest > 0.0):
+    var n0 = c0.norm2()
+    var n1 = c1.norm2()
+    var n2 = c2.norm2()
+    if not (max(n0, n1, n2) > 0.0):
         return Vector3.undefined()
-    var n = v[best].unit()
+    var best = v0
+    var best_norm = n0
+    if n1 < best_norm:
+        best = v1
+        best_norm = n1
+    if n2 < best_norm:
+        best = v2
+    var n = best.unit()
     var big = 0
     for c in range(1, 3):
         if abs(n[c]) > abs(n[big]):
@@ -286,6 +290,38 @@ def best_fit_normal(offsets: List[Vector3]) -> Vector3:
     if n[big] < 0.0:
         n = -n
     return n
+
+
+def _jacobi_rotate(
+    mut xa: Vector3, mut xb: Vector3, mut va: Vector3, mut vb: Vector3
+) -> Bool:
+    """Rotates columns `xa` and `xb` to be orthogonal, and `va` and `vb`
+    with them (one step of one-sided Jacobi); returns whether it rotated.
+    """
+    var alpha = xa.dot(xa)
+    var beta = xb.dot(xb)
+    var gamma = xa.dot(xb)
+    # orthogonal to roundoff: Demmel and Veselic's test, 3 rows times eps
+    # (square roots taken apart, so that neither overflows)
+    if abs(gamma) <= 6.7e-16 * sqrt(alpha) * sqrt(beta) or gamma == 0.0:
+        return False
+    var zeta = (beta - alpha) / (2.0 * gamma)
+    var size = abs(zeta)
+    # tan of the angle, the smaller root of t^2 + 2 zeta t - 1
+    var t = 0.5 / size if size > 1e150 else 1.0 / (
+        size + sqrt(1.0 + zeta * zeta)
+    )
+    if zeta < 0.0:
+        t = -t
+    var c = 1.0 / sqrt(1.0 + t * t)
+    var s = c * t
+    var x = xa
+    xa = c * x - s * xb
+    xb = s * x + c * xb
+    var u = va
+    va = c * u - s * vb
+    vb = s * u + c * vb
+    return True
 
 
 def _transport_between(
@@ -868,13 +904,14 @@ struct PointPositionGeometry(Movable):
     def _compute_normals(mut self):
         if self._given >= 1:
             return
+        var offsets = List[Vector3]()
         for p in self._cloud.points():
             ref neigh = self._neighbors.neighbors[p]
             var center = self._positions[p]
-            var offsets = List[Vector3](capacity=len(neigh))
+            offsets.clear()
             for q in neigh:
                 offsets.append(self._positions[q] - center)
-            self._normals[p] = best_fit_normal(offsets)
+            self._normals[p] = _best_fit_normal_in_place(offsets)
 
     def _compute_tangent_coordinates(mut self):
         for p in self._cloud.points():

@@ -5,7 +5,7 @@
 # (tests/data/point_cloud/) and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import cos, isfinite, pi, sin, sqrt
+from std.math import cos, isfinite, ldexp, pi, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -916,6 +916,73 @@ def test_best_fit_normal() raises:
     var got = best_fit_normal(pts)
     assert_true((got - nrm).norm() < 1e-14, String(got))
     assert_true(not best_fit_normal(List[Vector3]()).is_finite())
+
+
+def _signed(n: Vector3) -> Vector3:
+    """Returns `n` signed by `best_fit_normal`'s rule: its largest component
+    (the first of equal ones) positive."""
+    var big = 0
+    for c in range(1, 3):
+        if abs(n[c]) > abs(n[big]):
+            big = c
+    return -n if n[big] < 0.0 else n
+
+
+def test_best_fit_normal_small_and_degenerate() raises:
+    """Two offsets fit their plane; one or a repeated direction has no
+    unique normal but a finite one; offsets in a coordinate plane give its
+    axis exactly; scaling by powers of two changes no bit."""
+    var a = Vector3(1.0, 2.0, -0.5)
+    var b = Vector3(-0.3, 0.4, 1.7)
+    var want = _signed(a.cross(b).normalize())
+    var got = best_fit_normal([a, b])
+    assert_true((got - want).norm() < 1e-15, String(got))
+    assert_true(best_fit_normal([a]).is_finite())
+    assert_true(abs(best_fit_normal([a]).dot(a)) < 1e-15)
+    assert_true(not best_fit_normal([Vector3.zero()]).is_finite())
+    var flat = List[Vector3]()
+    var side = List[Vector3]()
+    for i in range(7):
+        var u = Float64(i) * 0.3 - 1.0
+        var v = Float64(i * i % 5) * 0.7 - 1.2
+        flat.append(Vector3(u, v, 0.0))
+        side.append(Vector3(0.0, u, v))
+    assert_true(best_fit_normal(flat) == Vector3(0.0, 0.0, 1.0))
+    assert_true(best_fit_normal(side) == Vector3(1.0, 0.0, 0.0))
+    # a noisy cloud: scaling every offset by 2^e scales R and the
+    # rotations' inputs exactly
+    var rng = RandomGenerator(5)
+    var noisy = List[Vector3]()
+    for _ in range(30):
+        noisy.append(
+            Vector3(
+                rng.uniform_real(-1.0, 1.0),
+                rng.uniform_real(-1.0, 1.0),
+                0.01 * rng.uniform_real(-1.0, 1.0),
+            )
+        )
+    var base = best_fit_normal(noisy)
+    for e in [-300, -20, 20, 300]:
+        var scaled = List[Vector3]()
+        for x in noisy:
+            scaled.append(ldexp(1.0, Int32(e)) * x)
+        assert_true(best_fit_normal(scaled) == base, String(e))
+
+
+def test_best_fit_normal_thin_neighborhood() raises:
+    """A neighborhood a million times longer than wide, in a tilted plane:
+    the normal is accurate to roundoff over the narrow width."""
+    var nrm = Vector3(0.3, -0.8, 0.52).normalize()
+    var basis = nrm.build_tangent_basis()
+    var pts = List[Vector3]()
+    for i in range(30):
+        var u = Float64(i) / 29.0 * 2.0 - 1.0
+        var v = 1e-6 * (Float64(i * 7 % 11) / 10.0 - 0.5)
+        pts.append(u * basis.basis_x + v * basis.basis_y)
+    var got = best_fit_normal(pts)
+    var err = (got - _signed(nrm)).norm()
+    print("    thin neighborhood normal error:", err)
+    assert_true(err < 1e-9, String(err))
 
 
 def test_tufted_laplacian_of_closed_manifold_is_intrinsic_delaunay() raises:
