@@ -210,6 +210,7 @@ from mogeometry.surface.tufted_laplacian import (
     TuftedCover,
     TuftedLaplacian,
     build_intrinsic_tufted_cover,
+    build_intrinsic_tufted_cover_flat,
     build_tufted_laplacian,
 )
 from mogeometry.surface.uniformize import uniformize_disk

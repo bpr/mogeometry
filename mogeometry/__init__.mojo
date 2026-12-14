@@ -138,6 +138,7 @@ from mogeometry.surface import (
     TuftedCover,
     TuftedLaplacian,
     build_intrinsic_tufted_cover,
+    build_intrinsic_tufted_cover_flat,
     build_tufted_laplacian,
     uniformize_disk,
     IntrinsicGeometry,

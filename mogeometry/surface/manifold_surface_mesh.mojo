@@ -702,6 +702,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                             " is glued to a side glued elsewhere",
                         )
                     )
+                if t < s:
+                    continue  # the pair's ends were checked from t
                 var tf = slot_face[t]
                 var t_next = (
                     t + 1 if t + 1 < face_start[tf + 1] else face_start[tf]
@@ -736,7 +738,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 vertex_used[a] = True
                 var t = slot_twin[s]
                 var he: Int
-                if t >= 0 and he_of_slot[t] != INVALID_IND:
+                # sides are read in order, so a twin has its halfedge
+                # just when it comes first
+                if t >= 0 and t < s:
                     he = he_of_slot[t] ^ 1
                 else:
                     he = len(he_next)

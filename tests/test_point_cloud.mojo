@@ -43,6 +43,7 @@ from mogeometry import (
     VertexPositionGeometry,
     best_fit_normal,
     build_intrinsic_tufted_cover,
+    build_intrinsic_tufted_cover_flat,
     build_tufted_laplacian,
     flip_to_delaunay,
     make_manifold_surface_mesh_and_geometry,
@@ -1054,6 +1055,24 @@ def test_tufted_laplacian_of_soups() raises:
         if p == 2:
             copies += 1
     assert_true(copies >= 2)  # one per fan of the cover, at least two
+    # the flat form builds the same cover, by angle and in geometry-
+    # central's order
+    for by_angle in [False, True]:
+        var corners = List[Int]()
+        for f in faces:
+            corners.extend(f.copy())
+        var listed = build_intrinsic_tufted_cover(faces, pos, 1e-5, by_angle)
+        var flat = build_intrinsic_tufted_cover_flat(
+            corners, pos, 1e-5, by_angle
+        )
+        assert_true(flat.vertex_parents == listed.vertex_parents)
+        assert_true((flat.laplacian() - listed.laplacian()).max_abs() == 0.0)
+    with assert_raises(contains="whole number of triangles"):
+        _ = build_intrinsic_tufted_cover_flat([0, 1, 2, 3], pos)
+    with assert_raises(contains="negative vertex index"):
+        _ = build_intrinsic_tufted_cover_flat([0, 1, -2], pos)
+    with assert_raises(contains="positions for"):
+        _ = build_intrinsic_tufted_cover_flat([0, 1, 9], pos)
     with assert_raises(contains="repeats a vertex"):
         _ = build_tufted_laplacian([[0, 1, 1]], pos)
     with assert_raises(contains="unreferenced vertex"):

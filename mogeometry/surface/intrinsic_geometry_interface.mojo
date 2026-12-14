@@ -66,7 +66,10 @@ from mogeometry.surface.halfedge_element_types import (
     VertexData,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
-from mogeometry.utilities.linear_algebra_utilities import ComplexTriplets
+from mogeometry.utilities.linear_algebra_utilities import (
+    ComplexTriplets,
+    _csr_from_row_runs,
+)
 from mogeometry.utilities.utilities import PI, clamp
 from mogeometry.utilities.vector2 import Vector2
 
@@ -265,25 +268,16 @@ def compute_face_gaussian_curvatures(
     return k^
 
 
-@always_inline
-def _halfedge_cotan(
-    mesh: ManifoldSurfaceMesh,
-    edge_lengths: EdgeData[Float64],
-    face_areas: FaceData[Float64],
-    h: Halfedge,
-) raises -> Float64:
-    """Returns half the cotangent of the angle opposite interior halfedge
-    `h`."""
-    var he = h
-    var l_ij = edge_lengths[mesh.edge(he)]
-    he = mesh.next(he)
-    var l_jk = edge_lengths[mesh.edge(he)]
-    he = mesh.next(he)
-    var l_ki = edge_lengths[mesh.edge(he)]
-    he = mesh.next(he)
-    if he != h:
-        raise _triangles_only("cotan weights")
-    var area = face_areas[mesh.face(he)]
+@no_inline
+def _half_cotan(
+    l_ij: Float64, l_jk: Float64, l_ki: Float64, area: Float64
+) -> Float64:
+    """Returns half the cotangent of the angle opposite side `ij` of a
+    triangle with side lengths `l_ij`, `l_jk`, `l_ki` and area `area`.
+
+    Not inlined: inlined three times over a face, the squares are shared
+    and LLVM contracts the sums into other fused multiply-adds, which
+    changes the last bits."""
     var cot = (-l_ij * l_ij + l_jk * l_jk + l_ki * l_ki) / (4.0 * area)
     return cot / 2
 
@@ -307,9 +301,21 @@ def compute_halfedge_cotan_weights(
     Raises:
         Error: If a face is not a triangle.
     """
+    # face by face, each length read once
     var w = HalfedgeData[Float64](mesh, 0.0)
-    for h in mesh.interior_halfedges():
-        w[h] = _halfedge_cotan(mesh, edge_lengths, face_areas, h)
+    for f in mesh.faces():
+        var h0 = mesh.halfedge(f)
+        var h1 = mesh.next(h0)
+        var h2 = mesh.next(h1)
+        if mesh.next(h2) != h0:
+            raise _triangles_only("cotan weights")
+        var l0 = edge_lengths[mesh.edge(h0)]
+        var l1 = edge_lengths[mesh.edge(h1)]
+        var l2 = edge_lengths[mesh.edge(h2)]
+        var area = face_areas[f]
+        w[h0] = _half_cotan(l0, l1, l2, area)
+        w[h1] = _half_cotan(l1, l2, l0, area)
+        w[h2] = _half_cotan(l2, l0, l1, area)
     return w^
 
 
@@ -332,12 +338,26 @@ def compute_edge_cotan_weights(
     Raises:
         Error: If a face is not a triangle.
     """
+    # Face by face, each length read once. An edge's halfedges add in
+    # either order to its sum from 0, as the edge by edge loop's: `0 + x`
+    # is never -0, and a sum of two numbers commutes.
     var w = EdgeData[Float64](mesh, 0.0)
-    for e in mesh.edges():
-        var s = 0.0
-        for h in mesh.adjacent_interior_halfedges(e):
-            s += _halfedge_cotan(mesh, edge_lengths, face_areas, h)
-        w[e] = s
+    for f in mesh.faces():
+        var h0 = mesh.halfedge(f)
+        var h1 = mesh.next(h0)
+        var h2 = mesh.next(h1)
+        if mesh.next(h2) != h0:
+            raise _triangles_only("cotan weights")
+        var e0 = mesh.edge(h0)
+        var e1 = mesh.edge(h1)
+        var e2 = mesh.edge(h2)
+        var l0 = edge_lengths[e0]
+        var l1 = edge_lengths[e1]
+        var l2 = edge_lengths[e2]
+        var area = face_areas[f]
+        w[e0] = w[e0] + _half_cotan(l0, l1, l2, area)
+        w[e1] = w[e1] + _half_cotan(l1, l2, l0, area)
+        w[e2] = w[e2] + _half_cotan(l2, l0, l1, area)
     return w^
 
 
@@ -540,31 +560,94 @@ def compute_cotan_laplacian(
         The Laplacian.
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range).
+        Error: If a vertex index is out of range.
     """
     var n = mesh.n_vertices()
-    var m = 4 * mesh.n_edges()
-    var rows = List[Int](capacity=m)
-    var cols = List[Int](capacity=m)
-    var vals = List[Float64](capacity=m)
+    var ends = List[Int](capacity=2 * mesh.n_edges())
+    var weights = List[Float64](capacity=mesh.n_edges())
     for e in mesh.edges():
         var he = mesh.halfedge(e)
-        var i_tail = vertex_indices[mesh.vertex(he)]
-        var i_head = vertex_indices[mesh.vertex(mesh.next(he))]
-        var w = edge_cotan_weights[e]
-        rows.append(i_tail)
-        cols.append(i_tail)
-        vals.append(w)
-        rows.append(i_head)
-        cols.append(i_head)
-        vals.append(w)
-        rows.append(i_tail)
-        cols.append(i_head)
-        vals.append(-w)
-        rows.append(i_head)
-        cols.append(i_tail)
-        vals.append(-w)
-    return CSRMatrix.from_coo(n, n, rows, cols, vals)
+        ends.append(vertex_indices[mesh.vertex(he)])
+        ends.append(vertex_indices[mesh.vertex(mesh.twin(he))])
+        weights.append(edge_cotan_weights[e])
+    return _laplacian_from_edges(n, ends, weights)
+
+
+def _laplacian_from_edges(
+    n: Int, ends: List[Int], weights: List[Float64]
+) raises -> CSRMatrix:
+    """Builds the `n x n` Laplacian of edges with ends `ends[2k]`,
+    `ends[2k + 1]` and weights `weights[k]`: for each, `w` added to both
+    ends' diagonal entries and `-w` to the two entries between them.
+
+    It is, bit for bit, `CSRMatrix.from_coo` of each edge's four triplets
+    in edge order (`(a, a, w)`, `(b, b, w)`, `(a, b, -w)`, `(b, a, -w)`),
+    without sorting them: each row holds its diagonal (summed here in
+    edge order, from -0, which adds exactly), then its off-diagonal
+    triplets in edge order. An edge with `a == b` adds `w + w - w - w`
+    to the diagonal.
+
+    Raises:
+        Error: If an end is outside `[0, n)`.
+    """
+    var m = len(weights)
+    var diagonal = List[Float64](length=n, fill=-0.0)
+    var has_diagonal = List[Bool](length=n, fill=False)
+    var row_start = List[Int](length=n + 1, fill=0)
+    # raw pointers: indexing the lists here took four times as long
+    var ep = ends.unsafe_ptr()
+    var wp = weights.unsafe_ptr()
+    var dp = diagonal.unsafe_ptr()
+    var hp = has_diagonal.unsafe_ptr()
+    var rp = row_start.unsafe_ptr()
+    for k in range(m):
+        var a = ep[unsafe_offset=2 * k]
+        var b = ep[unsafe_offset=2 * k + 1]
+        if a < 0 or a >= n or b < 0 or b >= n:
+            raise Error("Laplacian: vertex index out of range")
+        var w = wp[unsafe_offset=k]
+        hp[unsafe_offset=a] = True
+        hp[unsafe_offset=b] = True
+        if a == b:
+            # a loop: all four triplets fall on the diagonal
+            dp[unsafe_offset=a] = dp[unsafe_offset=a] + w + w - w - w
+        else:
+            dp[unsafe_offset=a] += w
+            dp[unsafe_offset=b] += w
+            rp[unsafe_offset=a + 1] += 1
+            rp[unsafe_offset=b + 1] += 1
+    for i in range(n):
+        rp[unsafe_offset=i + 1] += rp[unsafe_offset=i] + Int(
+            hp[unsafe_offset=i]
+        )
+    var fill = List[Int](length=n, fill=0)
+    var cols = List[Int](length=row_start[n], fill=0)
+    var vals = List[Float64](length=row_start[n], fill=0.0)
+    var fp = fill.unsafe_ptr()
+    var cp = cols.unsafe_ptr()
+    var vp = vals.unsafe_ptr()
+    for i in range(n):
+        var at = rp[unsafe_offset=i]
+        if hp[unsafe_offset=i]:
+            cp[unsafe_offset=at] = i
+            vp[unsafe_offset=at] = dp[unsafe_offset=i]
+            at += 1
+        fp[unsafe_offset=i] = at
+    for k in range(m):
+        var a = ep[unsafe_offset=2 * k]
+        var b = ep[unsafe_offset=2 * k + 1]
+        if a == b:
+            continue
+        var w = -wp[unsafe_offset=k]
+        var at = fp[unsafe_offset=a]
+        cp[unsafe_offset=at] = b
+        vp[unsafe_offset=at] = w
+        fp[unsafe_offset=a] = at + 1
+        at = fp[unsafe_offset=b]
+        cp[unsafe_offset=at] = a
+        vp[unsafe_offset=at] = w
+        fp[unsafe_offset=b] = at + 1
+    return _csr_from_row_runs(n, n, row_start, cols, vals)
 
 
 def compute_vertex_lumped_mass_matrix(

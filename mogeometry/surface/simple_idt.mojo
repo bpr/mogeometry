@@ -135,19 +135,6 @@ def _flipped_edge_length(
     return (p1 - p3).norm()
 
 
-def _face_area(
-    mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64], f: Face
-) -> Float64:
-    """Returns the area of a face from its edge lengths."""
-    var he = mesh.halfedge(f)
-    var a = lengths[mesh.edge(he)]
-    he = mesh.next(he)
-    var b = lengths[mesh.edge(he)]
-    he = mesh.next(he)
-    var c = lengths[mesh.edge(he)]
-    return triangle_area(a, b, c)
-
-
 def _halfedge_cotan_weight(
     mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64], he: Halfedge
 ) -> Float64:
@@ -159,7 +146,16 @@ def _halfedge_cotan_weight(
     var l_ij = lengths[mesh.edge(he)]
     var l_jk = lengths[mesh.edge(n)]
     var l_ki = lengths[mesh.edge(mesh.next(n))]
-    var area = _face_area(mesh, lengths, mesh.face(he))
+    # Heron's formula on the lengths already read, taken in order from the
+    # face's halfedge on (so the area does not depend on which side asks)
+    var first = mesh.halfedge(mesh.face(he))
+    var area: Float64
+    if first == he:
+        area = triangle_area(l_ij, l_jk, l_ki)
+    elif first == n:
+        area = triangle_area(l_jk, l_ki, l_ij)
+    else:
+        area = triangle_area(l_ki, l_ij, l_jk)
     var cot = (-l_ij * l_ij + l_jk * l_jk + l_ki * l_ki) / (4.0 * area)
     return cot / 2.0
 

@@ -96,6 +96,13 @@ def build_local_triangulations(
         For each point, its triangles, in angular order.
     """
     var result = PointData[List[PointTriangle]](cloud, List[PointTriangle]())
+    # buffers reused from point to point
+    var pts = List[Vector2]()
+    var angles = List[Float64]()
+    var order = List[Int]()
+    var live_next = List[Int]()
+    var live_prev = List[Int]()
+    var dirty = List[Bool]()
     for p in cloud.points():
         ref coords = tangent_coordinates[p]
         var n_neigh = len(neighbors.neighbors[p])
@@ -108,7 +115,9 @@ def build_local_triangulations(
         if not isfinite(len_scale) or len_scale <= 0.0:
             continue  # hopelessly degenerate: no triangles
 
-        var pts = List[Vector2](copy=coords)
+        pts.clear()
+        for i in range(n_neigh):
+            pts.append(coords[i])
         if with_degeneracy_heuristic:
             # push neighbors (nearly) at the point out a little
             for i in range(n_neigh):
@@ -128,8 +137,8 @@ def build_local_triangulations(
                     pts[i] = dir * length
 
         # sort the neighbors by angle (stable)
-        var angles = List[Float64](capacity=n_neigh)
-        var order = List[Int](capacity=n_neigh)
+        angles.clear()
+        order.clear()
         for i in range(n_neigh):
             var angle = pts[i].normalize().arg()
             if not isfinite(angle):
@@ -147,30 +156,48 @@ def build_local_triangulations(
             if angles[order[i]] == _BAD_ANGLE:
                 order[i] = _NONE
 
-        # drop neighbors until the fan is Delaunay
+        # drop neighbors until the fan is Delaunay. The live neighbors are
+        # a circular linked list in angular order; passes run over them in
+        # order until one drops none. Whether a neighbor stays depends only
+        # on it and its two live neighbors, so a neighbor kept since those
+        # last changed is not tested again (`dirty` marks the others).
         var n = n_neigh
+        live_next.clear()
+        live_prev.clear()
+        dirty.clear()
+        var first_live = _NONE
+        var last_live = _NONE
+        for i in range(n):
+            live_next.append(_NONE)
+            live_prev.append(_NONE)
+            dirty.append(order[i] != _NONE)
+            if order[i] == _NONE:
+                continue
+            if first_live == _NONE:
+                first_live = i
+            else:
+                live_next[last_live] = i
+                live_prev[i] = last_live
+            last_live = i
+        if first_live != _NONE:
+            live_next[last_live] = first_live
+            live_prev[first_live] = last_live
         var any_changed = True
         while any_changed:
             any_changed = False
             for i_mid in range(n):
-                if order[i_mid] == _NONE:
+                if not dirty[i_mid]:
                     continue
-                var i_prev = i_mid
-                while True:
-                    i_prev = (i_prev + n - 1) % n
-                    if order[i_prev] != _NONE:
-                        break
-                var i_next = i_mid
-                while True:
-                    i_next = (i_next + 1) % n
-                    if order[i_next] != _NONE:
-                        break
+                dirty[i_mid] = False
+                var i_prev = live_prev[i_mid]
+                var i_next = live_next[i_mid]
                 var prev = order[i_prev]
                 var curr = order[i_mid]
                 var next = order[i_next]
                 if curr == prev or curr == next or prev == next:
                     continue
 
+                var drop = False
                 # of collinear neighbors, keep the nearest
                 if with_degeneracy_heuristic:
                     var len_prev = pts[prev].norm()
@@ -186,24 +213,27 @@ def build_local_triangulations(
                         < (len_next * len_curr) * _DEGENERATE_THRESH
                         and pts[curr].dot(pts[next]) > 0.0
                     )
-                    if (collinear_next and len_curr > len_next) or (
+                    drop = (collinear_next and len_curr > len_next) or (
                         collinear_prev and len_curr > len_prev
-                    ):
-                        order[i_mid] = _NONE
-                        any_changed = True
-                        continue
+                    )
 
                 # a gap of half a turn or more is the boundary
-                if (
+                if not drop and (
                     pts[prev].cross(pts[curr]) <= 0.0
                     or pts[curr].cross(pts[next]) <= 0.0
                 ):
                     continue
 
-                if not in_circle_test(
+                if not drop and not in_circle_test(
                     Vector2(0.0, 0.0), pts[prev], pts[next], pts[curr]
                 ):
+                    drop = True
+                if drop:
                     order[i_mid] = _NONE
+                    live_next[i_prev] = i_next
+                    live_prev[i_next] = i_prev
+                    dirty[i_prev] = True
+                    dirty[i_next] = True
                     any_changed = True
 
         # the triangles between consecutive neighbors
@@ -212,11 +242,7 @@ def build_local_triangulations(
         for i_prev in range(n):
             if order[i_prev] == _NONE:
                 continue
-            var i_next = i_prev
-            while True:
-                i_next = (i_next + 1) % n
-                if order[i_next] != _NONE:
-                    break
+            var i_next = live_next[i_prev]
             if i_prev == i_next:
                 continue
             var prev = order[i_prev]

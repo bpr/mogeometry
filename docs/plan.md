@@ -383,6 +383,42 @@ measure and where; the result and the decision go in AGENTS.md
     geometry-central's as before (34 roundoffs at worst, against 36),
     and the stopping test no longer overflows at coordinates near
     `2^300` or underflows near `2^-300` (it was `sqrt(alpha beta)`).
+  - *Done (2026-12-12):* the tufted triangulation, 6.3 to 6.8 s to
+    4.1 (1.4 to 1.6x geometry-central's; timed with other jobs on the
+    machine, so both sides were slower than above), every result bit
+    for bit as before. Phases before (ms): local triangulations 1150,
+    the soup's edges (a `Dict`) 610, gluing and splitting vertices
+    (lists per face, `DisjointSets` and a `Dict` by root) 1870, the
+    twin-list mesh constructor 1600, flips 800. Now: the cover is built
+    from flat arrays (`build_intrinsic_tufted_cover_flat`; edges by two
+    stable counting sorts, vertex fans by walking each orbit, the flat
+    mesh constructor called directly); the local triangulations' pruning
+    keeps its live neighbors in a linked list and retests only those
+    whose live neighbors changed (the same drops in the same order:
+    about 650 ms); the Delaunay test reads each face's lengths once
+    (flips 410 to 600 ms); the mesh constructor checks each glued pair's
+    ends once and reads a twin's halfedge only when it has one. What is
+    left (the constructor's 1.1 s, the flips, the edges' 400 ms) is
+    random access: a random cloud's point order has no locality. On an
+    idle machine (2026-12-13): 3.1 s against 5.8 (1.85x).
+  - *Done (2026-12-13):* the point cloud Laplacian, 1,473 ms to 620
+    (1.5x geometry-central's 936; idle machine). Phases before (ms): face areas 100, edge cotan
+    weights 290 (two halfedges an edge, each walking its face), the
+    cover's Laplacian 870 (`from_coo` of 14.4M triplets), folding it
+    onto the points 230 (`to_coo`, then `from_coo` again). Now the
+    weights are summed face by face into the edges (220 ms; the same
+    bits); `compute_cotan_laplacian` puts each edge's entries straight
+    into its rows, the diagonal summed as it goes, and merges each row
+    with a marker array (the same bits as `from_coo`, half the time); and
+    `TuftedCover.laplacian()` assembles the points' matrix from the
+    cover's edges with their ends replaced by their parents (about
+    250 ms), without the cover's matrix, which also no longer stays in
+    the cover's cache (85 MB here). Its entries are summed in edge
+    order, so they differ from folding the matrix in the last bits (4.7
+    roundoffs of the row's largest entry at worst; against
+    geometry-central, 93 roundoffs as before). Indexing `List`s in the
+    random-access loops took four times as long as raw pointers. What
+    is left is random access, as in the tufted triangulation.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

@@ -86,13 +86,12 @@ from molina import CSRMatrix
 from mogeometry.pointcloud.local_triangulation import (
     PointTriangle,
     build_local_triangulations,
-    handle_to_flat_inds,
 )
 from mogeometry.pointcloud.neighborhoods import Neighborhoods
 from mogeometry.pointcloud.point_cloud import Point, PointCloud, PointData
 from mogeometry.surface.tufted_laplacian import (
     TuftedCover,
-    build_intrinsic_tufted_cover,
+    build_intrinsic_tufted_cover_flat,
 )
 from mogeometry.utilities.element import MESH_CHECKS
 from mogeometry.utilities.linear_algebra_utilities import ComplexTriplets
@@ -947,11 +946,16 @@ struct PointPositionGeometry(Movable):
         var local = build_local_triangulations(
             self._cloud, self._neighbors, self._tangent_coordinates, True
         )
-        var triangles = handle_to_flat_inds(self._cloud, local)
+        var corners = List[Int]()
         var used = List[Bool](length=self._cloud.n_points(), fill=False)
-        for t in triangles:
-            for k in range(3):
-                used[t[k]] = True
+        for p in self._cloud.points():
+            for t in local[p]:
+                corners.append(t.a.index())
+                corners.append(t.b.index())
+                corners.append(t.c.index())
+                used[t.a.index()] = True
+                used[t.b.index()] = True
+                used[t.c.index()] = True
         for i in range(self._cloud.n_points()):
             if not used[i]:
                 raise Error(
@@ -967,7 +971,7 @@ struct PointPositionGeometry(Movable):
             positions.append(self._positions[p])
         self._tufted.clear()
         self._tufted.append(
-            build_intrinsic_tufted_cover(triangles, positions, 1e-5, False)
+            build_intrinsic_tufted_cover_flat(corners, positions, 1e-5, False)
         )
 
     def _compute_connection_laplacian(mut self) raises:

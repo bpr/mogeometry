@@ -20,7 +20,9 @@ edges and vertices, repeated faces, inconsistent orientation).
 
 `build_intrinsic_tufted_cover()` returns the cover as a `TuftedCover`:
 an `EdgeLengthGeometry` on a `ManifoldSurfaceMesh`, and the soup vertex
-each of its vertices copies. `build_tufted_laplacian()` returns the
+each of its vertices copies (`build_intrinsic_tufted_cover_flat()`
+takes the triangles as one flat list of corners, as a point cloud's
+local triangulations give them). `build_tufted_laplacian()` returns the
 Laplacian and lumped mass matrix on the soup's vertices, halved (the
 cover has every triangle twice).
 
@@ -62,15 +64,15 @@ from molina import CSRMatrix
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.halfedge_element_types import EdgeData
-from mogeometry.surface.manifold_surface_mesh import (
-    FaceSide,
-    ManifoldSurfaceMesh,
+from mogeometry.surface.intrinsic_geometry_interface import (
+    _laplacian_from_edges,
 )
+from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.simple_idt import flip_to_delaunay
 from mogeometry.surface.vertex_position_geometry import (
     VertexPositionGeometry,
 )
-from mogeometry.utilities.disjoint_sets import DisjointSets
+from mogeometry.utilities.linear_algebra_utilities import _csr_from_row_runs
 from mogeometry.utilities.vector3 import Vector3
 
 
@@ -134,7 +136,8 @@ struct TuftedCover(Movable):
             The `n_input_vertices x n_input_vertices` matrix.
 
         Raises:
-            Error: If `matrix` is not indexed by cover vertex.
+            Error: If `matrix` is not indexed by cover vertex, or a vertex
+                parent is out of range.
         """
         var n = len(self.vertex_parents)
         var shape = matrix.shape()
@@ -151,31 +154,79 @@ struct TuftedCover(Movable):
                     shape[1],
                 )
             )
-        var coo = matrix.to_coo()
-        for k in range(len(coo.rows)):
-            coo.rows[k] = self.vertex_parents[coo.rows[k]]
-            coo.cols[k] = self.vertex_parents[coo.cols[k]]
-        return CSRMatrix.from_coo(
-            self.n_input_vertices,
-            self.n_input_vertices,
-            coo.rows,
-            coo.cols,
-            coo.values,
-        )
+        # Summed bit for bit as `CSRMatrix.from_coo` sums the triplets of
+        # `matrix.to_coo()` with their indices replaced by the parents:
+        # each soup row holds the entries of its cover rows in row-major
+        # order, each cover row copied as one run.
+        var n_in = self.n_input_vertices
+        var parents = self.vertex_parents.unsafe_ptr()
+        var mp = matrix.indptr.unsafe_ptr()
+        var mi = matrix.indices.unsafe_ptr()
+        var md = matrix.data.unsafe_ptr()
+        var row_start = List[Int](length=n_in + 1, fill=0)
+        var rp = row_start.unsafe_ptr()
+        for i in range(n):
+            var p = parents[unsafe_offset=i]
+            if p < 0 or p >= n_in:
+                raise Error("TuftedCover.fold: a vertex parent is out of range")
+            rp[unsafe_offset=p + 1] += (
+                mp[unsafe_offset=i + 1] - mp[unsafe_offset=i]
+            )
+        for p in range(n_in):
+            rp[unsafe_offset=p + 1] += rp[unsafe_offset=p]
+        var fill = List[Int](copy=row_start)
+        var cols = List[Int](length=row_start[n_in], fill=0)
+        var vals = List[Float64](length=row_start[n_in], fill=0.0)
+        var fp = fill.unsafe_ptr()
+        var cp = cols.unsafe_ptr()
+        var vp = vals.unsafe_ptr()
+        for i in range(n):
+            var p = parents[unsafe_offset=i]
+            var at = fp[unsafe_offset=p]
+            for k in range(mp[unsafe_offset=i], mp[unsafe_offset=i + 1]):
+                cp[unsafe_offset=at] = parents[
+                    unsafe_offset=mi[unsafe_offset=k]
+                ]
+                vp[unsafe_offset=at] = md[unsafe_offset=k]
+                at += 1
+            fp[unsafe_offset=p] = at
+        return _csr_from_row_runs(n_in, n_in, row_start, cols, vals)
 
     def laplacian(mut self) raises -> CSRMatrix:
         """Returns the cover's cotan Laplacian folded onto the soup's
         vertices (not halved).
 
+        It is `fold()` of the cover's Laplacian, assembled from the
+        cover's edges with their ends replaced by their parents, without
+        the cover's matrix: each soup row's entries are summed in edge
+        order, so the last bits can differ from folding the matrix.
+
         Returns:
             The Laplacian.
 
         Raises:
-            Error: If the cotan Laplacian cannot be built.
+            Error: If the cotan weights cannot be computed, or a vertex
+                parent is out of range.
         """
-        self.geometry.require[Quantity.COTAN_LAPLACIAN]()
-        var out = self.fold(self.geometry.cotan_laplacian())
-        self.geometry.unrequire[Quantity.COTAN_LAPLACIAN]()
+        self.geometry.require[Quantity.EDGE_COTAN_WEIGHTS]()
+        ref mesh = self.geometry.mesh()
+        ref weights = self.geometry.edge_cotan_weights()
+        var n = len(self.vertex_parents)
+        if mesh.n_vertices() != n:
+            raise Error(
+                "TuftedCover.laplacian: a parent is needed for every vertex"
+            )
+        var ends = List[Int](capacity=2 * mesh.n_edges())
+        var edge_weights = List[Float64](capacity=mesh.n_edges())
+        for e in mesh.edges():
+            var he = mesh.halfedge(e)
+            ends.append(self.vertex_parents[mesh.vertex(he).index()])
+            ends.append(self.vertex_parents[mesh.vertex(mesh.twin(he)).index()])
+            edge_weights.append(weights[e])
+        var out = _laplacian_from_edges(
+            self.n_input_vertices, ends, edge_weights
+        )
+        self.geometry.unrequire[Quantity.EDGE_COTAN_WEIGHTS]()
         return out^
 
     def vertex_lumped_mass_matrix(mut self) raises -> CSRMatrix:
@@ -192,20 +243,6 @@ struct TuftedCover(Movable):
         var out = self.fold(self.geometry.vertex_lumped_mass_matrix())
         self.geometry.unrequire[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
         return out^
-
-
-def _edge_key(a: Int, b: Int, n: Int) -> Int:
-    return min(a, b) * n + max(a, b)
-
-
-def _tail(triangles: List[List[Int]], s: Int) -> Int:
-    """Returns the tail of side `s` (face `s // 3`, side `s % 3`)."""
-    return triangles[s // 3][s % 3]
-
-
-def _tip(triangles: List[List[Int]], s: Int) -> Int:
-    """Returns the tip of side `s`."""
-    return triangles[s // 3][(s % 3 + 1) % 3]
 
 
 def build_intrinsic_tufted_cover(
@@ -243,9 +280,8 @@ def build_intrinsic_tufted_cover(
         Error: If a face is not a triangle or repeats a vertex, a vertex
             is unused, or a position is missing.
     """
-    var n_faces = len(triangles)
-    var n_vertices = 0
-    for f in range(n_faces):
+    var corners = List[Int](capacity=3 * len(triangles))
+    for f in range(len(triangles)):
         ref t = triangles[f]
         if len(t) != 3:
             raise Error(
@@ -257,16 +293,93 @@ def build_intrinsic_tufted_cover(
                     " vertices; expected a triangle",
                 )
             )
-        for k in range(3):
-            if t[k] < 0:
-                raise Error(
-                    String(
-                        "build_intrinsic_tufted_cover: negative vertex index ",
-                        t[k],
-                    )
+        corners.append(t[0])
+        corners.append(t[1])
+        corners.append(t[2])
+    return build_intrinsic_tufted_cover_flat(
+        corners, positions, relative_mollification_factor, sort_by_angle
+    )
+
+
+def _next_side(s: Int) -> Int:
+    """Returns the side after side `s` in its triangle (sides `3f`,
+    `3f + 1`, `3f + 2` are triangle `f`'s, side `k` from corner `k` to
+    corner `k + 1`)."""
+    return s + 1 if s % 3 != 2 else s - 2
+
+
+def _prev_side(s: Int) -> Int:
+    """Returns the side before side `s` in its triangle."""
+    return s - 1 if s % 3 != 0 else s + 2
+
+
+def _counting_sort(keys: List[Int], order: List[Int], n_keys: Int) -> List[Int]:
+    """Returns `order` stably sorted by `keys[order[i]]`, each in
+    `0 .. n_keys - 1`."""
+    var start = List[Int](length=n_keys + 1, fill=0)
+    for i in order:
+        start[keys[i] + 1] += 1
+    for k in range(n_keys):
+        start[k + 1] += start[k]
+    var out = List[Int](length=len(order), fill=0)
+    for i in order:
+        out[start[keys[i]]] = i
+        start[keys[i]] += 1
+    return out^
+
+
+def build_intrinsic_tufted_cover_flat(
+    corners: List[Int],
+    positions: List[Vector3],
+    relative_mollification_factor: Float64 = 0.0,
+    sort_by_angle: Bool = False,
+) raises -> TuftedCover:
+    """Builds the intrinsic Delaunay tufted cover of a triangle soup given
+    as one flat list of corners: `build_intrinsic_tufted_cover` without a
+    list per triangle.
+
+    Args:
+        corners: The soup's triangles' vertex indices, three per triangle;
+            every index from 0 to the largest must be used.
+        positions: The position of each vertex.
+        relative_mollification_factor: The mollification, relative to the
+            mean edge length (defaults to 0, none).
+        sort_by_angle: Glue the faces at each edge in the order they sit
+            around it (defaults to False: geometry-central's order).
+
+    Returns:
+        The cover.
+
+    Raises:
+        Error: If the list's length is not a multiple of three, a
+            triangle repeats a vertex, a vertex is unused, or a position
+            is missing.
+    """
+    if len(corners) % 3 != 0:
+        raise Error(
+            String(
+                "build_intrinsic_tufted_cover: ",
+                len(corners),
+                " corners is not a whole number of triangles",
+            )
+        )
+    var n_sides = len(corners)
+    var n_faces = n_sides // 3
+    var n_vertices = 0
+    for s in range(n_sides):
+        if corners[s] < 0:
+            raise Error(
+                String(
+                    "build_intrinsic_tufted_cover: negative vertex index ",
+                    corners[s],
                 )
-            n_vertices = max(n_vertices, t[k] + 1)
-        if t[0] == t[1] or t[1] == t[2] or t[2] == t[0]:
+            )
+        n_vertices = max(n_vertices, corners[s] + 1)
+    for f in range(n_faces):
+        var a = corners[3 * f]
+        var b = corners[3 * f + 1]
+        var c = corners[3 * f + 2]
+        if a == b or b == c or c == a:
             raise Error(
                 String(
                     "build_intrinsic_tufted_cover: face ",
@@ -285,45 +398,57 @@ def build_intrinsic_tufted_cover(
             )
         )
     var used = List[Bool](length=n_vertices, fill=False)
-    for t in triangles:
-        for k in range(3):
-            used[t[k]] = True
+    for s in range(n_sides):
+        used[corners[s]] = True
     for v in range(n_vertices):
         if not used[v]:
             raise Error(
                 String("build_intrinsic_tufted_cover: unreferenced vertex ", v)
             )
 
-    # == The soup's edges, numbered as first met; each side's edge, and
-    # each edge's sides in the order they were met
-    var n_slots = 3 * n_faces
-    var slot_edge = List[Int](capacity=n_slots)
-    var edge_of_key = Dict[Int, Int]()
-    var edge_slots = List[List[Int]]()
-    for f in range(n_faces):
-        for k in range(3):
-            var a = triangles[f][k]
-            var b = triangles[f][(k + 1) % 3]
-            var key = _edge_key(a, b, n_vertices)
-            var e: Int
-            if key in edge_of_key:
-                e = edge_of_key[key]
-            else:
-                e = len(edge_slots)
-                edge_of_key[key] = e
-                edge_slots.append(List[Int]())
-            slot_edge.append(e)
-            edge_slots[e].append(3 * f + k)
+    # == The soup's edges: the sides sorted by their ends (two stable
+    # counting sorts, so each edge's sides stay in the order they are met),
+    # each run of equal ends an edge; edges numbered as first met
+    var lo = List[Int](capacity=n_sides)
+    var hi = List[Int](capacity=n_sides)
+    for s in range(n_sides):
+        var a = corners[s]
+        var b = corners[_next_side(s)]
+        lo.append(min(a, b))
+        hi.append(max(a, b))
+    var by_ends = List[Int](capacity=n_sides)
+    for s in range(n_sides):
+        by_ends.append(s)
+    by_ends = _counting_sort(hi, by_ends, n_vertices)
+    by_ends = _counting_sort(lo, by_ends, n_vertices)
+    var run_of_side = List[Int](length=n_sides, fill=0)
+    var run_start = List[Int]()
+    for i in range(n_sides):
+        var s = by_ends[i]
+        if i == 0 or lo[s] != lo[by_ends[i - 1]] or hi[s] != hi[by_ends[i - 1]]:
+            run_start.append(i)
+        run_of_side[s] = len(run_start) - 1
+    var n_edges = len(run_start)
+    run_start.append(n_sides)
+    # edge e's sides are by_ends[edge_start[e] : edge_start[e + 1]]
+    var edge_of_run = List[Int](length=n_edges, fill=-1)
+    var side_edge = List[Int](capacity=n_sides)
+    var edge_start = List[Int](capacity=n_edges + 1)
+    var edge_end = List[Int](capacity=n_edges)
+    for s in range(n_sides):
+        var r = run_of_side[s]
+        if edge_of_run[r] < 0:
+            edge_of_run[r] = len(edge_start)
+            edge_start.append(run_start[r])
+            edge_end.append(run_start[r + 1])
+        side_edge.append(edge_of_run[r])
 
     # == Lengths, from the first side's direction, then mollified
-    var n_edges = len(edge_slots)
     var lengths = List[Float64](capacity=n_edges)
     for e in range(n_edges):
-        var s0 = edge_slots[e][0]
+        var s0 = by_ends[edge_start[e]]
         lengths.append(
-            (
-                positions[_tip(triangles, s0)] - positions[_tail(triangles, s0)]
-            ).norm()
+            (positions[corners[_next_side(s0)]] - positions[corners[s0]]).norm()
         )
     if relative_mollification_factor > 0.0:
         var total = 0.0
@@ -333,9 +458,9 @@ def build_intrinsic_tufted_cover(
         var eps = 0.0
         for f in range(n_faces):
             for k in range(3):
-                var l_a = lengths[slot_edge[3 * f + k]]
-                var l_b = lengths[slot_edge[3 * f + (k + 1) % 3]]
-                var l_c = lengths[slot_edge[3 * f + (k + 2) % 3]]
+                var l_a = lengths[side_edge[3 * f + k]]
+                var l_b = lengths[side_edge[3 * f + (k + 1) % 3]]
+                var l_c = lengths[side_edge[3 * f + (k + 2) % 3]]
                 eps = max(eps, l_c - l_a - l_b + delta)
         for e in range(n_edges):
             lengths[e] += eps
@@ -343,36 +468,38 @@ def build_intrinsic_tufted_cover(
     # == The cover's faces: fronts as given, then backs reversed. The back
     # of [a, b, c] is [b, a, c]: its sides 0, 1, 2 copy the front's sides
     # 0, 2, 1 (geometry-central's invertOrientation keeps each halfedge
-    # and reverses the face)
-    var cover_faces = List[List[Int]](capacity=2 * n_faces)
-    for f in range(n_faces):
-        ref t = triangles[f]
-        cover_faces.append([t[0], t[1], t[2]])
-    for f in range(n_faces):
-        ref t = triangles[f]
-        cover_faces.append([t[1], t[0], t[2]])
-    var twins = List[List[FaceSide]](capacity=2 * n_faces)
-    for _ in range(2 * n_faces):
-        twins.append([FaceSide(), FaceSide(), FaceSide()])
+    # and reverses the face). Cover side 3f + k is face f's side k.
+    var n_cover = 2 * n_sides
     var back_side: List[Int] = [0, 2, 1]
+    var cover_vertex = List[Int](capacity=n_cover)
+    for s in range(n_sides):
+        cover_vertex.append(corners[s])
+    for f in range(n_faces):
+        cover_vertex.append(corners[3 * f + 1])
+        cover_vertex.append(corners[3 * f])
+        cover_vertex.append(corners[3 * f + 2])
+    var twin = List[Int](length=n_cover, fill=-1)
 
     # == Around each edge, glue each face's side against the edge (its
     # "orientation" false) to the next face's side along it
+    var order = List[Int]()
+    var angles = List[Float64]()
     for e in range(n_edges):
-        ref met = edge_slots[e]
-        var k_faces = len(met)
-        var order = List[Int](capacity=k_faces)
+        var e0 = edge_start[e]
+        var k_faces = edge_end[e] - e0
+        var first = by_ends[e0]
+        order.clear()
         # geometry-central's sibling cycle: the first, then latest first
-        order.append(met[0])
+        order.append(first)
         for i in range(k_faces - 1, 0, -1):
-            order.append(met[i])
+            order.append(by_ends[e0 + i])
         if sort_by_angle and k_faces > 1:
-            var p_tail = positions[_tail(triangles, met[0])]
-            var p_tip = positions[_tip(triangles, met[0])]
+            var p_tail = positions[corners[first]]
+            var p_tip = positions[corners[_next_side(first)]]
             var basis = (p_tip - p_tail).build_tangent_basis()
-            var angles = List[Float64](capacity=k_faces)
+            angles.clear()
             for s in order:
-                var third = triangles[s // 3][(s % 3 + 2) % 3]
+                var third = corners[_prev_side(s)]
                 var out = (positions[third] - p_tail).unit()
                 angles.append(
                     atan2(basis.basis_y.dot(out), basis.basis_x.dot(out))
@@ -388,68 +515,75 @@ def build_intrinsic_tufted_cover(
                     j -= 1
                 angles[j] = a
                 order[j] = s
-        var first_tail = _tail(triangles, met[0])
+        var first_tail = corners[first]
         for i in range(k_faces):
             var s = order[i]
             var n = order[(i + 1) % k_faces]
-            # X: the copy of s against the edge's direction; Y: the copy
+            # x: the copy of s against the edge's direction; y: the copy
             # of n along it
-            var x: FaceSide
-            if _tail(triangles, s) == first_tail:
-                x = FaceSide(n_faces + s // 3, back_side[s % 3])
+            var x: Int
+            if corners[s] == first_tail:
+                x = n_sides + 3 * (s // 3) + back_side[s % 3]
             else:
-                x = FaceSide(s // 3, s % 3)
-            var y: FaceSide
-            if _tail(triangles, n) == first_tail:
-                y = FaceSide(n // 3, n % 3)
+                x = s
+            var y: Int
+            if corners[n] == first_tail:
+                y = n
             else:
-                y = FaceSide(n_faces + n // 3, back_side[n % 3])
-            twins[x.face][x.side] = y
-            twins[y.face][y.side] = x
+                y = n_sides + 3 * (n // 3) + back_side[n % 3]
+            twin[x] = y
+            twin[y] = x
 
-    # == Give each fan of triangles at a vertex its own vertex: sides out
-    # of one vertex are in one fan if they are joined by turning around it
-    # (side k's previous side, then its twin)
-    var dj = DisjointSets(6 * n_faces)
-    for f in range(2 * n_faces):
-        for k in range(3):
-            var prev = twins[f][(k + 2) % 3]
-            dj.merge(3 * f + k, 3 * prev.face + prev.side)
-    var parents = List[Int]()
+    # == Give each fan of triangles at a vertex its own vertex: the sides
+    # out of a vertex in one fan are an orbit of turning around it (a
+    # side's previous side, then its twin). Orbits get vertices in the
+    # order they are first met; the first fan of a soup vertex keeps it.
+    var parents = List[Int](capacity=n_vertices)
     for v in range(n_vertices):
         parents.append(v)
-    var vertex_of_root = Dict[Int, Int]()
     var base_used = List[Bool](length=n_vertices, fill=False)
-    var split_faces = List[List[Int]](capacity=2 * n_faces)
-    for f in range(2 * n_faces):
-        var face = List[Int](capacity=3)
-        for k in range(3):
-            var v = cover_faces[f][k]
-            var root = dj.find(3 * f + k)
-            var target: Int
-            if root in vertex_of_root:
-                target = vertex_of_root[root]
-            elif not base_used[v]:
-                base_used[v] = True
-                target = v
-                vertex_of_root[root] = v
-            else:
-                target = len(parents)
-                parents.append(v)
-                vertex_of_root[root] = target
-            face.append(target)
-        split_faces.append(face^)
+    var split_vertex = List[Int](length=n_cover, fill=-1)
+    for c in range(n_cover):
+        if split_vertex[c] >= 0:
+            continue
+        var v = cover_vertex[c]
+        var target: Int
+        if not base_used[v]:
+            base_used[v] = True
+            target = v
+        else:
+            target = len(parents)
+            parents.append(v)
+        var cur = c
+        while True:
+            split_vertex[cur] = target
+            cur = twin[_prev_side(cur)]
+            if cur == c:
+                break
 
-    var mesh = ManifoldSurfaceMesh(split_faces, twins)
-    var edge_lengths = EdgeData[Float64](mesh, 0.0)
-    for f in range(2 * n_faces):
-        var s = 0
-        for he in mesh.adjacent_halfedges(mesh.face(f)):
-            var side = s if f < n_faces else back_side[s]
-            edge_lengths[mesh.edge(he)] = lengths[
-                slot_edge[3 * (f % n_faces) + side]
-            ]
-            s += 1
+    # == The mesh, from flat arrays. It numbers edges in the order their
+    # first side is met, reading the sides in order (halfedge 2e is that
+    # side), so each cover side's edge, and its soup side, is known here
+    var mesh_edge_side = List[Int](capacity=n_cover // 2)
+    for c in range(n_cover):
+        if twin[c] > c:
+            var f = c // 3
+            var soup_side = (
+                c if f < n_faces else 3 * (f - n_faces) + back_side[c % 3]
+            )
+            mesh_edge_side.append(soup_side)
+    var face_start = List[Int](capacity=2 * n_faces + 1)
+    for f in range(2 * n_faces + 1):
+        face_start.append(3 * f)
+    var mesh = ManifoldSurfaceMesh(
+        _face_start=face_start^,
+        _slot_vertex=split_vertex^,
+        _slot_twin=twin^,
+    )
+    var edge_length_values = List[Float64](capacity=len(mesh_edge_side))
+    for side in mesh_edge_side:
+        edge_length_values.append(lengths[side_edge[side]])
+    var edge_lengths = EdgeData[Float64](mesh, edge_length_values^, 0.0)
     _ = flip_to_delaunay(mesh, edge_lengths)
     return TuftedCover(
         EdgeLengthGeometry(mesh^, edge_lengths^), parents^, n_vertices

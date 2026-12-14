@@ -220,6 +220,62 @@ def complexify(A: CSRMatrix) raises -> CSRMatrix:
     return CSRMatrix.from_coo(2 * A.nrows, 2 * A.ncols, rows, cols, vals)
 
 
+def _csr_from_row_runs(
+    n_rows: Int,
+    n_cols: Int,
+    row_start: List[Int],
+    cols: List[Int],
+    vals: List[Float64],
+) raises -> CSRMatrix:
+    """Builds a matrix from entries grouped by row: row `i`'s are at
+    `row_start[i]:row_start[i + 1]` of `cols` and `vals`. A row's entries
+    in one column are summed in their order and its columns sorted, so the
+    result is, bit for bit, `CSRMatrix.from_coo` of the same triplets in
+    the same order; but the caller groups the rows (a builder that knows
+    its rows' sizes can, for less than a sort of the triplets)."""
+    var nnz = row_start[n_rows]
+    var slot = List[Int](length=n_cols, fill=-1)
+    var indptr = List[Int](length=n_rows + 1, fill=0)
+    var indices = List[Int](length=nnz, fill=0)
+    var data = List[Float64](length=nnz, fill=0.0)
+    var rs = row_start.unsafe_ptr()
+    var cp = cols.unsafe_ptr()
+    var vp = vals.unsafe_ptr()
+    var sp = slot.unsafe_ptr()
+    var ip = indices.unsafe_ptr()
+    var dp = data.unsafe_ptr()
+    var top = 0
+    for i in range(n_rows):
+        var first = top
+        for k in range(rs[unsafe_offset=i], rs[unsafe_offset=i + 1]):
+            var j = cp[unsafe_offset=k]
+            if j < 0 or j >= n_cols:
+                raise Error("_csr_from_row_runs: column index out of range")
+            var at = sp[unsafe_offset=j]
+            if at >= first:
+                dp[unsafe_offset=at] += vp[unsafe_offset=k]
+            else:
+                sp[unsafe_offset=j] = top
+                ip[unsafe_offset=top] = j
+                dp[unsafe_offset=top] = vp[unsafe_offset=k]
+                top += 1
+        # insertion sort of the row's distinct columns: rows are short
+        for a in range(first + 1, top):
+            var j = ip[unsafe_offset=a]
+            var x = dp[unsafe_offset=a]
+            var b = a - 1
+            while b >= first and ip[unsafe_offset=b] > j:
+                ip[unsafe_offset=b + 1] = ip[unsafe_offset=b]
+                dp[unsafe_offset=b + 1] = dp[unsafe_offset=b]
+                b -= 1
+            ip[unsafe_offset=b + 1] = j
+            dp[unsafe_offset=b + 1] = x
+        indptr[i + 1] = top
+    indices.resize(top, 0)
+    data.resize(top, 0.0)
+    return CSRMatrix(n_rows, n_cols, indptr^, indices^, data^)
+
+
 struct CholeskyOrLU(Movable):
     """Factors a square sparse matrix: by molina's `SparseCholesky` if the
     matrix is symmetric positive definite and Cholesky was asked for, else
