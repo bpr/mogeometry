@@ -1321,6 +1321,47 @@ def test_nearest_neighbors() raises:
     assert_equal(nb[1], 2)
 
 
+def test_all_nearest_neighbors() raises:
+    """Checks `all_k_nearest_neighbors` against `k_nearest_neighbors` point
+    by point: on a grid (ties), with a dozen copies of one point (the
+    source not among its `k + 1` nearest), scattered points, and a line."""
+    var pts = List[Vector3]()
+    for i in range(7):
+        for j in range(5):
+            for k in range(4):
+                pts.append(Vector3(Float64(i), Float64(j), Float64(k) * 0.5))
+    for _ in range(12):
+        pts.append(Vector3(2.0, 2.0, 0.25))  # not a grid point
+    var rng = RandomGenerator(9)
+    for _ in range(300):
+        pts.append(
+            Vector3(
+                rng.uniform_real(-1.0, 7.0),
+                rng.uniform_real(-1.0, 5.0),
+                rng.uniform_real(-1.0, 3.0),
+            )
+        )
+    for i in range(40):
+        pts.append(Vector3(10.0 + Float64(i % 13) * 0.25, 0.0, 0.0))
+    var finder = NearestNeighborFinder(pts)
+    for k in [0, 1, 5, 30]:
+        var all = finder.all_k_nearest_neighbors(k)
+        assert_equal(len(all), len(pts) * k)
+        for i in range(len(pts)):
+            var one = finder.k_nearest_neighbors(i, k)
+            for j in range(k):
+                assert_equal(all[i * k + j], one[j])
+    # a copy whose 6 nearest are other copies: the farthest is dropped
+    var last_copy = 7 * 5 * 4 + 11
+    var copies = finder.all_k_nearest_neighbors(5)
+    for j in range(5):
+        assert_equal(copies[last_copy * 5 + j], 7 * 5 * 4 + j)
+    with assert_raises(contains="k+1 is greater"):
+        _ = finder.all_k_nearest_neighbors(len(pts))
+    var empty = NearestNeighborFinder(List[Vector3]())
+    assert_equal(len(empty.all_k_nearest_neighbors(3)), 0)
+
+
 def test_geometry_errors() raises:
     """Too few points for the neighborhoods, a degenerate neighborhood, and
     a solver given another cloud."""

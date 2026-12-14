@@ -419,6 +419,25 @@ measure and where; the result and the decision go in AGENTS.md
     geometry-central, 93 roundoffs as before). Indexing `List`s in the
     random-access loops took four times as long as raw pointers. What
     is left is random access, as in the tufted triangulation.
+  - *Done (2026-12-13):* the neighbors, 1,033 ms to 481 (1.9x
+    geometry-central's 909), and the tangent coordinates, 115 to 92
+    (1.07x its 99). Phases before (ms): tree build 72, queries 885 (4.4
+    us each), the per-point lists 40. The k-d tree now keeps its points
+    in tree order (a leaf's are contiguous; the quickselect partitions
+    them with the indices, so the build reads sequentially: 55 ms),
+    packs its nodes into one array, prunes by nanoflann's box distance
+    (shrunk by `1e-9` so roundoff never prunes a tie), and allocates
+    nothing per query; `all_k_nearest_neighbors` runs the queries in
+    tree order (350 ms; the same queries in input order take 550).
+    The neighbors are the same, index for index (on grids, repeated
+    points, lines, clusters, and coordinates near `1e-160`). Per query:
+    75 nodes, 16 leaves, 95 distances, 53 insertions; the insertions
+    are 40% of the time, and neither a bound from the previous query, a
+    branchless position count, nor larger leaves (10 to 32) helped. The
+    tangent coordinates prefetch the next point's neighbors' positions
+    (~12%); visiting points in tree order was slower (the per-point
+    lists are then read at random). What is left there is allocating
+    200K lists (22 ms) and the random reads.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

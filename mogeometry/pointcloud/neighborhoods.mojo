@@ -8,7 +8,7 @@
 """Finds each point's nearest neighbors in a point cloud.
 
 `Neighborhoods` holds, for every point, its `k` nearest other points,
-nearest first (`NearestNeighborFinder.k_nearest_neighbors`; ties by the
+nearest first (`NearestNeighborFinder.all_k_nearest_neighbors`; ties by the
 smaller index).
 
 *Differences from geometry-central:* the neighborhoods hold no
@@ -55,10 +55,12 @@ struct Neighborhoods(Copyable, Movable):
         for p in cloud.points():
             points.append(positions[p])
         var finder = NearestNeighborFinder(points)
+        var near = finder.all_k_nearest_neighbors(n_neighbors)
         self.neighbors = PointData[List[Point]](cloud, List[Point]())
+        var k = n_neighbors
         for p in cloud.points():
-            var near = finder.k_nearest_neighbors(p.index(), n_neighbors)
-            var out = List[Point](capacity=len(near))
-            for i in near:
-                out.append(cloud.point(i))
+            var at = p.index() * k
+            var out = List[Point](capacity=k)
+            for j in range(k):
+                out.append(cloud.point(near[at + j]))
             self.neighbors[p] = out^
