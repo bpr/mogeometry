@@ -29,6 +29,7 @@ from mogeometry import (
     PointCloud,
     PointCloudHeatSolver,
     PointData,
+    PointLists,
     PointPositionGeometry,
     PointQuantity,
     PoissonDiskOptions,
@@ -291,7 +292,7 @@ def test_neighbors_and_normals_match_geometry_central() raises:
         geom.require[PointQuantity.NORMALS]()
         var neigh = r.line("neighbors")
         for i in range(n):
-            ref got = geom.neighbors().neighbors[i]
+            var got = geom.neighbors().neighbors[i]
             assert_equal(len(got), k)
             for j in range(k):
                 assert_equal(
@@ -637,6 +638,37 @@ def test_point_cloud_basics() raises:
         _ = PointCloud(-1)
 
 
+def test_point_lists() raises:
+    """Lists of different lengths in one array: reading by point and by
+    index, writing through a point's span, empty lists, and the starts
+    checked."""
+    var cloud = PointCloud(4)
+    var lists = PointLists[Int](
+        cloud, [0, 2, 2, 5, 6], [10, 11, 20, 21, 22, 30]
+    )
+    assert_equal(len(lists), 4)
+    assert_equal(len(lists[1]), 0)
+    assert_equal(len(lists[cloud.point(2)]), 3)
+    var total = 0
+    for x in lists[cloud.point(2)]:
+        total += x
+    assert_equal(total, 63)
+    assert_equal(lists[3][0], 30)
+    var first = lists[cloud.point(0)]
+    first[1] = 99
+    assert_equal(lists.values()[1], 99)
+    assert_equal(lists.starts()[4], 6)
+    var empty = PointLists[Vector2](cloud)
+    for p in cloud.points():
+        assert_equal(len(empty[p]), 0)
+    with assert_raises(contains="expected 5 starts"):
+        _ = PointLists[Int](cloud, [0, 1, 2], [1, 2])
+    with assert_raises(contains="from 0 to the number"):
+        _ = PointLists[Int](cloud, [0, 1, 2, 3, 3], [1, 2])
+    with assert_raises(contains="decrease at point 1"):
+        _ = PointLists[Int](cloud, [0, 2, 1, 2, 2], [1, 2])
+
+
 def test_given_normals_and_frames() raises:
     """Given normals and frames are used as given (geometry-central's
     PositionNormalGeometryBasic and PositionFrameGeometryBasic), and kept
@@ -689,7 +721,7 @@ def test_geometry_quantities() raises:
     geom.require[PointQuantity.TANGENT_COORDINATES]()
     for p in geom.cloud().points():
         assert_equal(geom.point_indices()[p], p.index())
-        ref neigh = geom.neighbors().neighbors[p]
+        var neigh = geom.neighbors().neighbors[p]
         assert_equal(len(neigh), geom.k_neighbor_size)
         var seen = List[Bool](length=n, fill=False)
         seen[p.index()] = True

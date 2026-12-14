@@ -274,6 +274,7 @@ from mogeometry.pointcloud import (
     PointCloud,
     PointCloudHeatSolver,
     PointData,
+    PointLists,
     PointPositionGeometry,
     PointQuantity,
     PointRange,

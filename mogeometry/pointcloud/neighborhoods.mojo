@@ -12,7 +12,9 @@ nearest first (`NearestNeighborFinder.all_k_nearest_neighbors`; ties by the
 smaller index).
 
 *Differences from geometry-central:* the neighborhoods hold no
-reference to the cloud (`neighbors` is a `PointData` built on it).
+reference to the cloud, and the neighbors are stored in one array
+(`neighbors` is a `PointLists` built on the cloud; geometry-central's is
+a list per point).
 
 Examples:
 
@@ -23,7 +25,12 @@ for q in hoods.neighbors[p]:
 ```
 """
 
-from mogeometry.pointcloud.point_cloud import Point, PointCloud, PointData
+from mogeometry.pointcloud.point_cloud import (
+    Point,
+    PointCloud,
+    PointData,
+    PointLists,
+)
 from mogeometry.utilities.knn import NearestNeighborFinder
 from mogeometry.utilities.vector3 import Vector3
 
@@ -32,7 +39,7 @@ struct Neighborhoods(Copyable, Movable):
     """Holds the `k` nearest neighbors of every point of a cloud
     (geometry-central's `Neighborhoods`)."""
 
-    var neighbors: PointData[List[Point]]
+    var neighbors: PointLists[Point]
     """Each point's neighbors, nearest first."""
 
     def __init__(
@@ -56,11 +63,11 @@ struct Neighborhoods(Copyable, Movable):
             points.append(positions[p])
         var finder = NearestNeighborFinder(points)
         var near = finder.all_k_nearest_neighbors(n_neighbors)
-        self.neighbors = PointData[List[Point]](cloud, List[Point]())
-        var k = n_neighbors
-        for p in cloud.points():
-            var at = p.index() * k
-            var out = List[Point](capacity=k)
-            for j in range(k):
-                out.append(cloud.point(near[at + j]))
-            self.neighbors[p] = out^
+        var n = cloud.n_points()
+        var start = List[Int](capacity=n + 1)
+        for i in range(n + 1):
+            start.append(i * n_neighbors)
+        var points_near = List[Point](capacity=len(near))
+        for i in near:
+            points_near.append(cloud.point(i))
+        self.neighbors = PointLists[Point](cloud, start^, points_near^)

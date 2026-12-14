@@ -436,8 +436,14 @@ measure and where; the result and the decision go in AGENTS.md
     branchless position count, nor larger leaves (10 to 32) helped. The
     tangent coordinates prefetch the next point's neighbors' positions
     (~12%); visiting points in tree order was slower (the per-point
-    lists are then read at random). What is left there is allocating
-    200K lists (22 ms) and the random reads.
+    lists are then read at random). Then both quantities moved from a
+    list per point to `PointLists` (one array; `lists[p]` a `Span`),
+    which saved the 200K allocations (22 ms) of the coordinates; the
+    neighbors' stayed at about 450 ms, their lists having been cheap
+    beside the search. With other jobs on the machine (load 3.5):
+    neighbors 518 against 1,038 (2.0x), tangent coordinates 89 against
+    106 (1.2x; 67 to 86 ms in the stage's own profile). What is left
+    in the coordinates is the random reads of the neighbors' positions.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

@@ -46,7 +46,12 @@ var soup = handle_to_flat_inds(cloud, tris)  # a triangle soup
 from std.math import isfinite, sqrt
 
 from mogeometry.pointcloud.neighborhoods import Neighborhoods
-from mogeometry.pointcloud.point_cloud import Point, PointCloud, PointData
+from mogeometry.pointcloud.point_cloud import (
+    Point,
+    PointCloud,
+    PointData,
+    PointLists,
+)
 from mogeometry.utilities.elementary_geometry import in_circle_test
 from mogeometry.utilities.utilities import PI, fmax
 from mogeometry.utilities.vector2 import Vector2
@@ -78,7 +83,7 @@ struct PointTriangle(Equatable, TrivialRegisterPassable, Writable):
 def build_local_triangulations(
     cloud: PointCloud,
     neighbors: Neighborhoods,
-    tangent_coordinates: PointData[List[Vector2]],
+    tangent_coordinates: PointLists[Vector2],
     with_degeneracy_heuristic: Bool = True,
 ) -> PointData[List[PointTriangle]]:
     """Builds each point's triangles of its local Delaunay triangulation.
@@ -104,7 +109,7 @@ def build_local_triangulations(
     var live_prev = List[Int]()
     var dirty = List[Bool]()
     for p in cloud.points():
-        ref coords = tangent_coordinates[p]
+        var coords = tangent_coordinates[p]
         var n_neigh = len(neighbors.neighbors[p])
 
         # the neighborhood's radius
@@ -237,7 +242,7 @@ def build_local_triangulations(
                     any_changed = True
 
         # the triangles between consecutive neighbors
-        ref neigh = neighbors.neighbors[p]
+        var neigh = neighbors.neighbors[p]
         var tris = List[PointTriangle]()
         for i_prev in range(n):
             if order[i_prev] == _NONE:

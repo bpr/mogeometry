@@ -424,8 +424,8 @@ struct PointCloudHeatSolver(Movable):
         geom.require[PointQuantity.TANGENT_COORDINATES]()
         var rhs_x = real_vector(n)
         var rhs_y = real_vector(n)
-        ref neigh = geom.neighbors().neighbors[source]
-        ref coords = geom.tangent_coordinates()[source]
+        var neigh = geom.neighbors().neighbors[source]
+        var coords = geom.tangent_coordinates()[source]
         for i_n in range(len(neigh)):
             rhs_x.unsafe_set(neigh[i_n].index(), coords[i_n].x)
             rhs_y.unsafe_set(neigh[i_n].index(), coords[i_n].y)

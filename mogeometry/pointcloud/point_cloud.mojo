@@ -300,3 +300,176 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
         """
         if self._n_points < 0:
             raise Error("PointCloud: negative point count")
+
+
+struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
+    """A list of values on each point of a cloud, all stored in one array.
+
+    `lists[p]` is point `p`'s values, a `Span` into the array (writable
+    through a mutable `PointLists`). This is how a geometry stores each
+    point's neighbors and their tangent coordinates: geometry-central uses
+    a `PointData<std::vector<T>>`, one allocation per point, which cost
+    a fifth of the tangent coordinates' time on 200,000 points.
+
+    Parameters:
+        ValueType: The value type.
+    """
+
+    # ===------------------------------------------------------------------=== #
+    # Fields
+    # ===------------------------------------------------------------------=== #
+
+    var _start: List[Int]
+    """Where each point's values start in `_values`, and one past the
+    last point's end."""
+    var _values: List[Self.ValueType]
+    """Every point's values, point after point."""
+    var _tag: Int
+    """The cloud's tag, which the points carry in debug builds."""
+
+    # ===------------------------------------------------------------------=== #
+    # Life cycle methods
+    # ===------------------------------------------------------------------=== #
+
+    def __init__(out self, cloud: PointCloud):
+        """Creates an empty list on every point.
+
+        Args:
+            cloud: The cloud.
+        """
+        self._start = List[Int](length=cloud.n_points() + 1, fill=0)
+        self._values = List[Self.ValueType]()
+        self._tag = cloud.mesh_tag()
+
+    def __init__(
+        out self,
+        cloud: PointCloud,
+        var start: List[Int],
+        var values: List[Self.ValueType],
+    ) raises:
+        """Creates the lists from their values, point after point.
+
+        Args:
+            cloud: The cloud.
+            start: Where each point's values start in `values`, then
+                `len(values)`: point `i`'s are `values[start[i]:start[i +
+                1]]`.
+            values: Every point's values.
+
+        Raises:
+            Error: If `start` does not have one entry per point and one
+                more, does not start at 0, decreases, or does not end at
+                `len(values)`.
+        """
+        var n = cloud.n_points()
+        if len(start) != n + 1:
+            raise Error(
+                String(
+                    "PointLists: expected ",
+                    n + 1,
+                    " starts (one per point, and the end), found ",
+                    len(start),
+                )
+            )
+        if start[0] != 0 or start[n] != len(values):
+            raise Error(
+                "PointLists: the starts must run from 0 to the number of values"
+            )
+        for i in range(n):
+            if start[i + 1] < start[i]:
+                raise Error(
+                    String("PointLists: the starts decrease at point ", i)
+                )
+        self._start = start^
+        self._values = values^
+        self._tag = cloud.mesh_tag()
+
+    # ===------------------------------------------------------------------=== #
+    # Operator dunders
+    # ===------------------------------------------------------------------=== #
+
+    @always_inline
+    def __getitem__(
+        ref self, p: Point
+    ) -> Span[Self.ValueType, origin_of(self._values)]:
+        """Returns a point's values.
+
+        Args:
+            p: The point.
+
+        Returns:
+            A view of its values.
+
+        Preconditions:
+            The point must carry the cloud's tag or none (checked in debug
+            builds), and its index must be in range.
+        """
+        comptime if MESH_CHECKS:
+            debug_assert[assert_mode="safe"](
+                p.tag() == 0 or p.tag() == self._tag,
+                "PointLists: expected a point with tag 0 or ",
+                self._tag,
+                ", found tag ",
+                p.tag(),
+                " (a point of another cloud)",
+            )
+        return self[p.index()]
+
+    @always_inline
+    def __getitem__(
+        ref self, i: Int
+    ) -> Span[Self.ValueType, origin_of(self._values)]:
+        """Returns the values of the point with an index.
+
+        Args:
+            i: The point's index.
+
+        Returns:
+            A view of its values.
+
+        Preconditions:
+            The index must be in range.
+        """
+        debug_assert[assert_mode="safe"](
+            0 <= i < len(self._start) - 1,
+            "PointLists: expected a point index in [0, ",
+            len(self._start) - 1,
+            "), found ",
+            i,
+        )
+        var sp = self._start.unsafe_ptr()
+        var begin = sp[unsafe_offset=i]
+        return Span(self._values)[begin : sp[unsafe_offset=i + 1]]
+
+    # ===------------------------------------------------------------------=== #
+    # Trait implementations
+    # ===------------------------------------------------------------------=== #
+
+    def __len__(self) -> Int:
+        """Returns the number of points.
+
+        Returns:
+            The count.
+        """
+        return len(self._start) - 1
+
+    # ===------------------------------------------------------------------=== #
+    # Methods
+    # ===------------------------------------------------------------------=== #
+
+    def values(ref self) -> ref[self._values] List[Self.ValueType]:
+        """Returns every point's values, point after point.
+
+        Returns:
+            A reference to the array.
+        """
+        return self._values
+
+    def starts(self) -> ref[self._start] List[Int]:
+        """Returns where each point's values start in `values()`, then the
+        number of values.
+
+        Returns:
+            A reference to the starts.
+        """
+        return self._start

@@ -67,6 +67,9 @@ then never recomputed or freed.
   Eigen's does).
 - `reinterpret_to` and `k_neighbor_size` changes after construction are
   not ported: give `k_neighbors` when building.
+- The neighbors and the tangent coordinates are `PointLists`, each
+  quantity in one array, not a list per point (`neighbors().neighbors[p]`
+  and `tangent_coordinates()[p]` are `Span`s).
 
 Examples:
 
@@ -89,7 +92,12 @@ from mogeometry.pointcloud.local_triangulation import (
     build_local_triangulations,
 )
 from mogeometry.pointcloud.neighborhoods import Neighborhoods
-from mogeometry.pointcloud.point_cloud import Point, PointCloud, PointData
+from mogeometry.pointcloud.point_cloud import (
+    Point,
+    PointCloud,
+    PointData,
+    PointLists,
+)
 from mogeometry.surface.tufted_laplacian import (
     TuftedCover,
     build_intrinsic_tufted_cover_flat,
@@ -410,7 +418,7 @@ struct PointPositionGeometry(Movable):
     var _neighbors: Neighborhoods
     var _normals: PointData[Vector3]
     var _tangent_basis: PointData[TangentBasis]
-    var _tangent_coordinates: PointData[List[Vector2]]
+    var _tangent_coordinates: PointLists[Vector2]
     var _tangent_transport: PointData[List[Vector2]]
     var _tufted: List[TuftedCover]
     """The tufted cover, or nothing."""
@@ -459,9 +467,7 @@ struct PointPositionGeometry(Movable):
         self._tangent_basis = PointData[TangentBasis](
             cloud, TangentBasis(Vector3.zero(), Vector3.zero())
         )
-        self._tangent_coordinates = PointData[List[Vector2]](
-            cloud, List[Vector2]()
-        )
+        self._tangent_coordinates = PointLists[Vector2](cloud)
         self._tangent_transport = PointData[List[Vector2]](
             cloud, List[Vector2]()
         )
@@ -688,9 +694,9 @@ struct PointPositionGeometry(Movable):
     def _clear(mut self, q: Int):
         comptime Q = PointQuantity
         if q == Q.NEIGHBORS:
-            self._neighbors.neighbors.fill(List[Point]())
+            self._neighbors.neighbors = PointLists[Point](self._cloud)
         elif q == Q.TANGENT_COORDINATES:
-            self._tangent_coordinates.fill(List[Vector2]())
+            self._tangent_coordinates = PointLists[Vector2](self._cloud)
         elif q == Q.TANGENT_TRANSPORT:
             self._tangent_transport.fill(List[Vector2]())
         elif q == Q.TUFTED_TRIANGULATION:
@@ -754,7 +760,7 @@ struct PointPositionGeometry(Movable):
 
     def tangent_coordinates(
         self,
-    ) -> ref[self._tangent_coordinates] PointData[List[Vector2]]:
+    ) -> ref[self._tangent_coordinates] PointLists[Vector2]:
         """Returns each point's neighbors in its tangent basis, in the order
         of `neighbors()` (`TANGENT_COORDINATES`).
 
@@ -906,15 +912,18 @@ struct PointPositionGeometry(Movable):
             return
         var offsets = List[Vector3]()
         for p in self._cloud.points():
-            ref neigh = self._neighbors.neighbors[p]
+            var neigh = self._neighbors.neighbors[p]
             var center = self._positions[p]
             offsets.clear()
             for q in neigh:
                 offsets.append(self._positions[q] - center)
             self._normals[p] = _best_fit_normal_in_place(offsets)
 
-    def _compute_tangent_coordinates(mut self):
+    def _compute_tangent_coordinates(mut self) raises:
         var n = self._cloud.n_points()
+        var coords = List[Vector2](
+            capacity=len(self._neighbors.neighbors.values())
+        )
         for i in range(n):
             var p = self._cloud.point(i)
             # the neighbors' positions are read at random: fetch those of a
@@ -924,21 +933,25 @@ struct PointPositionGeometry(Movable):
                     prefetch(
                         Pointer(to=self._positions[q]).unsafe_bitcast[Float64]()
                     )
-            ref neigh = self._neighbors.neighbors[p]
+            var neigh = self._neighbors.neighbors[p]
             var center = self._positions[p]
             var normal = self._normals[p]
             var basis = self._tangent_basis[p]
-            var coords = List[Vector2](capacity=len(neigh))
             for q in neigh:
                 var vec = (self._positions[q] - center).remove_component(normal)
                 coords.append(
                     Vector2(basis.basis_x.dot(vec), basis.basis_y.dot(vec))
                 )
-            self._tangent_coordinates[p] = coords^
+        # in the neighbors' order, so their starts are the same
+        self._tangent_coordinates = PointLists[Vector2](
+            self._cloud,
+            List[Int](copy=self._neighbors.neighbors.starts()),
+            coords^,
+        )
 
     def _compute_tangent_transport(mut self):
         for p in self._cloud.points():
-            ref neigh = self._neighbors.neighbors[p]
+            var neigh = self._neighbors.neighbors[p]
             var out = List[Vector2](capacity=len(neigh))
             for q in neigh:
                 out.append(
@@ -1012,8 +1025,8 @@ struct PointPositionGeometry(Movable):
         var triplets = ComplexTriplets()
         for p in self._cloud.points():
             var i_pt = self._point_indices[p]
-            ref neigh = self._neighbors.neighbors[p]
-            ref coords = self._tangent_coordinates[p]
+            var neigh = self._neighbors.neighbors[p]
+            var coords = self._tangent_coordinates[p]
             var k = len(neigh)
             var fit = _LeastSquares2(coords)
             # the column of -1s, then one unit column per neighbor
@@ -1044,7 +1057,7 @@ struct _LeastSquares2:
     """The column pivoted first (0 for x, 1 for y)."""
     var rank: Int
 
-    def __init__(out self, coords: List[Vector2]):
+    def __init__(out self, coords: Span[Vector2, _]):
         var k = len(coords)
         var a = List[Float64](capacity=k)
         var b = List[Float64](capacity=k)
