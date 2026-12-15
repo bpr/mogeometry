@@ -444,6 +444,11 @@ measure and where; the result and the decision go in AGENTS.md
     neighbors 518 against 1,038 (2.0x), tangent coordinates 89 against
     106 (1.2x; 67 to 86 ms in the stage's own profile). What is left
     in the coordinates is the random reads of the neighbors' positions.
+    The tangent transport moved to `PointLists` too, for the same
+    layout, at no change in time: about 1.2 s on 200K points (200 ns
+    per neighbor), nearly all of it `_transport_between`'s
+    `angle_in_plane` and `rotate_around` (an `atan2`, a `sin` and a
+    `cos`, and seven normalizations per neighbor).
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

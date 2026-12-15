@@ -67,9 +67,10 @@ then never recomputed or freed.
   Eigen's does).
 - `reinterpret_to` and `k_neighbor_size` changes after construction are
   not ported: give `k_neighbors` when building.
-- The neighbors and the tangent coordinates are `PointLists`, each
-  quantity in one array, not a list per point (`neighbors().neighbors[p]`
-  and `tangent_coordinates()[p]` are `Span`s).
+- The neighbors, tangent coordinates, and tangent transport are
+  `PointLists`, each quantity in one array, not a list per point
+  (`neighbors().neighbors[p]`, `tangent_coordinates()[p]`, and
+  `tangent_transport()[p]` are `Span`s).
 
 Examples:
 
@@ -419,7 +420,7 @@ struct PointPositionGeometry(Movable):
     var _normals: PointData[Vector3]
     var _tangent_basis: PointData[TangentBasis]
     var _tangent_coordinates: PointLists[Vector2]
-    var _tangent_transport: PointData[List[Vector2]]
+    var _tangent_transport: PointLists[Vector2]
     var _tufted: List[TuftedCover]
     """The tufted cover, or nothing."""
     var _laplacian: CSRMatrix
@@ -468,9 +469,7 @@ struct PointPositionGeometry(Movable):
             cloud, TangentBasis(Vector3.zero(), Vector3.zero())
         )
         self._tangent_coordinates = PointLists[Vector2](cloud)
-        self._tangent_transport = PointData[List[Vector2]](
-            cloud, List[Vector2]()
-        )
+        self._tangent_transport = PointLists[Vector2](cloud)
         self._tufted = List[TuftedCover]()
         self._laplacian = CSRMatrix(0, 0)
         self._connection_laplacian = CSRMatrix(0, 0)
@@ -698,7 +697,7 @@ struct PointPositionGeometry(Movable):
         elif q == Q.TANGENT_COORDINATES:
             self._tangent_coordinates = PointLists[Vector2](self._cloud)
         elif q == Q.TANGENT_TRANSPORT:
-            self._tangent_transport.fill(List[Vector2]())
+            self._tangent_transport = PointLists[Vector2](self._cloud)
         elif q == Q.TUFTED_TRIANGULATION:
             self._tufted.clear()
         elif q == Q.LAPLACIAN:
@@ -772,7 +771,7 @@ struct PointPositionGeometry(Movable):
 
     def tangent_transport(
         self,
-    ) -> ref[self._tangent_transport] PointData[List[Vector2]]:
+    ) -> ref[self._tangent_transport] PointLists[Vector2]:
         """Returns, for each point and neighbor, the rotation (a unit
         complex number) taking a vector in the point's tangent basis to the
         neighbor's (`TANGENT_TRANSPORT`).
@@ -949,11 +948,12 @@ struct PointPositionGeometry(Movable):
             coords^,
         )
 
-    def _compute_tangent_transport(mut self):
+    def _compute_tangent_transport(mut self) raises:
+        var out = List[Vector2](
+            capacity=len(self._neighbors.neighbors.values())
+        )
         for p in self._cloud.points():
-            var neigh = self._neighbors.neighbors[p]
-            var out = List[Vector2](capacity=len(neigh))
-            for q in neigh:
+            for q in self._neighbors.neighbors[p]:
                 out.append(
                     _transport_between(
                         self._normals[p],
@@ -963,7 +963,12 @@ struct PointPositionGeometry(Movable):
                         False,
                     ).rotation
                 )
-            self._tangent_transport[p] = out^
+        # in the neighbors' order, so their starts are the same
+        self._tangent_transport = PointLists[Vector2](
+            self._cloud,
+            List[Int](copy=self._neighbors.neighbors.starts()),
+            out^,
+        )
 
     def _compute_tufted_triangulation(mut self) raises:
         var local = build_local_triangulations(

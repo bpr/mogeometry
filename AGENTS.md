@@ -544,10 +544,10 @@ Record each decision here, with its reason, when it is made.
   which decides the tangent bases and so every coordinate and transport,
   so the reference driver canonicalizes its normals the same way and
   compares downstream quantities on a geometry with given normals.
-  The neighbors and tangent coordinates are `PointLists` (every point's
-  list in one array, `lists[p]` a `Span`), not geometry-central's list
-  per point: on 200,000 points the 200,000 allocations were a fifth of
-  the tangent coordinates' time.
+  The neighbors, tangent coordinates, and tangent transport are
+  `PointLists` (every point's list in one array, `lists[p]` a `Span`),
+  not geometry-central's list per point: on 200,000 points the 200,000
+  allocations were a fifth of the tangent coordinates' time.
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows

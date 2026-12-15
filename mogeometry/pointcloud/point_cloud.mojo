@@ -307,7 +307,8 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
 
     `lists[p]` is point `p`'s values, a `Span` into the array (writable
     through a mutable `PointLists`). This is how a geometry stores each
-    point's neighbors and their tangent coordinates: geometry-central uses
+    point's neighbors, their tangent coordinates, and the transport to
+    them: geometry-central uses
     a `PointData<std::vector<T>>`, one allocation per point, which cost
     a fifth of the tangent coordinates' time on 200,000 points.
 
