@@ -448,7 +448,18 @@ measure and where; the result and the decision go in AGENTS.md
     layout, at no change in time: about 1.2 s on 200K points (200 ns
     per neighbor), nearly all of it `_transport_between`'s
     `angle_in_plane` and `rotate_around` (an `atan2`, a `sin` and a
-    `cos`, and seven normalizations per neighbor).
+    `cos`, and seven normalizations per neighbor). So
+    `_transport_between` now rotates by Rodrigues' formula, its cos and
+    sin being the normals' dot and cross product over their lengths
+    (geometry-central's rotation about the cross product is kept below
+    its 1e-6 threshold): 4.3x (1,220 to 285 ms); then prefetching the
+    next point's neighbors' normals and bases, 1.9x more (152 ms).
+    Against 60-digit arithmetic it is as accurate as the trig or more
+    (random normals 12.8 roundoffs against 13.5; nearly opposite, both
+    ~466,000, the cross product's rounding; the worst torus pair 52
+    against 119). The connection Laplacian uses it too. Benchmark
+    (load 3.7 to 8.8): 197 ms against 1,142 (5.8x), a stage added to
+    `bench-gc`.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

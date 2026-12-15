@@ -37,9 +37,10 @@ matrix, the cotan Laplacian (each `require`d in turn, so each times its
 own work), the heat method's solver (building and factoring its two
 systems) and one distance from vertex 0, fast marching from vertex 0,
 and exact geodesics from vertex 0. On a point cloud: neighbors (30
-each), normals, tangent coordinates, the tufted triangulation (local
-Delaunay triangulations and the intrinsic Delaunay cover), its
-Laplacian, and the heat solver with one distance from point 0.
+each), normals, tangent coordinates, tangent transport, the tufted
+triangulation (local Delaunay triangulations and the intrinsic Delaunay
+cover), its Laplacian, and the heat solver with one distance from point
+0.
 
 Each line printed is `input<TAB>stage<TAB>milliseconds`.
 """
@@ -194,6 +195,9 @@ def cloud(n_points: Int) raises -> Float64:
     t0 = perf_counter_ns()
     geom.require[Q.TANGENT_COORDINATES]()
     _row(label, "tangent coordinates", _ms(t0))
+    t0 = perf_counter_ns()
+    geom.require[Q.TANGENT_TRANSPORT]()
+    _row(label, "tangent transport", _ms(t0))
     t0 = perf_counter_ns()
     geom.require[Q.TUFTED_TRIANGULATION]()
     _row(label, "tufted triangulation", _ms(t0))

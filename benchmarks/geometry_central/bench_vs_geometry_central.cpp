@@ -158,6 +158,9 @@ static void cloud(size_t nPoints) {
   geom.requireTangentCoordinates();
   row(label, "tangent coordinates", ms(t0));
   t0 = Clock::now();
+  geom.requireTangentTransport();
+  row(label, "tangent transport", ms(t0));
+  t0 = Clock::now();
   geom.requireTuftedTriangulation();
   row(label, "tufted triangulation", ms(t0));
   t0 = Clock::now();
