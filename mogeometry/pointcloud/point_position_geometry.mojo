@@ -71,6 +71,11 @@ then never recomputed or freed.
   `PointLists`, each quantity in one array, not a list per point
   (`neighbors().neighbors[p]`, `tangent_coordinates()[p]`, and
   `tangent_transport()[p]` are `Span`s).
+- The loops over points (normals, tangent bases, coordinates, transport,
+  the connection Laplacian's rows, the gradient) run in parallel with
+  molina's `parallel_ranges` (geometry-central's are serial). Each point
+  writes only its own entries, at offsets known before the loop, so the
+  results are the serial loops' bit for bit.
 
 Examples:
 
@@ -87,6 +92,7 @@ from std.math import isfinite, sqrt
 from std.sys.intrinsics import prefetch
 
 from molina import CSRMatrix
+from molina.parallel import chunk_scratch, parallel_ranges
 
 from mogeometry.pointcloud.local_triangulation import (
     PointTriangle,
@@ -382,30 +388,63 @@ def _transport_between(
     )
 
 
-def _add_block(
+comptime _PARALLEL_POINTS = 512
+"""Loops over fewer points run serially (a point's work takes about a
+microsecond)."""
+
+
+@always_inline
+def _imm[
+    T: Copyable & Deinitable
+](list: List[T]) -> Pointer[T, ImmUntrackedOrigin]:
+    """Returns a list's storage, for the parallel loops to read."""
+    return list.unsafe_ptr().unsafe_origin_cast[ImmUntrackedOrigin]()
+
+
+@always_inline
+def _mut[
+    T: Copyable & Deinitable
+](mut list: List[T]) -> Pointer[T, MutUntrackedOrigin]:
+    """Returns a list's storage, for the parallel loops to write (each
+    chunk its own entries)."""
+    return list.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+
+
+def _max_length[T: Copyable & Deinitable](lists: PointLists[T]) -> Int:
+    """Returns the length of the longest list."""
+    ref starts = lists.starts()
+    var longest = 0
+    for i in range(len(starts) - 1):
+        longest = max(longest, starts[i + 1] - starts[i])
+    return longest
+
+
+@always_inline
+def _put_block(
     i: Int,
     j: Int,
     val: Vector2,
     conj: Bool,
-    mut rows: List[Int],
-    mut cols: List[Int],
-    mut vals: List[Float64],
+    rows: Pointer[Int, MutUntrackedOrigin],
+    cols: Pointer[Int, MutUntrackedOrigin],
+    vals: Pointer[Float64, MutUntrackedOrigin],
+    at: Int,
 ):
-    """Adds the 2x2 real block of the complex `val` at `(i, j)`, or with
-    `conj`, of the map `z -> val * conj(z)`."""
+    """Writes the 2x2 real block of the complex `val` at `(i, j)`, or with
+    `conj`, of the map `z -> val * conj(z)`, at entries `at` to `at + 3`."""
     var c = -1.0 if conj else 1.0
-    rows.append(2 * i)
-    cols.append(2 * j)
-    vals.append(val.x)
-    rows.append(2 * i)
-    cols.append(2 * j + 1)
-    vals.append(-val.y * c)
-    rows.append(2 * i + 1)
-    cols.append(2 * j)
-    vals.append(val.y)
-    rows.append(2 * i + 1)
-    cols.append(2 * j + 1)
-    vals.append(val.x * c)
+    rows[unsafe_offset=at] = 2 * i
+    cols[unsafe_offset=at] = 2 * j
+    vals[unsafe_offset=at] = val.x
+    rows[unsafe_offset=at + 1] = 2 * i
+    cols[unsafe_offset=at + 1] = 2 * j + 1
+    vals[unsafe_offset=at + 1] = -val.y * c
+    rows[unsafe_offset=at + 2] = 2 * i + 1
+    cols[unsafe_offset=at + 2] = 2 * j
+    vals[unsafe_offset=at + 2] = val.y
+    rows[unsafe_offset=at + 3] = 2 * i + 1
+    cols[unsafe_offset=at + 3] = 2 * j + 1
+    vals[unsafe_offset=at + 3] = val.x * c
 
 
 struct PointPositionGeometry(Movable):
@@ -692,8 +731,7 @@ struct PointPositionGeometry(Movable):
         elif q == Q.NORMALS:
             self._compute_normals()
         elif q == Q.TANGENT_BASIS:
-            for p in self._cloud.points():
-                self._tangent_basis[p] = self._normals[p].build_tangent_basis()
+            self._compute_tangent_basis()
         elif q == Q.TANGENT_COORDINATES:
             self._compute_tangent_coordinates()
         elif q == Q.TANGENT_TRANSPORT:
@@ -927,38 +965,82 @@ struct PointPositionGeometry(Movable):
     def _compute_normals(mut self):
         if self._given >= 1:
             return
-        var offsets = List[Vector3]()
-        for p in self._cloud.points():
-            var neigh = self._neighbors.neighbors[p]
-            var center = self._positions[p]
-            offsets.clear()
-            for q in neigh:
-                offsets.append(self._positions[q] - center)
-            self._normals[p] = _best_fit_normal_in_place(offsets)
+        var n = self._cloud.n_points()
+        var k_max = _max_length(self._neighbors.neighbors)
+        var starts = _imm(self._neighbors.neighbors.starts())
+        var nbr = _imm(self._neighbors.neighbors.values())
+        var pos = _imm(self._positions.raw())
+        var nrm = _mut(self._normals.raw())
+
+        def points(chunk: Int, lo: Int, hi: Int) {starts, nbr, pos, nrm, k_max}:
+            var offsets = chunk_scratch(k_max, Vector3.zero())
+            for i in range(lo, hi):
+                var center = pos[unsafe_offset=i]
+                offsets.clear()
+                for j in range(
+                    starts[unsafe_offset=i], starts[unsafe_offset=i + 1]
+                ):
+                    offsets.append(
+                        pos[unsafe_offset=nbr[unsafe_offset=j].index()] - center
+                    )
+                nrm[unsafe_offset=i] = _best_fit_normal_in_place(offsets)
+
+        parallel_ranges(n, _PARALLEL_POINTS, points)
+
+    def _compute_tangent_basis(mut self):
+        var nrm = _imm(self._normals.raw())
+        var basis = _mut(self._tangent_basis.raw())
+
+        def points(chunk: Int, lo: Int, hi: Int) {nrm, basis}:
+            for i in range(lo, hi):
+                basis[unsafe_offset=i] = nrm[
+                    unsafe_offset=i
+                ].build_tangent_basis()
+
+        parallel_ranges(self._cloud.n_points(), _PARALLEL_POINTS, points)
 
     def _compute_tangent_coordinates(mut self) raises:
         var n = self._cloud.n_points()
         var coords = List[Vector2](
-            capacity=len(self._neighbors.neighbors.values())
+            unsafe_uninit_length=len(self._neighbors.neighbors.values())
         )
-        for i in range(n):
-            var p = self._cloud.point(i)
-            # the neighbors' positions are read at random: fetch those of a
-            # point ahead while this one is computed (~15% faster)
-            if i + 2 < n:
-                for q in self._neighbors.neighbors[i + 2]:
-                    prefetch(
-                        Pointer(to=self._positions[q]).unsafe_bitcast[Float64]()
+        var starts = _imm(self._neighbors.neighbors.starts())
+        var nbr = _imm(self._neighbors.neighbors.values())
+        var pos = _imm(self._positions.raw())
+        var nrm = _imm(self._normals.raw())
+        var bases = _imm(self._tangent_basis.raw())
+        var out = _mut(coords)
+
+        # each point writes its own neighbors' slots
+        def points(
+            chunk: Int, lo: Int, hi: Int
+        ) {starts, nbr, pos, nrm, bases, out}:
+            for i in range(lo, hi):
+                # the neighbors' positions are read at random: fetch those
+                # of a point ahead while this one is computed (~15% faster)
+                if i + 2 < hi:
+                    for j in range(
+                        starts[unsafe_offset=i + 2], starts[unsafe_offset=i + 3]
+                    ):
+                        prefetch(
+                            pos.unsafe_offset(
+                                nbr[unsafe_offset=j].index()
+                            ).unsafe_bitcast[Float64]()
+                        )
+                var center = pos[unsafe_offset=i]
+                var normal = nrm[unsafe_offset=i]
+                var basis = bases[unsafe_offset=i]
+                for j in range(
+                    starts[unsafe_offset=i], starts[unsafe_offset=i + 1]
+                ):
+                    var vec = (
+                        pos[unsafe_offset=nbr[unsafe_offset=j].index()] - center
+                    ).remove_component(normal)
+                    out[unsafe_offset=j] = Vector2(
+                        basis.basis_x.dot(vec), basis.basis_y.dot(vec)
                     )
-            var neigh = self._neighbors.neighbors[p]
-            var center = self._positions[p]
-            var normal = self._normals[p]
-            var basis = self._tangent_basis[p]
-            for q in neigh:
-                var vec = (self._positions[q] - center).remove_component(normal)
-                coords.append(
-                    Vector2(basis.basis_x.dot(vec), basis.basis_y.dot(vec))
-                )
+
+        parallel_ranges(n, _PARALLEL_POINTS, points)
         # in the neighbors' order, so their starts are the same
         self._tangent_coordinates = PointLists[Vector2](
             self._cloud,
@@ -967,65 +1049,101 @@ struct PointPositionGeometry(Movable):
         )
 
     def _compute_tangent_transport(mut self) raises:
-        var out = List[Vector2](
-            capacity=len(self._neighbors.neighbors.values())
-        )
         var n = self._cloud.n_points()
-        for i in range(n):
-            var p = self._cloud.point(i)
-            # the neighbors' normals and bases are read at random: fetch
-            # those of a point ahead while this one is computed
-            if i + 2 < n:
-                for q in self._neighbors.neighbors[i + 2]:
-                    prefetch(
-                        Pointer(to=self._normals[q]).unsafe_bitcast[Float64]()
-                    )
-                    prefetch(
-                        Pointer(to=self._tangent_basis[q]).unsafe_bitcast[
-                            Float64
-                        ]()
-                    )
-            for q in self._neighbors.neighbors[p]:
-                out.append(
-                    _transport_between(
-                        self._normals[p],
-                        self._tangent_basis[p],
-                        self._normals[q],
-                        self._tangent_basis[q],
+        var rotations = List[Vector2](
+            unsafe_uninit_length=len(self._neighbors.neighbors.values())
+        )
+        var starts = _imm(self._neighbors.neighbors.starts())
+        var nbr = _imm(self._neighbors.neighbors.values())
+        var nrm = _imm(self._normals.raw())
+        var bases = _imm(self._tangent_basis.raw())
+        var out = _mut(rotations)
+
+        # each point writes its own neighbors' slots
+        def points(chunk: Int, lo: Int, hi: Int) {starts, nbr, nrm, bases, out}:
+            for i in range(lo, hi):
+                # the neighbors' normals and bases are read at random: fetch
+                # those of a point ahead while this one is computed
+                if i + 2 < hi:
+                    for j in range(
+                        starts[unsafe_offset=i + 2], starts[unsafe_offset=i + 3]
+                    ):
+                        var q = nbr[unsafe_offset=j].index()
+                        prefetch(nrm.unsafe_offset(q).unsafe_bitcast[Float64]())
+                        prefetch(
+                            bases.unsafe_offset(q).unsafe_bitcast[Float64]()
+                        )
+                var normal = nrm[unsafe_offset=i]
+                var basis = bases[unsafe_offset=i]
+                for j in range(
+                    starts[unsafe_offset=i], starts[unsafe_offset=i + 1]
+                ):
+                    var q = nbr[unsafe_offset=j].index()
+                    out[unsafe_offset=j] = _transport_between(
+                        normal,
+                        basis,
+                        nrm[unsafe_offset=q],
+                        bases[unsafe_offset=q],
                         False,
                     ).rotation
-                )
+
+        parallel_ranges(n, _PARALLEL_POINTS, points)
         # in the neighbors' order, so their starts are the same
         self._tangent_transport = PointLists[Vector2](
             self._cloud,
             List[Int](copy=self._neighbors.neighbors.starts()),
-            out^,
+            rotations^,
         )
 
     def _compute_tufted_triangulation(mut self) raises:
         var local = build_local_triangulations(
             self._cloud, self._neighbors, self._tangent_coordinates, True
         )
-        var corners = List[Int]()
-        var used = List[Bool](length=self._cloud.n_points(), fill=False)
+        # each point's triangles start at a prefix sum, so points copy them
+        # in parallel; a point's own triangles hold it, so only when some
+        # point has none must every triangle be read to find the unused
+        var n = self._cloud.n_points()
+        var start = List[Int](capacity=n + 1)
+        start.append(0)
+        var any_empty = False
         for p in self._cloud.points():
-            for t in local[p]:
-                corners.append(t.a.index())
-                corners.append(t.b.index())
-                corners.append(t.c.index())
-                used[t.a.index()] = True
-                used[t.b.index()] = True
-                used[t.c.index()] = True
-        for i in range(self._cloud.n_points()):
-            if not used[i]:
-                raise Error(
-                    String(
-                        "PointPositionGeometry: point ",
-                        i,
-                        " is in no local triangle (its neighborhood is",
-                        " degenerate: every neighbor at the point?)",
+            var k = len(local[p])
+            any_empty = any_empty or k == 0
+            start.append(start[p.index()] + 3 * k)
+        if any_empty:
+            var used = List[Bool](length=n, fill=False)
+            for p in self._cloud.points():
+                for t in local[p]:
+                    used[t.a.index()] = True
+                    used[t.b.index()] = True
+                    used[t.c.index()] = True
+            for i in range(n):
+                if not used[i]:
+                    raise Error(
+                        String(
+                            "PointPositionGeometry: point ",
+                            i,
+                            " is in no local triangle (its neighborhood is",
+                            " degenerate: every neighbor at the point?)",
+                        )
                     )
-                )
+        var corners = List[Int](unsafe_uninit_length=start[n])
+        var cp = _mut(corners)
+        var sp = _imm(start)
+        var lp = _imm(local.raw())
+
+        def gather(chunk: Int, lo: Int, hi: Int) {cp, sp, lp}:
+            for i in range(lo, hi):
+                var at = sp[unsafe_offset=i]
+                for t in lp[unsafe_offset=i]:
+                    cp[unsafe_offset=at] = t.a.index()
+                    cp[unsafe_offset=at + 1] = t.b.index()
+                    cp[unsafe_offset=at + 2] = t.c.index()
+                    at += 3
+
+        parallel_ranges(n, _PARALLEL_POINTS, gather)
+        _ = start^  # read through untracked pointers
+        _ = local^
         var positions = List[Vector3](capacity=self._cloud.n_points())
         for p in self._cloud.points():
             positions.append(self._positions[p])
@@ -1035,47 +1153,103 @@ struct PointPositionGeometry(Movable):
         )
 
     def _compute_connection_laplacian(mut self) raises:
-        var coo = self._laplacian.to_coo()
-        var rows = List[Int](capacity=8 * len(coo.rows))
-        var cols = List[Int](capacity=8 * len(coo.rows))
-        var vals = List[Float64](capacity=8 * len(coo.rows))
+        # each stored entry off the diagonal adds two blocks (8 entries), in
+        # the Laplacian's row-major order; a row's start is a prefix sum,
+        # so rows run in parallel
+        var L = Pointer(to=self._laplacian)
+        var n_rows = L[].nrows
+        var at = List[Int](capacity=n_rows + 1)
+        at.append(0)
+        for i in range(n_rows):
+            var off = 0
+            for k in range(L[].indptr[i], L[].indptr[i + 1]):
+                if L[].indices[k] != i:
+                    off += 8
+            at.append(at[i] + off)
+        var total = at[n_rows]
+        var rows = List[Int](unsafe_uninit_length=total)
+        var cols = List[Int](unsafe_uninit_length=total)
+        var vals = List[Float64](unsafe_uninit_length=total)
+        var atp = _imm(at)
+        var indptr = _imm(L[].indptr)
+        var indices = _imm(L[].indices)
+        var data = _imm(L[].data)
+        var nrm = _imm(self._normals.raw())
+        var bases = _imm(self._tangent_basis.raw())
+        var rp = _mut(rows)
+        var cp = _mut(cols)
+        var vp = _mut(vals)
 
-        for k in range(len(coo.rows)):
-            var i = coo.rows[k]
-            var j = coo.cols[k]
-            if i == j:
-                continue
-            var w = coo.values[k]
-            var t = _transport_between(
-                self._normals[j],
-                self._tangent_basis[j],
-                self._normals[i],
-                self._tangent_basis[i],
-                True,
-            )
-            _add_block(i, j, t.rotation * w, t.inverted, rows, cols, vals)
-            _add_block(i, i, Vector2(-w, 0.0), False, rows, cols, vals)
+        def matrix_rows(
+            chunk: Int, lo: Int, hi: Int
+        ) {atp, indptr, indices, data, nrm, bases, rp, cp, vp}:
+            for i in range(lo, hi):
+                var o = atp[unsafe_offset=i]
+                for k in range(
+                    indptr[unsafe_offset=i], indptr[unsafe_offset=i + 1]
+                ):
+                    var j = indices[unsafe_offset=k]
+                    if j == i:
+                        continue
+                    var w = data[unsafe_offset=k]
+                    var t = _transport_between(
+                        nrm[unsafe_offset=j],
+                        bases[unsafe_offset=j],
+                        nrm[unsafe_offset=i],
+                        bases[unsafe_offset=i],
+                        True,
+                    )
+                    _put_block(i, j, t.rotation * w, t.inverted, rp, cp, vp, o)
+                    _put_block(i, i, Vector2(-w, 0.0), False, rp, cp, vp, o + 4)
+                    o += 8
+
+        parallel_ranges(n_rows, _PARALLEL_POINTS, matrix_rows)
+        _ = at^  # read through an untracked pointer
         var n = 2 * self._cloud.n_points()
         self._connection_laplacian = CSRMatrix.from_coo(n, n, rows, cols, vals)
 
     def _compute_gradient(mut self) raises:
-        var triplets = ComplexTriplets()
-        for p in self._cloud.points():
-            var i_pt = self._point_indices[p]
-            var neigh = self._neighbors.neighbors[p]
-            var coords = self._tangent_coordinates[p]
-            var k = len(neigh)
-            var fit = _LeastSquares2(coords)
-            # the column of -1s, then one unit column per neighbor
-            var ones = List[Float64](length=k, fill=-1.0)
-            triplets.add(i_pt, i_pt, fit.solve(ones))
-            for i_n in range(k):
-                triplets.add(
-                    i_pt,
-                    self._point_indices[neigh[i_n]],
-                    fit.solve_unit(i_n),
-                )
+        # point i's triplets (its own, then one per neighbor) start at
+        # starts[i] + i, so points run in parallel
         var n = self._cloud.n_points()
+        var starts = _imm(self._neighbors.neighbors.starts())
+        var total = len(self._neighbors.neighbors.values()) + n
+        var triplets = ComplexTriplets()
+        triplets.rows = List[Int](unsafe_uninit_length=total)
+        triplets.cols = List[Int](unsafe_uninit_length=total)
+        triplets.values = List[Vector2](unsafe_uninit_length=total)
+        var nbr = _imm(self._neighbors.neighbors.values())
+        var coords = _imm(self._tangent_coordinates.values())
+        var index = _imm(self._point_indices.raw())
+        var rp = _mut(triplets.rows)
+        var cp = _mut(triplets.cols)
+        var vp = _mut(triplets.values)
+
+        def points(
+            chunk: Int, lo: Int, hi: Int
+        ) {starts, nbr, coords, index, rp, cp, vp}:
+            for i in range(lo, hi):
+                var begin = starts[unsafe_offset=i]
+                var k = starts[unsafe_offset=i + 1] - begin
+                var i_pt = index[unsafe_offset=i]
+                var fit = _LeastSquares2(
+                    Span(unsafe_ptr=coords.unsafe_offset(begin), length=k)
+                )
+                # the column of -1s, then one unit column per neighbor
+                var ones = List[Float64](length=k, fill=-1.0)
+                var o = begin + i
+                rp[unsafe_offset=o] = i_pt
+                cp[unsafe_offset=o] = i_pt
+                vp[unsafe_offset=o] = fit.solve(ones)
+                for i_n in range(k):
+                    o += 1
+                    rp[unsafe_offset=o] = i_pt
+                    cp[unsafe_offset=o] = index[
+                        unsafe_offset=nbr[unsafe_offset=begin + i_n].index()
+                    ]
+                    vp[unsafe_offset=o] = fit.solve_unit(i_n)
+
+        parallel_ranges(n, _PARALLEL_POINTS, points)
         self._gradient = triplets.to_real(n, n)
 
 

@@ -7,6 +7,7 @@
 
 from std.math import cos, isfinite, ldexp, pi, sin, sqrt
 from std.memory import bitcast
+from std.os import setenv, unsetenv
 from std.testing import (
     TestSuite,
     assert_almost_equal,
@@ -17,6 +18,8 @@ from std.testing import (
 
 from molina import CSRMatrix, real_vector
 
+from mogeometry.utilities.knn import _Node, _build_subtree
+from mogeometry.utilities.parallel_utilities import mut_ptr
 from mogeometry.utilities.scan import read_file_bytes
 
 from mogeometry import (
@@ -39,6 +42,7 @@ from mogeometry import (
     SignedHeatOptions,
     SurfacePoint,
     SurfacePointType,
+    TuftedCover,
     Vector2,
     Vector3,
     VertexPositionGeometry,
@@ -611,6 +615,138 @@ def _random_cloud(n: Int, seed: UInt32) raises -> PointPositionGeometry:
         var y = rng.unit_rand()
         pos[p] = Vector3(x, y, rng.unit_rand())
     return PointPositionGeometry(cloud^, pos^)
+
+
+def _bits(x: Float64) -> UInt64:
+    return bitcast[DType.uint64](x)
+
+
+def _assert_same_vectors(a: Span[Vector2, _], b: Span[Vector2, _]) raises:
+    assert_equal(len(a), len(b))
+    for i in range(len(a)):
+        assert_equal(_bits(a[i].x), _bits(b[i].x))
+        assert_equal(_bits(a[i].y), _bits(b[i].y))
+
+
+def _assert_same_points(a: Vector3, b: Vector3) raises:
+    assert_equal(_bits(a.x), _bits(b.x))
+    assert_equal(_bits(a.y), _bits(b.y))
+    assert_equal(_bits(a.z), _bits(b.z))
+
+
+def _assert_same_matrices(a: CSRMatrix, b: CSRMatrix) raises:
+    assert_equal(a.nrows, b.nrows)
+    assert_equal(a.indptr, b.indptr)
+    assert_equal(a.indices, b.indices)
+    assert_equal(len(a.data), len(b.data))
+    for k in range(len(a.data)):
+        assert_equal(_bits(a.data[k]), _bits(b.data[k]))
+
+
+def _every_quantity(n: Int) raises -> PointPositionGeometry:
+    var geom = _random_cloud(n, 7)
+    comptime Q = PointQuantity
+    geom.require[Q.POINT_INDICES]()
+    geom.require[Q.TANGENT_TRANSPORT]()
+    geom.require[Q.CONNECTION_LAPLACIAN]()
+    geom.require[Q.GRADIENT]()
+    return geom^
+
+
+def _assert_same_covers(mut a: TuftedCover, mut b: TuftedCover) raises:
+    ref ma = a.geometry.mesh()
+    ref mb = b.geometry.mesh()
+    assert_equal(ma.n_halfedges(), mb.n_halfedges())
+    assert_equal(ma.n_vertices(), mb.n_vertices())
+    assert_equal(ma.n_faces(), mb.n_faces())
+    for i in range(ma.n_halfedges()):
+        var ha = ma.halfedge(i)
+        var hb = mb.halfedge(i)
+        assert_equal(ma.next(ha).index(), mb.next(hb).index())
+        assert_equal(ma.vertex(ha).index(), mb.vertex(hb).index())
+        assert_equal(ma.face(ha).index(), mb.face(hb).index())
+    for v in range(ma.n_vertices()):
+        assert_equal(
+            ma.halfedge(ma.vertex(v)).index(), mb.halfedge(mb.vertex(v)).index()
+        )
+    for f in range(ma.n_faces()):
+        assert_equal(
+            ma.halfedge(ma.face(f)).index(), mb.halfedge(mb.face(f)).index()
+        )
+    for e in range(ma.n_edges()):
+        assert_equal(
+            _bits(a.geometry.edge_lengths()[ma.edge(e)]),
+            _bits(b.geometry.edge_lengths()[mb.edge(e)]),
+        )
+    assert_equal(a.vertex_parents, b.vertex_parents)
+
+
+def _local_soup(
+    mut geom: PointPositionGeometry, mut corners: List[Int]
+) raises -> List[Vector3]:
+    """The local triangles of every point, as one soup, and the points."""
+    var tris = geom.local_triangulations()
+    var positions = List[Vector3]()
+    for p in geom.cloud().points():
+        positions.append(geom.positions()[p])
+        for t in tris[p]:
+            corners.append(t.a.index())
+            corners.append(t.b.index())
+            corners.append(t.c.index())
+    return positions^
+
+
+def test_parallel_loops_match_serial() raises:
+    """The loops over points (neighbors, normals, bases, tangent
+    coordinates and transport, local triangulations, connection Laplacian,
+    gradient) and the tufted cover's (with its mesh constructor and
+    flips) run in parallel with the serial loops' results bit for bit, on
+    a cloud above every loop's serial threshold."""
+    var n = 5000
+    _ = setenv("MOLINA_NUM_THREADS", "1")
+    var serial = _every_quantity(n)
+    var serial_tris = serial.local_triangulations()
+    _ = unsetenv("MOLINA_NUM_THREADS")
+    var par = _every_quantity(n)
+    var par_tris = par.local_triangulations()
+    for p in par.cloud().points():
+        var ns = serial.neighbors().neighbors[p]
+        var np = par.neighbors().neighbors[p]
+        assert_equal(len(ns), len(np))
+        for j in range(len(ns)):
+            assert_equal(ns[j].index(), np[j].index())
+        _assert_same_points(serial.normals()[p], par.normals()[p])
+        var bs = serial.tangent_basis()[p]
+        var bp = par.tangent_basis()[p]
+        _assert_same_points(bs.basis_x, bp.basis_x)
+        _assert_same_points(bs.basis_y, bp.basis_y)
+        _assert_same_vectors(
+            serial.tangent_coordinates()[p], par.tangent_coordinates()[p]
+        )
+        _assert_same_vectors(
+            serial.tangent_transport()[p], par.tangent_transport()[p]
+        )
+        assert_equal(len(serial_tris[p]), len(par_tris[p]))
+        for j in range(len(par_tris[p])):
+            assert_true(serial_tris[p][j] == par_tris[p][j])
+    _assert_same_matrices(serial.laplacian(), par.laplacian())
+    _assert_same_matrices(
+        serial.connection_laplacian(), par.connection_laplacian()
+    )
+    _assert_same_matrices(serial.gradient(), par.gradient())
+    _assert_same_covers(serial.tufted_cover(), par.tufted_cover())
+    # the soup's faces glued by angle, as build_tufted_laplacian does
+    var corners = List[Int]()
+    var positions = _local_soup(par, corners)
+    _ = setenv("MOLINA_NUM_THREADS", "1")
+    var serial_sorted = build_intrinsic_tufted_cover_flat(
+        corners, positions, 1e-5, True
+    )
+    _ = unsetenv("MOLINA_NUM_THREADS")
+    var par_sorted = build_intrinsic_tufted_cover_flat(
+        corners, positions, 1e-5, True
+    )
+    _assert_same_covers(serial_sorted, par_sorted)
 
 
 def test_point_cloud_basics() raises:
@@ -1351,6 +1487,69 @@ def test_nearest_neighbors() raises:
     var nb = tf.k_nearest_neighbors(1, 2)
     assert_equal(nb[0], 0)
     assert_equal(nb[1], 2)
+
+
+def test_parallel_tree_build_matches_serial() raises:
+    """A k-d tree large enough to build in parallel (its top levels a level
+    at a time, the subtrees below at once) is the serial recursive build's,
+    node for node: on a grid (ties), with repeated points, and scattered
+    points; and its queries agree with brute force."""
+    var pts = List[Vector3]()
+    for i in range(30):
+        for j in range(30):
+            for k in range(20):
+                pts.append(Vector3(Float64(i), Float64(j), Float64(k) * 0.5))
+    var rng = RandomGenerator(11)
+    for _ in range(4000):
+        pts.append(
+            Vector3(
+                rng.uniform_real(-1.0, 30.0),
+                rng.uniform_real(-1.0, 30.0),
+                rng.uniform_real(-1.0, 10.0),
+            )
+        )
+    for i in range(500):
+        pts.append(pts[7 * i])  # repeated points
+    var finder = NearestNeighborFinder(pts)
+    var order = List[Int](capacity=len(pts))
+    for i in range(len(pts)):
+        order.append(i)
+    var tree_points = List[Vector3](copy=pts)
+    var nodes = List[_Node]()
+    var depth = _build_subtree(
+        mut_ptr(tree_points), mut_ptr(order), 0, len(pts), 1, nodes
+    )
+    assert_equal(finder._depth, depth)
+    assert_equal(finder._order, order)
+    assert_equal(len(finder._nodes), len(nodes))
+    for i in range(len(nodes)):
+        ref a = finder._nodes[i]
+        ref b = nodes[i]
+        assert_equal(_bits(a.split), _bits(b.split))
+        assert_equal(a.begin, b.begin)
+        assert_equal(a.end, b.end)
+        assert_equal(a.dim, b.dim)
+        assert_equal(a.right, b.right)
+    for q in range(0, len(pts), 997):
+        var near = finder.k_nearest_neighbors(q, 12)
+        var d2 = List[Float64]()
+        var idx = List[Int]()
+        for i in range(len(pts)):
+            if i != q:
+                d2.append((pts[i] - pts[q]).norm2())
+                idx.append(i)
+        for j in range(12):
+            # the j-th nearest by (distance, index) among the rest
+            var best = -1
+            for i in range(len(d2)):
+                if d2[i] >= 0.0 and (
+                    best < 0
+                    or d2[i] < d2[best]
+                    or (d2[i] == d2[best] and idx[i] < idx[best])
+                ):
+                    best = i
+            assert_equal(near[j], idx[best])
+            d2[best] = -1.0
 
 
 def test_all_nearest_neighbors() raises:

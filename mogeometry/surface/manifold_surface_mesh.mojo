@@ -17,7 +17,11 @@ halfedge. Twins are implicit (`twin(h)` is `h ^ 1`, `edge(h)` is `h / 2`),
 and each hole is a boundary loop, stored as an extra face after the real
 ones. Navigation is on the mesh, with handles (`Vertex`, `Halfedge`, ...)
 as arguments. The element order (indices) is geometry-central's exactly, so
-results can be compared with it element by element.
+results can be compared with it element by element. On large input the
+constructors run their steps in parallel (the twin-list constructor all of
+them, the face-list one its check of the vertices' neighborhoods), each
+chunk writing its own entries, so the mesh is the serial loops' (not in
+geometry-central, which is serial).
 
 Mutations (`flip()`, `split_edge_triangular()`, `collapse_edge_triangular()`,
 `insert_vertex()`, `remove_vertex()`, ...) never renumber: new elements go
@@ -44,8 +48,7 @@ geometry-central throws on as not implemented (joining two boundary loops,
 or splitting one). `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
 renumberings (`set_renumbering_history()`): geometry-central's containers
 are permuted by callbacks instead. A mutation that would outgrow
-`MESH_INDEX` raises. Not yet ported: the construction from a twin list,
-`get_vertex_manifold_status` and the other constant status queries, the
+`MESH_INDEX` raises. Not yet ported: `get_vertex_manifold_status` and the other constant status queries, the
 no-op `separate_nonmanifold_edges`, `separate_nonmanifold_vertices`, and
 `greedily_orient_faces`, `MutationManager` (it needs the geometry), and
 conversion to a general mesh (`SurfaceMesh.to_manifold_mesh()` goes the
@@ -82,7 +85,10 @@ for v in mesh.vertices():
 ```
 """
 
+from std.atomic import Atomic
 from std.collections import Set
+
+from molina.parallel import num_chunks, parallel_ranges
 
 from mogeometry.surface.halfedge_element_types import (
     BoundaryLoop,
@@ -127,6 +133,11 @@ from mogeometry.utilities.element import (
     ElementMesh,
     MeshTag,
 )
+from mogeometry.utilities.parallel_utilities import (
+    exclusive_scan,
+    imm_ptr,
+    mut_ptr,
+)
 
 comptime _Index = Scalar[MESH_INDEX]
 """A stored connectivity entry."""
@@ -142,6 +153,169 @@ def _fnv1a(hash: UInt64, x: Int) -> UInt64:
     for k in range(8):
         h = (h ^ ((u >> UInt64(8 * k)) & 0xFF)) * 0x100000001B3
     return h
+
+
+comptime _PARALLEL_FACES = 16_384
+"""The flat constructor's loops over fewer faces run serially."""
+
+comptime _PARALLEL_SLOTS = 65_536
+"""The flat constructor's loops over fewer sides run serially."""
+
+comptime _PARALLEL_VERTICES = 2_048
+"""The constructors' loops over fewer vertices run serially."""
+
+comptime _HASH_BLOCK = 65_536
+"""How many entries of the flat constructor's input each block of its hash
+covers (fixed, so the hash does not depend on the number of threads)."""
+
+
+def _hash_flat_input(
+    face_start: List[Int], slot_vertex: List[Int], slot_twin: List[Int]
+) -> UInt64:
+    """Returns a hash of the flat constructor's input, for the mesh's id:
+    blocks of each array hashed in parallel, then the blocks' hashes in
+    order."""
+    var n_starts = len(face_start)
+    var n_slots = len(slot_vertex)
+    var start_blocks = (n_starts + _HASH_BLOCK - 1) // _HASH_BLOCK
+    var slot_blocks = (n_slots + _HASH_BLOCK - 1) // _HASH_BLOCK
+    var n_blocks = start_blocks + slot_blocks
+    var block_hash = List[UInt64](length=n_blocks, fill=0)
+    var bp = mut_ptr(block_hash)
+    var fs = imm_ptr(face_start)
+    var sv = imm_ptr(slot_vertex)
+    var st = imm_ptr(slot_twin)
+
+    def blocks(
+        chunk: Int, lo: Int, hi: Int
+    ) {bp, fs, sv, st, n_starts, n_slots, start_blocks}:
+        for b in range(lo, hi):
+            var h = UInt64(0x9E3779B97F4A7C15) * UInt64(b + 1)
+            if b < start_blocks:
+                var i0 = b * _HASH_BLOCK
+                for i in range(i0, min(i0 + _HASH_BLOCK, n_starts)):
+                    h = _mix64(h, fs[unsafe_offset=i])
+            else:
+                var i0 = (b - start_blocks) * _HASH_BLOCK
+                for i in range(i0, min(i0 + _HASH_BLOCK, n_slots)):
+                    h = _mix64(h, sv[unsafe_offset=i])
+                    h = _mix64(h, st[unsafe_offset=i])
+            bp[unsafe_offset=b] = h
+
+    parallel_ranges(n_blocks, 2, blocks)
+    var hash: UInt64 = 0x84222325CBF29CE4
+    hash = _fnv1a(hash, n_starts)
+    hash = _fnv1a(hash, n_slots)
+    for b in range(n_blocks):
+        hash = _fnv1a(hash, Int(block_hash[b]))
+    return hash
+
+
+@always_inline
+def _mix64(h: UInt64, x: Int) -> UInt64:
+    """Returns one step of a word-at-a-time hash (a multiply and a
+    xorshift per word, where FNV-1a takes eight multiplies)."""
+    var m = (h ^ UInt64(x)) * 0xFF51AFD7ED558CCD
+    return m ^ (m >> 32)
+
+
+def _check_orbits_serial(
+    he_next: List[_Index], he_vertex: List[_Index], v_halfedge: List[_Index]
+) raises:
+    """Raises the constructors' error when a vertex's outgoing halfedges
+    are not one orbit: the serial check, run when the parallel one fails,
+    for its message."""
+    var n_vertices = len(v_halfedge)
+    var n_halfedges = len(he_next)
+    var seen = List[Bool](length=n_halfedges, fill=False)
+    for v in range(n_vertices):
+        var first = Int(v_halfedge[v])
+        var cur = first
+        while True:
+            if seen[cur]:
+                raise Error(
+                    "ManifoldSurfaceMesh: somehow encountered outgoing"
+                    " halfedge before orbiting v"
+                )
+            seen[cur] = True
+            cur = Int(he_next[cur ^ 1])
+            if cur == first:
+                break
+    for h in range(n_halfedges):
+        if not seen[h]:
+            raise Error(
+                String(
+                    "ManifoldSurfaceMesh: mesh not manifold. Vertex ",
+                    Int(he_vertex[h]),
+                    " has disconnected neighborhoods incident (imagine an",
+                    " hourglass)",
+                )
+            )
+
+
+def _check_gluing_serial(
+    face_start: List[Int],
+    slot_vertex: List[Int],
+    slot_twin: List[Int],
+    slot_face: List[Int],
+) raises:
+    """Raises the flat constructor's error for the first side (in order)
+    whose gluing is wrong: the serial check, run when the parallel one
+    fails, for its message."""
+    var n_faces = len(face_start) - 1
+    var n_slots = len(slot_vertex)
+    for f in range(n_faces):
+        var s0 = face_start[f]
+        var s1 = face_start[f + 1]
+        for s in range(s0, s1):
+            var a = slot_vertex[s]
+            var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
+            if a == b:
+                raise Error(
+                    String(
+                        "ManifoldSurfaceMesh: self-edge in face list ",
+                        a,
+                        " -- ",
+                        b,
+                    )
+                )
+            var t = slot_twin[s]
+            if t < 0:
+                continue
+            if t >= n_slots:
+                raise Error(
+                    String(
+                        "ManifoldSurfaceMesh: side ",
+                        s - s0,
+                        " of face ",
+                        f,
+                        " is glued to a side that does not exist",
+                    )
+                )
+            if slot_twin[t] != s:
+                raise Error(
+                    String(
+                        "ManifoldSurfaceMesh: side ",
+                        s - s0,
+                        " of face ",
+                        f,
+                        " is glued to a side glued elsewhere",
+                    )
+                )
+            if t < s:
+                continue  # the pair's ends were checked from t
+            var tf = slot_face[t]
+            var t_next = t + 1 if t + 1 < face_start[tf + 1] else face_start[tf]
+            if slot_vertex[t] != b or slot_vertex[t_next] != a:
+                raise Error(
+                    String(
+                        "ManifoldSurfaceMesh: side ",
+                        s - s0,
+                        " of face ",
+                        f,
+                        " is glued to a side between other vertices",
+                    )
+                )
 
 
 def _c_div2(x: Int) -> Int:
@@ -622,6 +796,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         flat arrays (the twin-list constructor's work, and
         `SurfaceMesh.to_manifold_mesh()`'s).
 
+        The steps run in parallel and give the serial walk's arrays: a side
+        opens a new edge (halfedges `2e` and `2e + 1`, `e` counting such
+        sides) unless its twin comes before it, and a vertex's halfedge is
+        its last side's. The mesh's id hashes the input in fixed blocks, so
+        it does not depend on the number of threads.
+
         Args:
             _face_start: Where each face's sides start in the other two
                 arrays, then their length; every face has at least three.
@@ -637,23 +817,46 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var slot_twin = _slot_twin^
         var n_faces = len(face_start) - 1
         var n_slots = len(slot_vertex)
+        var fs = imm_ptr(face_start)
+        var sv = imm_ptr(slot_vertex)
+        var st = imm_ptr(slot_twin)
+
+        # The steps run in parallel, each chunk writing its own entries, and
+        # give the serial walk's arrays: a side opens a new edge (halfedge
+        # 2e, in the order such sides come) unless its twin comes before it.
+        # Checks that fail are rerun serially for their message.
+
+        # == Each side's face; the largest vertex index; negative ones
+        var slot_face = List[Int](unsafe_uninit_length=n_slots)
+        var sfp = mut_ptr(slot_face)
+        var n_face_chunks = max(1, num_chunks(n_faces, _PARALLEL_FACES))
+        var chunk_max = List[Int](length=n_face_chunks, fill=-1)
+        var cmp = mut_ptr(chunk_max)
+
+        def faces_of_slots(chunk: Int, lo: Int, hi: Int) {fs, sv, sfp, cmp}:
+            var largest = 0
+            var negative = False
+            for f in range(lo, hi):
+                for s in range(fs[unsafe_offset=f], fs[unsafe_offset=f + 1]):
+                    sfp[unsafe_offset=s] = f
+                    var v = sv[unsafe_offset=s]
+                    largest = max(largest, v)
+                    negative = negative or v < 0
+            cmp[unsafe_offset=chunk] = -1 if negative else largest
+
+        parallel_ranges(n_faces, _PARALLEL_FACES, faces_of_slots)
         var n_vertices = 0
-        var hash: UInt64 = 0x84222325CBF29CE4
-        var slot_face = List[Int](capacity=n_slots)
-        for f in range(n_faces):
-            var s0 = face_start[f]
-            var s1 = face_start[f + 1]
-            hash = _fnv1a(hash, s1 - s0)
-            for s in range(s0, s1):
-                var v = slot_vertex[s]
-                if v < 0:
-                    raise Error(
-                        String("ManifoldSurfaceMesh: negative vertex index ", v)
-                    )
-                n_vertices = max(n_vertices, v)
-                hash = _fnv1a(hash, v)
-                hash = _fnv1a(hash, slot_twin[s])
-                slot_face.append(f)
+        for c in range(n_face_chunks):
+            if chunk_max[c] < 0 and n_faces > 0:
+                for s in range(n_slots):
+                    if slot_vertex[s] < 0:
+                        raise Error(
+                            String(
+                                "ManifoldSurfaceMesh: negative vertex index ",
+                                slot_vertex[s],
+                            )
+                        )
+            n_vertices = max(n_vertices, chunk_max[c])
         n_vertices += 1
         if (
             n_vertices > _MAX_INDEX
@@ -661,105 +864,153 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or n_faces > _MAX_INDEX
         ):
             raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+        var hash = _hash_flat_input(face_start, slot_vertex, slot_twin)
 
         # == Check the gluing: symmetric, and between sides with the same
         # ends reversed
-        for f in range(n_faces):
-            var s0 = face_start[f]
-            var s1 = face_start[f + 1]
-            for s in range(s0, s1):
-                var a = slot_vertex[s]
-                var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
-                if a == b:
-                    raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: self-edge in face list ",
-                            a,
-                            " -- ",
-                            b,
-                        )
-                    )
-                var t = slot_twin[s]
-                if t < 0:
-                    continue
-                if t >= n_slots:
-                    raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: side ",
-                            s - s0,
-                            " of face ",
-                            f,
-                            " is glued to a side that does not exist",
-                        )
-                    )
-                if slot_twin[t] != s:
-                    raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: side ",
-                            s - s0,
-                            " of face ",
-                            f,
-                            " is glued to a side glued elsewhere",
-                        )
-                    )
-                if t < s:
-                    continue  # the pair's ends were checked from t
-                var tf = slot_face[t]
-                var t_next = (
-                    t + 1 if t + 1 < face_start[tf + 1] else face_start[tf]
-                )
-                if slot_vertex[t] != b or slot_vertex[t_next] != a:
-                    raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: side ",
-                            s - s0,
-                            " of face ",
-                            f,
-                            " is glued to a side between other vertices",
-                        )
-                    )
+        var chunk_ok = List[Bool](length=n_face_chunks, fill=True)
+        var okp = mut_ptr(chunk_ok)
+        var sfi = imm_ptr(slot_face)
 
-        # == Walk the faces, creating halfedges and hooking up pointers
-        var he_next = List[_Index](capacity=2 * n_slots)
-        var he_vertex = List[_Index](capacity=2 * n_slots)
-        var he_face = List[_Index](capacity=2 * n_slots)
-        var v_halfedge = List[_Index](length=n_vertices, fill=-1)
-        var f_halfedge = List[_Index](length=n_faces, fill=-1)
-        var he_of_slot = List[Int](length=n_slots, fill=INVALID_IND)
-        var vertex_used = List[Bool](length=n_vertices, fill=False)
-        for f in range(n_faces):
-            var s0 = face_start[f]
-            var s1 = face_start[f + 1]
-            var prev = INVALID_IND
-            var first = INVALID_IND
-            for s in range(s0, s1):
-                var a = slot_vertex[s]
-                var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
-                vertex_used[a] = True
-                var t = slot_twin[s]
-                var he: Int
-                # sides are read in order, so a twin has its halfedge
-                # just when it comes first
+        def check_gluing(
+            chunk: Int, lo: Int, hi: Int
+        ) {fs, sv, st, sfi, okp, n_slots}:
+            for f in range(lo, hi):
+                var s0 = fs[unsafe_offset=f]
+                var s1 = fs[unsafe_offset=f + 1]
+                for s in range(s0, s1):
+                    var a = sv[unsafe_offset=s]
+                    var b = sv[unsafe_offset=s + 1 if s + 1 < s1 else s0]
+                    var t = st[unsafe_offset=s]
+                    if a == b or t >= n_slots:
+                        okp[unsafe_offset=chunk] = False
+                        return
+                    if t < 0:
+                        continue
+                    if st[unsafe_offset=t] != s:
+                        okp[unsafe_offset=chunk] = False
+                        return
+                    if t < s:
+                        continue  # the pair's ends were checked from t
+                    var tf = sfi[unsafe_offset=t]
+                    var t_next = (
+                        t + 1 if t + 1
+                        < fs[unsafe_offset=tf + 1] else fs[unsafe_offset=tf]
+                    )
+                    if (
+                        sv[unsafe_offset=t] != b
+                        or sv[unsafe_offset=t_next] != a
+                    ):
+                        okp[unsafe_offset=chunk] = False
+                        return
+
+        parallel_ranges(n_faces, _PARALLEL_FACES, check_gluing)
+        for c in range(n_face_chunks):
+            if not chunk_ok[c]:
+                _check_gluing_serial(
+                    face_start, slot_vertex, slot_twin, slot_face
+                )
+                raise Error("ManifoldSurfaceMesh: inconsistent gluing")
+
+        # == Number the halfedges: a side with no twin before it opens edge
+        # e (halfedges 2e, 2e + 1), e counting such sides; its twin takes
+        # 2e + 1
+        var n_slot_chunks = max(1, num_chunks(n_slots, _PARALLEL_SLOTS))
+        var opened = List[Int](length=n_slot_chunks, fill=0)
+        var opp = mut_ptr(opened)
+
+        def count_edges(chunk: Int, lo: Int, hi: Int) {st, opp}:
+            var count = 0
+            for s in range(lo, hi):
+                var t = st[unsafe_offset=s]
+                if t < 0 or t > s:
+                    count += 1
+            opp[unsafe_offset=chunk] = count
+
+        parallel_ranges(n_slots, _PARALLEL_SLOTS, count_edges)
+        var n_halfedges = 2 * exclusive_scan(opened)
+        var he_of_slot = List[Int](unsafe_uninit_length=n_slots)
+        var hp = mut_ptr(he_of_slot)
+        var opi = imm_ptr(opened)
+
+        def open_edges(chunk: Int, lo: Int, hi: Int) {st, hp, opi}:
+            var e = opi[unsafe_offset=chunk]
+            for s in range(lo, hi):
+                var t = st[unsafe_offset=s]
+                if t < 0 or t > s:
+                    hp[unsafe_offset=s] = 2 * e
+                    e += 1
+
+        parallel_ranges(n_slots, _PARALLEL_SLOTS, open_edges)
+        var hi_ = imm_ptr(he_of_slot)
+
+        def close_edges(chunk: Int, lo: Int, hi: Int) {st, hp, hi_}:
+            for s in range(lo, hi):
+                var t = st[unsafe_offset=s]
                 if t >= 0 and t < s:
-                    he = he_of_slot[t] ^ 1
-                else:
-                    he = len(he_next)
-                    he_next.append(-1)
-                    he_next.append(-1)
-                    he_vertex.append(_Index(a))
-                    he_vertex.append(_Index(b))
-                    he_face.append(-1)
-                    he_face.append(-1)
-                he_of_slot[s] = he
-                he_face[he] = _Index(f)
-                v_halfedge[a] = _Index(he)
-                if s == s0:
-                    f_halfedge[f] = _Index(he)
-                    first = he
-                else:
-                    he_next[prev] = _Index(he)
-                prev = he
-            he_next[prev] = _Index(first)
+                    hp[unsafe_offset=s] = hi_[unsafe_offset=t] ^ 1
+
+        parallel_ranges(n_slots, _PARALLEL_SLOTS, close_edges)
+
+        # == Hook up the halfedges, face by face; each vertex's halfedge is
+        # that of its last side (the serial walk's last write)
+        var he_next = List[_Index](unsafe_uninit_length=n_halfedges)
+        var he_vertex = List[_Index](unsafe_uninit_length=n_halfedges)
+        var he_face = List[_Index](unsafe_uninit_length=n_halfedges)
+        var f_halfedge = List[_Index](unsafe_uninit_length=n_faces)
+        var last_slot = List[Int](length=n_vertices, fill=-1)
+        var np_ = mut_ptr(he_next)
+        var vp = mut_ptr(he_vertex)
+        var fp = mut_ptr(he_face)
+        var fhp = mut_ptr(f_halfedge)
+        var lsp = mut_ptr(last_slot)
+
+        def hook_up(
+            chunk: Int, lo: Int, hi: Int
+        ) {fs, sv, st, hi_, np_, vp, fp, fhp, lsp}:
+            for f in range(lo, hi):
+                var s0 = fs[unsafe_offset=f]
+                var s1 = fs[unsafe_offset=f + 1]
+                fhp[unsafe_offset=f] = _Index(hi_[unsafe_offset=s0])
+                for s in range(s0, s1):
+                    var nxt = s + 1 if s + 1 < s1 else s0
+                    var he = hi_[unsafe_offset=s]
+                    var a = sv[unsafe_offset=s]
+                    np_[unsafe_offset=he] = _Index(hi_[unsafe_offset=nxt])
+                    fp[unsafe_offset=he] = _Index(f)
+                    var t = st[unsafe_offset=s]
+                    if t < 0 or t > s:
+                        vp[unsafe_offset=he] = _Index(a)
+                        vp[unsafe_offset=he ^ 1] = _Index(sv[unsafe_offset=nxt])
+                        if t < 0:
+                            np_[unsafe_offset=he ^ 1] = -1
+                            fp[unsafe_offset=he ^ 1] = -1
+                    Atomic[Int].max(lsp.unsafe_offset(a), s)
+
+        parallel_ranges(n_faces, _PARALLEL_FACES, hook_up)
+        var v_halfedge = List[_Index](unsafe_uninit_length=n_vertices)
+        var vertex_used = List[Bool](unsafe_uninit_length=n_vertices)
+        var vhp = mut_ptr(v_halfedge)
+        var vup = mut_ptr(vertex_used)
+        var lsi = imm_ptr(last_slot)
+
+        def vertex_halfedges(chunk: Int, lo: Int, hi: Int) {hi_, lsi, vhp, vup}:
+            for v in range(lo, hi):
+                var s = lsi[unsafe_offset=v]
+                vhp[unsafe_offset=v] = _Index(
+                    hi_[unsafe_offset=s] if s >= 0 else -1
+                )
+                vup[unsafe_offset=v] = s >= 0
+
+        parallel_ranges(n_vertices, _PARALLEL_VERTICES, vertex_halfedges)
+        # the loops read these through pointers, which do not keep them
+        _ = face_start^
+        _ = slot_vertex^
+        _ = slot_twin^
+        _ = slot_face^
+        _ = he_of_slot^
+        _ = last_slot^
+        _ = opened^
 
         self = Self(
             _he_next=he_next^,
@@ -873,31 +1124,46 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 if cur == i:
                     break
 
-        # == Each vertex's outgoing halfedges must form one orbit
-        var seen = List[Bool](length=n_halfedges, fill=False)
-        for v in range(n_vertices):
-            var first = Int(v_halfedge[v])
-            var cur = first
-            while True:
-                if seen[cur]:
-                    raise Error(
-                        "ManifoldSurfaceMesh: somehow encountered outgoing"
-                        " halfedge before orbiting v"
-                    )
-                seen[cur] = True
-                cur = Int(he_next[cur ^ 1])
-                if cur == first:
-                    break
-        for h in range(n_halfedges):
-            if not seen[h]:
-                raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: mesh not manifold. Vertex ",
-                        Int(he_vertex[h]),
-                        " has disconnected neighborhoods incident (imagine an",
-                        " hourglass)",
-                    )
-                )
+        # == Each vertex's outgoing halfedges must form one orbit: walked
+        # in parallel, each orbit within its vertex's halfedges and the
+        # orbits' lengths summing to the halfedges' number (so every
+        # halfedge is met once); rerun serially for the message
+        var n_vertex_chunks = max(1, num_chunks(n_vertices, _PARALLEL_VERTICES))
+        var walked = List[Int](length=n_vertex_chunks, fill=-1)
+        var wp = mut_ptr(walked)
+        var np_ = imm_ptr(he_next)
+        var vp = imm_ptr(he_vertex)
+        var vhp = imm_ptr(v_halfedge)
+
+        def walk_orbits(
+            chunk: Int, lo: Int, hi: Int
+        ) {wp, np_, vp, vhp, n_halfedges}:
+            var total = 0
+            for v in range(lo, hi):
+                var first = Int(vhp[unsafe_offset=v])
+                if first < 0 or first >= n_halfedges:
+                    return  # walked stays -1: failed
+                var cur = first
+                while True:
+                    total += 1
+                    if Int(vp[unsafe_offset=cur]) != v or total > n_halfedges:
+                        return
+                    cur = Int(np_[unsafe_offset=cur ^ 1])
+                    if cur < 0 or cur >= n_halfedges:
+                        return
+                    if cur == first:
+                        break
+            wp[unsafe_offset=chunk] = total
+
+        parallel_ranges(n_vertices, _PARALLEL_VERTICES, walk_orbits)
+        var n_walked = 0
+        var orbits_ok = True
+        for c in range(n_vertex_chunks):
+            orbits_ok = orbits_ok and walked[c] >= 0
+            n_walked += walked[c]
+        if n_vertices > 0 and (not orbits_ok or n_walked != n_halfedges):
+            _check_orbits_serial(he_next, he_vertex, v_halfedge)
+            raise Error("ManifoldSurfaceMesh: vertex orbits are inconsistent")
 
         self._he_next_arr = he_next^
         self._he_vertex_arr = he_vertex^

@@ -20,7 +20,10 @@ The tree is nanoflann's kind: leaves of up to 10 points, each node split
 at the median of its widest coordinate, with the points copied in the
 tree's order so that a leaf's are contiguous. A query visits the near
 child first and the far one only if the far child's box is no farther
-than the current `k`-th distance (nanoflann's bound).
+than the current `k`-th distance (nanoflann's bound). Large trees are
+built in parallel (the top levels a level at a time, then the subtrees
+below them at once) into the tree the serial recursion builds, and
+`all_k_nearest_neighbors` runs its queries in parallel.
 
 *Differences from geometry-central:* geometry-central wraps nanoflann,
 whose order among points at exactly the same distance depends on how
@@ -40,9 +43,20 @@ var ball = finder.radius_search(Vector3.zero(), 0.25)
 
 from std.math import inf
 
+from molina.parallel import chunk_scratch, max_threads, parallel_ranges
+
+from mogeometry.utilities.parallel_utilities import imm_ptr, mut_ptr
 from mogeometry.utilities.vector3 import Vector3
 
 comptime _LEAF_SIZE = 10
+comptime _PARALLEL_QUERIES = 256
+"""`all_k_nearest_neighbors` on fewer points runs serially (a query takes
+a few microseconds)."""
+comptime _PARALLEL_BUILD = 16_384
+"""Trees over fewer points are built serially."""
+comptime _SUBTREES_PER_THREAD = 4
+"""The parallel build splits the top levels until there are this many
+subtrees per thread (so that uneven ones even out)."""
 comptime _SHRINK = 1.0 - 1e-9
 """Scales a node's distance bound down before it is compared, so that
 roundoff (or fused multiply-adds) in the bound can never prune a node
@@ -109,72 +123,114 @@ struct NearestNeighborFinder(Movable):
         self._tree_points = List[Vector3](copy=points)
         self._nodes = List[_Node]()
         self._depth = 0
-        if n > 0:
-            self._build(0, n, 1)
+        if n >= _PARALLEL_BUILD:
+            self._build_parallel()
+        elif n > 0:
+            self._depth = _build_subtree(
+                mut_ptr(self._tree_points),
+                mut_ptr(self._order),
+                0,
+                n,
+                1,
+                self._nodes,
+            )
 
-    def _build(mut self, begin: Int, end: Int, depth: Int):
-        """Builds the subtree over `_order[begin:end]` at the next node."""
-        var node = len(self._nodes)
-        self._nodes.append(_Node(0.0, Int32(begin), Int32(end), -1, -1))
-        self._depth = max(self._depth, depth)
-        if end - begin <= _LEAF_SIZE:
+    def _build_parallel(mut self):
+        """Builds the tree as `_build_subtree` does, in parallel: the top
+        levels breadth first (each level's ranges split at once), then the
+        subtrees below them each on its own, then all of it laid out depth
+        first. Every range is split as the serial build splits it, so the
+        tree is the same."""
+        var pts = mut_ptr(self._tree_points)
+        var order = mut_ptr(self._order)
+        var top = List[_TopNode]()
+        top.append(_TopNode(0, len(self._points), 1))
+        var level: List[Int] = [0]
+        var enough = _SUBTREES_PER_THREAD * max_threads()
+        while len(level) > 0 and len(level) < enough:
+            var splits = List[_Split](unsafe_uninit_length=len(level))
+            var sp = mut_ptr(splits)
+            var lp = imm_ptr(level)
+            var tp = imm_ptr(top)
+
+            def split_level(
+                chunk: Int, lo: Int, hi: Int
+            ) {pts, order, sp, lp, tp}:
+                for i in range(lo, hi):
+                    ref t = tp[unsafe_offset=lp[unsafe_offset=i]]
+                    sp[unsafe_offset=i] = _split(pts, order, t.begin, t.end)
+
+            parallel_ranges(len(level), 2, split_level)
+            var next = List[Int]()
+            for i in range(len(level)):
+                var s = splits[i]
+                if s.dim < 0:
+                    continue  # a leaf
+                var idx = level[i]
+                var begin = top[idx].begin
+                var end = top[idx].end
+                var depth = top[idx].depth
+                top[idx].dim = s.dim
+                top[idx].split = s.split
+                top[idx].left = len(top)
+                top.append(_TopNode(begin, s.mid, depth + 1))
+                top[idx].right = len(top)
+                top.append(_TopNode(s.mid, end, depth + 1))
+                next.append(top[idx].left)
+                next.append(top[idx].right)
+            level = next^
+        for t in top:
+            self._depth = max(self._depth, t.depth)
+
+        # the subtrees below, each into its own list
+        var n_sub = len(level)
+        var subtrees = List[List[_Node]](length=n_sub, fill=List[_Node]())
+        var depths = List[Int](length=n_sub, fill=0)
+        var stp = mut_ptr(subtrees)
+        var dp = mut_ptr(depths)
+        var li = imm_ptr(level)
+        var ti = imm_ptr(top)
+
+        def build_subtrees(
+            chunk: Int, lo: Int, hi: Int
+        ) {pts, order, stp, dp, li, ti}:
+            for i in range(lo, hi):
+                ref t = ti[unsafe_offset=li[unsafe_offset=i]]
+                var nodes = List[_Node]()
+                dp[unsafe_offset=i] = _build_subtree(
+                    pts, order, t.begin, t.end, t.depth, nodes
+                )
+                stp[unsafe_offset=i] = nodes^
+
+        parallel_ranges(n_sub, 2, build_subtrees)
+        for i in range(n_sub):
+            top[level[i]].subtree = i
+            self._depth = max(self._depth, depths[i])
+        _ = level^  # read through untracked pointers
+        self._lay_out(top, 0, subtrees)
+
+    def _lay_out(
+        mut self, top: List[_TopNode], idx: Int, subtrees: List[List[_Node]]
+    ):
+        """Appends the nodes of top node `idx`'s subtree, depth first."""
+        ref t = top[idx]
+        if t.subtree >= 0:
+            var offset = len(self._nodes)
+            for nd in subtrees[t.subtree]:
+                var copy = nd
+                if copy.right >= 0:
+                    copy.right += Int32(offset)
+                self._nodes.append(copy)
             return
-        # the widest coordinate
-        var pts = self._tree_points.unsafe_ptr()
-        var lo = pts[unsafe_offset=begin]
-        var hi = lo
-        for k in range(begin + 1, end):
-            var p = pts[unsafe_offset=k]
-            lo = lo.componentwise_min(p)
-            hi = hi.componentwise_max(p)
-        var extent = hi - lo
-        var dim = 0
-        if extent.y > extent[dim]:
-            dim = 1
-        if extent.z > extent[dim]:
-            dim = 2
-        if not (extent[dim] > 0.0):
-            return  # all points coincide: keep them in one leaf
-        # the median along it, by quickselect
-        var mid = (begin + end) // 2
-        self._select(begin, end, mid, dim)
-        var split = self._tree_points[mid][dim]
-        # the left child gets the points before the median (all <= split),
-        # the right the rest (all >= split)
-        self._nodes[node].dim = Int32(dim)
-        self._nodes[node].split = split
-        self._build(begin, mid, depth + 1)  # node + 1
+        var node = len(self._nodes)
+        self._nodes.append(
+            _Node(t.split, Int32(t.begin), Int32(t.end), Int32(t.dim), -1)
+        )
+        if t.dim < 0:
+            return
+        self._lay_out(top, t.left, subtrees)
         self._nodes[node].right = Int32(len(self._nodes))
-        self._build(mid, end, depth + 1)
-
-    def _select(mut self, begin: Int, end: Int, nth: Int, dim: Int):
-        """Reorders `_order[begin:end]` so that position `nth` holds the
-        point that sorting by coordinate `dim` (then index) would put
-        there, with no greater point before it and no smaller after."""
-        var lo = begin
-        var hi = end - 1
-        while lo < hi:
-            # median of three as the pivot
-            var m = (lo + hi) // 2
-            if _less(self._tree_points, self._order, m, lo, dim):
-                _swap(self._tree_points, self._order, m, lo)
-            if _less(self._tree_points, self._order, hi, lo, dim):
-                _swap(self._tree_points, self._order, hi, lo)
-            if _less(self._tree_points, self._order, hi, m, dim):
-                _swap(self._tree_points, self._order, hi, m)
-            _swap(self._tree_points, self._order, m, hi)  # the pivot to the end
-            var store = lo
-            for k in range(lo, hi):
-                if _less(self._tree_points, self._order, k, hi, dim):
-                    _swap(self._tree_points, self._order, k, store)
-                    store += 1
-            _swap(self._tree_points, self._order, store, hi)
-            if store == nth:
-                return
-            elif store < nth:
-                lo = store + 1
-            else:
-                hi = store - 1
+        self._lay_out(top, t.right, subtrees)
 
     # ===------------------------------------------------------------------=== #
     # Methods
@@ -337,7 +393,9 @@ struct NearestNeighborFinder(Movable):
 
         The queries run in the tree's order, so that consecutive ones
         visit the same nodes: on a large cloud this is several times
-        faster than calling `k_nearest_neighbors` point by point. (Not in
+        faster than calling `k_nearest_neighbors` point by point; blocks
+        of that order run in parallel (each query writes its own point's
+        neighbors, so the result is the serial one). (Not in
         geometry-central.)
 
         Args:
@@ -357,28 +415,39 @@ struct NearestNeighborFinder(Movable):
             return List[Int]()
         if k + 1 > n:
             raise Error("k+1 is greater than number of points")
-        var out = List[Int](length=n * k, fill=0)
-        var s = self._scratch(k + 1)
-        var op = out.unsafe_ptr()
+        var out = List[Int](unsafe_uninit_length=n * k)
+        var op = out.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
         var order = self._order.unsafe_ptr()
         var pts = self._tree_points.unsafe_ptr()
-        for t in range(n):
-            var source = order[unsafe_offset=t]
-            _ = self._search(
-                pts[unsafe_offset=t], k + 1, s.d2s, s.found, s.stack, s.gaps
-            )
-            # drop the point itself, or the farthest if it is not found
-            var fp = s.found.unsafe_ptr()
-            var at = source * k
-            var j = 0
-            for i in range(k + 1):
-                var q = fp[unsafe_offset=i]
-                if q == source:
-                    continue
-                if j == k:
-                    break
-                op[unsafe_offset=at + j] = q
-                j += 1
+
+        # each query writes only its own point's k entries, so chunks of the
+        # tree order run in parallel with the serial result
+        def queries(chunk: Int, lo: Int, hi: Int) {self, op, order, pts, k}:
+            var s = self._scratch(k + 1)
+            for t in range(lo, hi):
+                var source = order[unsafe_offset=t]
+                _ = self._search(
+                    pts[unsafe_offset=t],
+                    k + 1,
+                    s.d2s,
+                    s.found,
+                    s.stack,
+                    s.gaps,
+                )
+                # drop the point itself, or the farthest if it is not found
+                var fp = s.found.unsafe_ptr()
+                var at = source * k
+                var j = 0
+                for i in range(k + 1):
+                    var q = fp[unsafe_offset=i]
+                    if q == source:
+                        continue
+                    if j == k:
+                        break
+                    op[unsafe_offset=at + j] = q
+                    j += 1
+
+        parallel_ranges(n, _PARALLEL_QUERIES, queries)
         return out^
 
     def radius_search(self, query: Vector3, radius: Float64) -> List[Int]:
@@ -434,38 +503,167 @@ struct _Scratch(Movable):
     var gaps: List[Vector3]
 
     def __init__(out self, k: Int, depth: Int):
-        self.d2s = List[Float64](length=max(k, 1), fill=0.0)
-        self.found = List[Int](length=max(k, 1), fill=0)
-        self.stack = List[Int](length=depth + 1, fill=0)
-        self.gaps = List[Vector3](length=depth + 1, fill=Vector3.zero())
+        # padded, so that parallel queries' buffers share no cache line
+        self.d2s = chunk_scratch(max(k, 1), Float64(0.0))
+        self.found = chunk_scratch(max(k, 1), 0)
+        self.stack = chunk_scratch(depth + 1, 0)
+        self.gaps = chunk_scratch(depth + 1, Vector3.zero())
+
+
+comptime _PointsPtr = Pointer[Vector3, MutUntrackedOrigin]
+comptime _OrderPtr = Pointer[Int, MutUntrackedOrigin]
 
 
 @always_inline
 def _less(
-    points: List[Vector3], order: List[Int], a: Int, b: Int, dim: Int
+    points: _PointsPtr, order: _OrderPtr, a: Int, b: Int, dim: Int
 ) -> Bool:
     """Whether the point at tree position `a` comes before the one at `b`
     along coordinate `dim` (then by index)."""
-    var ka = points.unsafe_ptr()[unsafe_offset=a][dim]
-    var kb = points.unsafe_ptr()[unsafe_offset=b][dim]
+    var ka = points[unsafe_offset=a][dim]
+    var kb = points[unsafe_offset=b][dim]
     return ka < kb or (
-        ka == kb
-        and order.unsafe_ptr()[unsafe_offset=a]
-        < order.unsafe_ptr()[unsafe_offset=b]
+        ka == kb and order[unsafe_offset=a] < order[unsafe_offset=b]
     )
 
 
 @always_inline
-def _swap(mut points: List[Vector3], mut order: List[Int], a: Int, b: Int):
+def _swap(points: _PointsPtr, order: _OrderPtr, a: Int, b: Int):
     """Swaps tree positions `a` and `b`."""
-    var o = order.unsafe_ptr()
-    var t = o[unsafe_offset=a]
-    o[unsafe_offset=a] = o[unsafe_offset=b]
-    o[unsafe_offset=b] = t
-    var p = points.unsafe_ptr()
-    var u = p[unsafe_offset=a]
-    p[unsafe_offset=a] = p[unsafe_offset=b]
-    p[unsafe_offset=b] = u
+    var t = order[unsafe_offset=a]
+    order[unsafe_offset=a] = order[unsafe_offset=b]
+    order[unsafe_offset=b] = t
+    var u = points[unsafe_offset=a]
+    points[unsafe_offset=a] = points[unsafe_offset=b]
+    points[unsafe_offset=b] = u
+
+
+@fieldwise_init
+struct _Split(TrivialRegisterPassable):
+    """How a range of the tree order is split: along `dim` (-1 for a
+    leaf), at position `mid`, by the value `split`."""
+
+    var dim: Int
+    var mid: Int
+    var split: Float64
+
+
+struct _TopNode(Copyable):
+    """A node of the tree's top levels while it is built in parallel."""
+
+    var begin: Int
+    var end: Int
+    var depth: Int
+    var dim: Int
+    """The splitting coordinate, or -1 for a leaf."""
+    var split: Float64
+    var left: Int
+    """The left child's index among the top nodes."""
+    var right: Int
+    var subtree: Int
+    """For a node below the top levels, its subtree's index, else -1."""
+
+    def __init__(out self, begin: Int, end: Int, depth: Int):
+        self.begin = begin
+        self.end = end
+        self.depth = depth
+        self.dim = -1
+        self.split = 0.0
+        self.left = -1
+        self.right = -1
+        self.subtree = -1
+
+
+def _split(
+    points: _PointsPtr, order: _OrderPtr, begin: Int, end: Int
+) -> _Split:
+    """Splits the tree order's range `begin:end` at the median of its
+    widest coordinate (reordering it), or returns a leaf: at most
+    `_LEAF_SIZE` points, or all of them at one position."""
+    if end - begin <= _LEAF_SIZE:
+        return _Split(-1, 0, 0.0)
+    # the widest coordinate
+    var lo = points[unsafe_offset=begin]
+    var hi = lo
+    for k in range(begin + 1, end):
+        var p = points[unsafe_offset=k]
+        lo = lo.componentwise_min(p)
+        hi = hi.componentwise_max(p)
+    var extent = hi - lo
+    var dim = 0
+    if extent.y > extent[dim]:
+        dim = 1
+    if extent.z > extent[dim]:
+        dim = 2
+    if not (extent[dim] > 0.0):
+        return _Split(-1, 0, 0.0)  # all points coincide: one leaf
+    # the median along it, by quickselect; the left child gets the points
+    # before it (all <= split), the right the rest (all >= split)
+    var mid = (begin + end) // 2
+    _select(points, order, begin, end, mid, dim)
+    return _Split(dim, mid, points[unsafe_offset=mid][dim])
+
+
+def _select(
+    points: _PointsPtr,
+    order: _OrderPtr,
+    begin: Int,
+    end: Int,
+    nth: Int,
+    dim: Int,
+):
+    """Reorders the tree order's range `begin:end` so that position `nth`
+    holds the point that sorting by coordinate `dim` (then index) would put
+    there, with no greater point before it and no smaller after."""
+    var lo = begin
+    var hi = end - 1
+    while lo < hi:
+        # median of three as the pivot
+        var m = (lo + hi) // 2
+        if _less(points, order, m, lo, dim):
+            _swap(points, order, m, lo)
+        if _less(points, order, hi, lo, dim):
+            _swap(points, order, hi, lo)
+        if _less(points, order, hi, m, dim):
+            _swap(points, order, hi, m)
+        _swap(points, order, m, hi)  # the pivot to the end
+        var store = lo
+        for k in range(lo, hi):
+            if _less(points, order, k, hi, dim):
+                _swap(points, order, k, store)
+                store += 1
+        _swap(points, order, store, hi)
+        if store == nth:
+            return
+        elif store < nth:
+            lo = store + 1
+        else:
+            hi = store - 1
+
+
+def _build_subtree(
+    points: _PointsPtr,
+    order: _OrderPtr,
+    begin: Int,
+    end: Int,
+    depth: Int,
+    mut nodes: List[_Node],
+) -> Int:
+    """Appends the subtree over the tree order's range `begin:end`, depth
+    first (a node's left child is the next node), at depth `depth`, and
+    returns the depth of its deepest node."""
+    var node = len(nodes)
+    nodes.append(_Node(0.0, Int32(begin), Int32(end), -1, -1))
+    var s = _split(points, order, begin, end)
+    if s.dim < 0:
+        return depth
+    nodes[node].dim = Int32(s.dim)
+    nodes[node].split = s.split
+    var deepest = _build_subtree(points, order, begin, s.mid, depth + 1, nodes)
+    nodes[node].right = Int32(len(nodes))
+    return max(
+        deepest, _build_subtree(points, order, s.mid, end, depth + 1, nodes)
+    )
 
 
 def _sort_by_key(mut perm: List[Int], key: List[Float64], tie: List[Int]):

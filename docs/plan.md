@@ -460,6 +460,39 @@ measure and where; the result and the decision go in AGENTS.md
     against 119). The connection Laplacian uses it too. Benchmark
     (load 3.7 to 8.8): 197 ms against 1,142 (5.8x), a stage added to
     `bench-gc`.
+  - *Done (2026-12-15):* the loops over points in parallel (molina's
+    `parallel_ranges`, 16 logical cores; AGENTS.md, Architecture, has
+    the rule that keeps them bit for bit serial): neighbors 472 to 138
+    ms, normals 130 to 15, tangent coordinates 82 to 16, transport 188 to
+    36, the tufted triangulation 3,130 to 2,600. What was left of the
+    triangulation was the cover, serial: 2,378 ms on 1.2M soup triangles
+    (2.4M cover faces). Phases (ms): the soup's edges (two counting
+    sorts) 356, lengths 37, gluing 116, giving each fan its vertex 326,
+    the flat mesh constructor 1,055 (its input hash, byte-wise FNV-1a, 170;
+    checking the gluing 259; the halfedge walk 342; the vertex orbits
+    238), flips 430 (one sweep of Delaunay tests 312 of it; 207K flips of
+    3.6M edges). Now every step runs in parallel with the same result:
+    the soup's sides grouped by lower end (a counting sort, each chunk
+    counting and placing its own), then by upper end within each lower
+    end (a marker array per chunk), edges numbered by prefix sums over
+    their first sides; each fan found from its vertex's own sides; the
+    constructor numbers halfedges by prefix sums over the sides that
+    open an edge, takes each vertex's halfedge from its last side by
+    atomic max, checks in parallel (rerunning serially for the message),
+    and hashes its input in fixed blocks (the mesh id changed, and no
+    longer depends on anything but the input); `flip_to_delaunay` tests
+    every edge in parallel first, and the serial queue retests only edges
+    beside a flip (one state byte per edge: failed, touched, queued). The
+    cover: 2,378 to 635 ms (2,223 on one thread), the same bits (all
+    arrays hashed on 200K, 20K, and 3K points, glued both ways). What is
+    left: the flat constructor about 165 ms (memory-bound random access),
+    the flips' serial queue about 150 (3.9M pops, 726K retests), the
+    parallel sweep 64. The k-d tree's build, 45 ms serial, now splits
+    the top levels a level at a time (each level's ranges at once) until
+    there are four ranges per thread, builds the subtrees below at once,
+    and lays all nodes out depth first: the same tree, 13 ms (1M points:
+    307 to 94). Benchmark (load 2 to 3): neighbors 82 ms, tufted
+    triangulation 740.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

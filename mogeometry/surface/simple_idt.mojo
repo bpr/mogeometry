@@ -36,6 +36,8 @@ var idt = EdgeLengthGeometry(mesh^, lengths^)
 
 from std.math import isfinite
 
+from molina.parallel import parallel_ranges
+
 from mogeometry.surface.halfedge_element_types import (
     Edge,
     EdgeData,
@@ -47,7 +49,11 @@ from mogeometry.utilities.elementary_geometry import (
     layout_triangle_vertex,
     triangle_area,
 )
+from mogeometry.utilities.parallel_utilities import mut_ptr
 from mogeometry.utilities.vector2 import Vector2
+
+comptime _PARALLEL_EDGES = 16_384
+"""`flip_to_delaunay` tests the edges of smaller meshes serially."""
 
 
 struct FlipType(Equatable, ImplicitlyCopyable, Writable):
@@ -160,6 +166,7 @@ def _halfedge_cotan_weight(
     return cot / 2.0
 
 
+@no_inline
 def _should_flip(
     mesh: ManifoldSurfaceMesh,
     lengths: EdgeData[Float64],
@@ -188,16 +195,14 @@ def _should_flip(
     return weight < -delaunay_eps
 
 
-def _flip_if_not_delaunay(
+def _flip_known_non_delaunay(
     mut mesh: ManifoldSurfaceMesh,
     mut lengths: EdgeData[Float64],
     e: Edge,
     flip_type: FlipType,
-    delaunay_eps: Float64,
 ) -> Bool:
-    """Flips an edge that is not Delaunay, and returns whether it did."""
-    if not _should_flip(mesh, lengths, e, flip_type, delaunay_eps):
-        return False
+    """Flips an edge already found not Delaunay, and returns whether it
+    did (not where the new length would not be finite)."""
     var new_length = _flipped_edge_length(
         mesh, lengths, mesh.halfedge(e), flip_type
     )
@@ -208,6 +213,24 @@ def _flip_if_not_delaunay(
         return False
     lengths[e] = new_length
     return True
+
+
+comptime _FAILED: UInt8 = 1
+"""`flip_to_delaunay`: the edge failed the first sweep's test."""
+comptime _TOUCHED: UInt8 = 2
+"""`flip_to_delaunay`: a flip has changed the edge's faces since."""
+comptime _QUEUED: UInt8 = 4
+"""`flip_to_delaunay`: the edge is waiting in the queue."""
+
+
+@always_inline
+def _touch(mut state: List[UInt8], mut queue: List[Edge], e: Edge):
+    """Marks an edge beside a flip touched, and queues it unless it is
+    queued already."""
+    var st = state[e.index()]
+    if not (st & _QUEUED):
+        queue.append(e)
+    state[e.index()] = st | _TOUCHED | _QUEUED
 
 
 def flip_to_delaunay(
@@ -221,7 +244,9 @@ def flip_to_delaunay(
     An edge is Delaunay when its cotan weight (or, for `HYPERBOLIC`, its
     hyperbolic score) is at least `-delaunay_eps`. Edges are checked in a
     queue, starting with every edge in mesh order; the four edges around
-    a flipped one are queued again.
+    a flipped one are queued again. The first pass's tests run in parallel
+    beforehand (an edge no flip has touched by its turn keeps its answer),
+    so the flips are the serial loop's.
 
     Args:
         mesh: The triangle mesh; its edges are flipped (edge indices are
@@ -239,31 +264,72 @@ def flip_to_delaunay(
         Error: If `edge_lengths` cannot be synced to the mesh.
     """
     edge_lengths.sync(mesh)
+    # The first sweep's tests run in parallel on the unflipped mesh. A flip
+    # changes the faces of the flipped edge and its four neighbors only, so
+    # when an edge's turn comes and it has not been one of those, its faces
+    # and lengths are those tested and that answer stands (the test is one
+    # compiled function, so it is the same bits); otherwise the edge is
+    # tested again. Each edge's state is one byte: whether the first test
+    # failed, whether a flip touched it, whether it is queued.
+    var n_slots = mesh.n_edges_capacity()
+    var state = List[UInt8](unsafe_uninit_length=n_slots)
+    var stp = mut_ptr(state)
+    # (read only)
+    var mp = Pointer(to=mesh).unsafe_origin_cast[MutUntrackedOrigin]()
+    var lp = Pointer(to=edge_lengths).unsafe_origin_cast[MutUntrackedOrigin]()
+
+    def first_sweep(
+        chunk: Int, lo: Int, hi: Int
+    ) {stp, mp, lp, flip_type, delaunay_eps}:
+        for i in range(lo, hi):
+            var e = Edge(i)
+            if mp[].is_dead(e):
+                stp[unsafe_offset=i] = 0
+            elif _should_flip(mp[], lp[], e, flip_type, delaunay_eps):
+                stp[unsafe_offset=i] = _QUEUED | _FAILED
+            else:
+                stp[unsafe_offset=i] = _QUEUED
+
+    parallel_ranges(n_slots, _PARALLEL_EDGES, first_sweep)
     var queue = List[Edge]()
-    var in_queue = EdgeData[Bool](mesh, True)
-    for e in mesh.edges():
-        queue.append(e)
     var n_flips = 0
+
+    # every edge in order, then the edges queued again, in order
+    var i = 0
     var front = 0
-    while front < len(queue):
-        var e = queue[front]
-        front += 1
-        in_queue[e] = False
-        if not _flip_if_not_delaunay(
-            mesh, edge_lengths, e, flip_type, delaunay_eps
+    while True:
+        var e: Edge
+        if i < n_slots:
+            e = Edge(i)
+            i += 1
+            if state[e.index()] == _QUEUED:
+                state[e.index()] = 0  # passes, untouched: nothing to do
+                continue
+            if state[e.index()] == 0:
+                continue  # dead
+        elif front < len(queue):
+            e = queue[front]
+            front += 1
+        else:
+            break
+        var st = state[e.index()]
+        state[e.index()] = st & ~_QUEUED
+        var flip: Bool
+        if st & _TOUCHED:
+            flip = _should_flip(mesh, edge_lengths, e, flip_type, delaunay_eps)
+        else:
+            flip = (st & _FAILED) != 0
+        if not flip or not _flip_known_non_delaunay(
+            mesh, edge_lengths, e, flip_type
         ):
             continue
         n_flips += 1
+        state[e.index()] |= _TOUCHED
         var he = mesh.halfedge(e)
         var hn = mesh.next(he)
         var tn = mesh.next(mesh.twin(he))
-        for n in [
-            mesh.edge(hn),
-            mesh.edge(mesh.next(hn)),
-            mesh.edge(tn),
-            mesh.edge(mesh.next(tn)),
-        ]:
-            if not in_queue[n]:
-                queue.append(n)
-                in_queue[n] = True
+        _touch(state, queue, mesh.edge(hn))
+        _touch(state, queue, mesh.edge(mesh.next(hn)))
+        _touch(state, queue, mesh.edge(tn))
+        _touch(state, queue, mesh.edge(mesh.next(tn)))
     return n_flips

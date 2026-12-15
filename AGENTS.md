@@ -548,6 +548,27 @@ Record each decision here, with its reason, when it is made.
   `PointLists` (every point's list in one array, `lists[p]` a `Span`),
   not geometry-central's list per point: on 200,000 points the 200,000
   allocations were a fifth of the tangent coordinates' time.
+  The loops over points (the k-d tree's build and queries, normals,
+  bases, tangent coordinates and transport, local triangulations, the
+  connection Laplacian's rows, the gradient) and the tufted cover's
+  build (with the flat mesh constructor and `flip_to_delaunay`'s first
+  pass of tests) run on molina's `parallel_ranges`: each chunk writes
+  its own entries, at offsets known before the loop (`PointLists`
+  starts, prefix sums of per-chunk counts), so the results are the
+  serial loops' bit for bit (`test_parallel_loops_match_serial`
+  compares them with `MOLINA_NUM_THREADS=1`;
+  `test_parallel_tree_build_matches_serial`,
+  `test_twin_list_constructor_large`). A check that fails in parallel
+  is rerun serially, for the serial error message. On 200,000 points
+  and 16 logical cores (i7-10875H; 2026-12-15, load 2 to 3): neighbors
+  472 to 82 ms, normals 130 to 15, tangent coordinates 82 to 16,
+  transport 188 to 36, the tufted triangulation 3,130 to 740
+  (`docs/plan.md`, Performance experiments, has the phases). The
+  bodies reach lists through untracked pointers (`imm_ptr`, `mut_ptr`
+  in `mogeometry/utilities/parallel_utilities.mojo`), which do not keep
+  them alive: Mojo frees a list after its last direct use, so a list
+  that only a later loop reads needs `_ = x^` after that loop
+  (forgotten, the flat mesh constructor crashed).
 - **Vector operations are methods, not free functions:** `u.dot(v)`,
   `u.cross(v)`, `v.norm()`, `v.unit()` (Mojo cannot import two free
   `dot`s; see Known toolchain bugs). Geometry code ported later follows

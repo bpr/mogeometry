@@ -1086,5 +1086,109 @@ def test_twin_list_constructor() raises:
         _ = ManifoldSurfaceMesh(pillow, short)
 
 
+def _grid_triangles(n: Int) -> List[List[Int]]:
+    """An `n` by `n` grid of squares, each split into two triangles."""
+    var faces = List[List[Int]]()
+    for i in range(n):
+        for j in range(n):
+            var a = i * (n + 1) + j
+            var b = a + 1
+            var c = a + n + 1
+            var d = c + 1
+            faces.append([a, b, d])
+            faces.append([a, d, c])
+    return faces^
+
+
+def _torus_triangles(n: Int) -> List[List[Int]]:
+    """An `n` by `n` grid of squares on a torus, each split into two
+    triangles."""
+    var faces = List[List[Int]]()
+    for i in range(n):
+        for j in range(n):
+            var a = i * n + j
+            var b = i * n + (j + 1) % n
+            var c = ((i + 1) % n) * n + j
+            var d = ((i + 1) % n) * n + (j + 1) % n
+            faces.append([a, b, d])
+            faces.append([a, d, c])
+    return faces^
+
+
+def _twin_list_fast(faces: List[List[Int]]) raises -> List[List[FaceSide]]:
+    """`_twin_list` by a dictionary, for large meshes."""
+    var side = Dict[Int, FaceSide]()
+    var n_vertices = 0
+    for f in faces:
+        for v in f:
+            n_vertices = max(n_vertices, v + 1)
+    for f in range(len(faces)):
+        var d = len(faces[f])
+        for k in range(d):
+            side[faces[f][k] * n_vertices + faces[f][(k + 1) % d]] = FaceSide(
+                f, k
+            )
+    var out = List[List[FaceSide]]()
+    for f in range(len(faces)):
+        var row = List[FaceSide]()
+        var d = len(faces[f])
+        for k in range(d):
+            var key = faces[f][(k + 1) % d] * n_vertices + faces[f][k]
+            row.append(side[key] if key in side else FaceSide())
+        out.append(row^)
+    return out^
+
+
+def test_twin_list_constructor_large() raises:
+    """On a mesh large enough for the constructors' parallel loops, the
+    twin-list constructor still builds the face-list constructor's mesh
+    array for array, and errors far into the input raise the serial
+    check's message."""
+    var faces = _grid_triangles(160)  # 51,200 faces
+    var twins = _twin_list_fast(faces)
+    var a = ManifoldSurfaceMesh(faces)
+    var b = ManifoldSurfaceMesh(faces, twins)
+    assert_equal(a.n_halfedges(), b.n_halfedges())
+    assert_equal(a.n_boundary_loops(), b.n_boundary_loops())
+    for i in range(a.n_halfedges()):
+        var ha = a.halfedge(i)
+        var hb = b.halfedge(i)
+        assert_equal(a.next(ha).index(), b.next(hb).index())
+        assert_equal(a.vertex(ha).index(), b.vertex(hb).index())
+        assert_equal(a.face(ha).index(), b.face(hb).index())
+    for v in range(a.n_vertices()):
+        assert_equal(
+            a.halfedge(a.vertex(v)).index(), b.halfedge(b.vertex(v)).index()
+        )
+    for f in range(a.n_faces()):
+        assert_equal(
+            a.halfedge(a.face(f)).index(), b.halfedge(b.face(f)).index()
+        )
+    b.validate_connectivity()
+
+    var late = len(faces) * 3 // 4
+    var bad = List[List[FaceSide]](copy=twins)
+    bad[late][1] = bad[late][0]
+    with assert_raises(contains="glued elsewhere"):
+        _ = ManifoldSurfaceMesh(faces, bad)
+    var negative = List[List[Int]](copy=faces)
+    negative[late][2] = -7
+    with assert_raises(contains="negative vertex index -7"):
+        _ = ManifoldSurfaceMesh(negative, twins)
+    # two tori sharing one vertex: an hourglass
+    var torus = _torus_triangles(120)
+    var pinched = List[List[Int]](copy=torus)
+    var shift = 120 * 120 - 1  # the second torus's vertex 0 is the last
+    for f in torus:
+        var t = List[Int]()
+        for v in f:
+            t.append(v + shift)
+        pinched.append(t^)
+    with assert_raises(contains="imagine an"):
+        _ = ManifoldSurfaceMesh(pinched)
+    with assert_raises(contains="imagine an"):
+        _ = ManifoldSurfaceMesh(pinched, _twin_list_fast(pinched))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
