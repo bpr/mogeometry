@@ -504,6 +504,57 @@ measure and where; the result and the decision go in AGENTS.md
     neighbors 10x, normals 27x, transport 26x, tufted triangulation 6.9x
     (865 ms). The cloud's Laplacian (650 ms) and heat solver and distance
     (3.7 s) gain nothing from threads: they are now its slowest stages.
+  - *Profiled (2026-12-15, the bench's 200,000-point cloud, 16 threads;
+    scratch harness, not committed).* The cover has 700,000 vertices,
+    2.4M faces, 3.6M edges. Its numbering has no locality: the cloud is
+    in random order, so a face's edges are on average 466,000 apart
+    (of 3.6M), and every per-face kernel waits on memory. Face areas
+    take 100 ms, edge cotan weights 233, vertex dual areas 250 (the
+    1M-face torus takes 8, 25, and 6). The Laplacian stage is edge
+    cotan weights with face areas (330), gathering the ends (31 to 47),
+    and assembly (160; 310 in one run, so the stage varies). The heat
+    solver and distance stage, about 3.3 s:
+    - the cover's quantities, about 1.1 s: the mass matrix 250, the
+      cotan Laplacian 380, halfedge vectors and cotan weights 360 to
+      470;
+    - folding both matrices onto the points, 220;
+    - AMD twice, 480 each, on matrices with the same pattern
+      (`M + tL` and `L + 1e-6 I`);
+    - the numeric factors, 235 and 265 (401 and 443 on one thread:
+      the only parallel step);
+    - the first distance, 167 (the solves 42, the rest gradient and
+      divergence on 2.4M faces).
+    molina's AMD is not the problem: SuiteSparse's `amd_l_order` on the
+    same matrix takes 420 ms against 490, with the same fill (2.4
+    against 1.8 times molina's on the 1M torus Laplacian, 132 ms against
+    236 to 313). The same cloud sorted along a Morton curve
+    (`_morton_order`) halves most stages: the tufted triangulation 725
+    to 375 ms, edge cotan weights 331 to 80, assembly 159 to 78, the
+    mass matrix 249 to 27, AMD 482 to 200 (SuiteSparse 160), the solver
+    without the cover's quantities 2,286 to 1,229. The order changes
+    the cover itself (632,000 vertices instead of 700,000): gluing at
+    non-manifold edges follows face order, in geometry-central too. Ways
+    to cut the stage, by size: one AMD for both systems (identical
+    factors; -480 ms); the folded Laplacian assembled from the cover's
+    edges onto the points (`TuftedCover.laplacian()`, the `LAPLACIAN`
+    quantity's, last bits differ) instead of the cover's 700,000-row
+    Laplacian and `_fold` (-300 to -400); the per-face kernels in
+    parallel (face areas, halfedge cotan weights and vectors: each face
+    writes its own; edge cotan weights per edge and dual areas per
+    vertex, or by chunks); a spatial order for clouds, like the meshes'
+    `ElementOrder.SPATIAL`, left to the caller since point indices are
+    visible.
+  - *Lumped mass matrix on the 1M torus (2026-12-15).* 11.5 ms against
+    geometry-central's 7.9, from extra passes and allocation. Warm: the
+    dual areas 5.75 ms (4.5 over the raw arrays; the `adjacent_vertices`
+    iterator is the difference, and the order of the sums is the same),
+    copying them to a list 0.75, `CSRMatrix.diag` 1.95 (append loops, a
+    copy of the values, the constructor's validation and canonical-order
+    passes; 0.6 built directly). A cold call (the bench's) also faults in
+    about 20 MB of new arrays against geometry-central's 16 (its indices
+    are 32-bit): 12.5 ms in the harness. Raw loops and a diagonal
+    constructor in molina that takes the values and skips the checks
+    would make it about 5 ms warm.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three
