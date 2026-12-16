@@ -11,7 +11,7 @@ log map, and signed distance on a point cloud, by the heat method.
 Every query runs on the point cloud's tufted triangulation
 (`PointQuantity.TUFTED_TRIANGULATION`): distance is the mesh heat method
 on it (`HeatMethodDistanceSolver`, built on the cover and folded onto
-the points), scalar extension two heat solves, transport the vector
+the points, with the cloud's `laplacian()`, which it requires), scalar extension two heat solves, transport the vector
 heat method with the point cloud's connection Laplacian (Sharp, Soliman,
 and Crane, "The Vector Heat Method", 2019), the log map the transport of
 the source's neighbors' directions times the distance, and signed
@@ -146,9 +146,17 @@ struct PointCloudHeatSolver(Movable):
         if len(self._heat) > 0:
             return
         geom.require[PointQuantity.TUFTED_TRIANGULATION]()
+        # the cloud's Laplacian, which the cloud keeps: built once for
+        # both, and the solver's is the one `geom.laplacian()` returns
+        geom.require[PointQuantity.LAPLACIAN]()
         self._heat.append(
-            HeatMethodDistanceSolver(geom.tufted_cover(), self.t_coef)
+            HeatMethodDistanceSolver(
+                geom.tufted_cover(),
+                self.t_coef,
+                laplacian=geom.laplacian().copy(),
+            )
         )
+        geom.unrequire[PointQuantity.LAPLACIAN]()
         geom.unrequire[PointQuantity.TUFTED_TRIANGULATION]()
 
     def _ensure_vector(mut self, mut geom: PointPositionGeometry) raises:

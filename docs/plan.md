@@ -538,7 +538,7 @@ measure and where; the result and the decision go in AGENTS.md
     the folded Laplacian assembled from the cover's
     edges onto the points (`TuftedCover.laplacian()`, the `LAPLACIAN`
     quantity's, last bits differ) instead of the cover's 700,000-row
-    Laplacian and `_fold` (-300 to -400); the per-face kernels in
+    Laplacian and `_fold` (done, below); the per-face kernels in
     parallel (face areas, halfedge cotan weights and vectors: each face
     writes its own; edge cotan weights per edge and dual areas per
     vertex, or by chunks); a spatial order for clouds, like the meshes'
@@ -566,6 +566,23 @@ measure and where; the result and the decision go in AGENTS.md
     factor 4,398 to 4,983 ms old against 3,503 to 3,933 new; the cloud's
     stage within the load's noise (3,474 to 3,622 against 3,121 to
     3,815).
+  - *Done (2026-12-15): the cover solver's Laplacian from the cover's
+    edges.* `HeatMethodDistanceSolver(cover)` takes `cover.laplacian()`
+    (assembled on the points from the cover's edges: the folded cotan
+    Laplacian to roundoff) instead of building the cover's cotan
+    Laplacian (380 ms) and folding it (200); `PointCloudHeatSolver`
+    requires the cloud's `LAPLACIAN` and hands it over, so the cloud
+    builds it once and the solver's matrix is `geom.laplacian()`. The
+    shared AMD ordering still equals the Poisson matrix's own (random
+    and Morton clouds). The reference queries that use the heat method
+    moved toward geometry-central's (worst roundoffs: sphere distance
+    22.7 to 9.0, torus log map 31.7 to 10.1, unconstrained signed
+    distance on the sphere 21.7 to 10.8; none more than 0.7 roundoffs
+    worse, the near-duplicate cloud's within 2% of before).
+    `bench-gc`'s binary on the 200,000-point cloud, old and new
+    alternating eight times under load 8 to 11 from another build: the
+    heat solver and distance stage 3,150 to 4,173 ms (median about
+    3,710) against 2,473 to 3,419 (median about 2,530).
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

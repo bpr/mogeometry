@@ -34,7 +34,10 @@ the sources), and `compute_distance_rhs()` takes nothing but the
 right-hand side. Its geometry must be the one the solver was built
 from, unchanged since. A solver can also be built on a tufted cover
 (`tufted_laplacian`), on the vertices it covers, as the point cloud heat
-solver does. The robust Laplacian works on meshes with
+solver does; its Laplacian is then the cover's `laplacian()`, assembled
+on those vertices from the cover's edges, which is the cover's cotan
+Laplacian folded onto them to roundoff (and 3 to 4 times cheaper than
+building and folding that on a point cloud's cover). The robust Laplacian works on meshes with
 boundary, where geometry-central's `flip_to_delaunay` throws (see
 `simple_idt`).
 
@@ -121,11 +124,14 @@ def _systems(
     t_coef: Float64,
     parents: List[Int] = List[Int](),
     n_parents: Int = 0,
+    var laplacian: Optional[CSRMatrix] = None,
 ) raises -> _Systems:
     """Factors the heat and Poisson systems of a geometry and copies its
     per-face data. With `parents` (a tufted cover's `vertex_parents`), the
-    matrices and the face data are folded onto the `n_parents` vertices
-    the cover's vertices copy."""
+    mass matrix and the face data are folded onto the `n_parents` vertices
+    the cover's vertices copy, and the Laplacian is `laplacian` (the
+    cover's `laplacian()`, assembled on them from its edges), or, if
+    that is not given, the cotan Laplacian folded."""
     comptime Q = Quantity
     ref mesh = geom.mesh()
 
@@ -137,11 +143,29 @@ def _systems(
     var short_time = t_coef * mean_edge_length * mean_edge_length
 
     geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
-    geom.require[Q.COTAN_LAPLACIAN]()
     var folded = len(parents) > 0
     var n = n_parents if folded else mesh.n_vertices()
     var m = _fold(geom.vertex_lumped_mass_matrix(), parents, n)
-    var l = _fold(geom.cotan_laplacian(), parents, n)
+    var l: CSRMatrix
+    if laplacian:
+        l = laplacian.take()
+        if l.shape()[0] != n or l.shape()[1] != n:
+            raise Error(
+                String(
+                    "HeatMethodDistanceSolver: expected a ",
+                    n,
+                    " x ",
+                    n,
+                    " Laplacian, found ",
+                    l.shape()[0],
+                    " x ",
+                    l.shape()[1],
+                )
+            )
+    else:
+        geom.require[Q.COTAN_LAPLACIAN]()
+        l = _fold(geom.cotan_laplacian(), parents, n)
+        geom.unrequire[Q.COTAN_LAPLACIAN]()
     var heat_matrix = m + l * short_time
     # The two systems have the same pattern (the mass is diagonal and the
     # Laplacian's diagonal is stored), and AMD reads only the pattern and
@@ -179,7 +203,6 @@ def _systems(
 
     geom.unrequire[Q.EDGE_LENGTHS]()
     geom.unrequire[Q.VERTEX_LUMPED_MASS_MATRIX]()
-    geom.unrequire[Q.COTAN_LAPLACIAN]()
     geom.unrequire[Q.VERTEX_INDICES]()
     geom.unrequire[Q.HALFEDGE_VECTORS_IN_FACE]()
     geom.unrequire[Q.HALFEDGE_COTAN_WEIGHTS]()
@@ -278,28 +301,41 @@ struct HeatMethodDistanceSolver(Movable):
         self._s = systems^
 
     def __init__(
-        out self, mut cover: TuftedCover, t_coef: Float64 = 1.0
+        out self,
+        mut cover: TuftedCover,
+        t_coef: Float64 = 1.0,
+        *,
+        var laplacian: Optional[CSRMatrix] = None,
     ) raises:
         """Builds and factors the heat and Poisson systems of a tufted
-        cover, on the vertices it covers: the cover's matrices folded onto
-        them, and its faces' gradients and divergences read and written at
-        the vertices their corners copy (geometry-central runs its solver
-        on the cover itself, whose vertices are the input's).
+        cover, on the vertices it covers: the cover's mass matrix folded
+        onto them, its Laplacian assembled on them from its edges
+        (`cover.laplacian()`), and its faces' gradients and divergences
+        read and written at the vertices their corners copy
+        (geometry-central runs its solver on the cover itself, whose
+        vertices are the input's, with the cover's own Laplacian: the
+        same matrix, folded, to roundoff).
 
         Args:
             cover: The tufted cover (its quantities are required and
                 unrequired).
             t_coef: The time step, as a multiple of the cover's mean edge
                 length squared (defaults to 1).
+            laplacian: `cover.laplacian()`, if it is already at hand (a
+                point cloud's `laplacian()`); computed if not given.
 
         Raises:
-            Error: If a system does not factor.
+            Error: If a system does not factor, or `laplacian` is not
+                `n_input_vertices` square.
         """
+        if not laplacian:
+            laplacian = cover.laplacian()
         var systems = _systems(
             cover.geometry,
             t_coef,
             cover.vertex_parents,
             cover.n_input_vertices,
+            laplacian^,
         )
         self.t_coef = t_coef
         self.use_robust_laplacian = False
