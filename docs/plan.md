@@ -493,6 +493,17 @@ measure and where; the result and the decision go in AGENTS.md
     and lays all nodes out depth first: the same tree, 13 ms (1M points:
     307 to 94). Benchmark (load 2 to 3): neighbors 82 ms, tufted
     triangulation 740.
+  - *Rerun (2026-12-15, load 0.8 to 1.8; `pixi run bench-gc`, then with
+    `BENCH_THREADS=1`), ratios against geometry-central with Eigen.* One
+    thread: every stage at least even but the lumped mass matrix (0.69
+    on the 1M torus) and fast marching at 100K faces (0.94); the cloud's
+    neighbors 1.9x, normals 2.8x, transport 5.4x, tufted triangulation
+    1.9x (2,981 ms against 5,713), Laplacian 1.6x, heat solver and
+    distance 1.3x; the heat factorization 3.2x (1.6x CHOLMOD's). All 16
+    threads: the heat factorization 13.6x (3,666 ms; 6.7x CHOLMOD's),
+    neighbors 10x, normals 27x, transport 26x, tufted triangulation 6.9x
+    (865 ms). The cloud's Laplacian (650 ms) and heat solver and distance
+    (3.7 s) gain nothing from threads: they are now its slowest stages.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three
