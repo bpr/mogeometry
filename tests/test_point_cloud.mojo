@@ -1247,6 +1247,59 @@ def test_tufted_laplacian_of_soups() raises:
         _ = build_tufted_laplacian([[0, 2, 3]], pos)
 
 
+def test_cover_mass_from_dual_areas() raises:
+    """`TuftedCover.vertex_lumped_mass_matrix()`, summed from the cover's
+    dual areas, is `fold()` of the cover's lumped mass matrix bit for bit:
+    on a soup's cover, on that cover with a soup vertex no cover vertex
+    copies (no entry in either), and on a random cloud's cover."""
+    var faces: List[List[Int]] = [
+        [0, 1, 2],
+        [1, 0, 3],
+        [0, 1, 4],
+        [2, 0, 5],
+        [2, 6, 7],
+        [0, 1, 2],
+    ]
+    var pos: List[Vector3] = [
+        Vector3(0, 0, 0),
+        Vector3(1, 0, 0),
+        Vector3(0.5, 1, 0),
+        Vector3(0.5, -1, 0.1),
+        Vector3(0.5, 0.2, 1),
+        Vector3(-0.4, 0.8, -0.3),
+        Vector3(1, 2, 0),
+        Vector3(0, 2, 0.1),
+    ]
+    var cover = build_intrinsic_tufted_cover(faces, pos)
+    var mass = cover.vertex_lumped_mass_matrix()
+    cover.geometry.require[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
+    _assert_same_matrices(
+        mass, cover.fold(cover.geometry.vertex_lumped_mass_matrix())
+    )
+    assert_equal(mass.nnz(), 8)
+    # the builders cover every soup vertex; a cover made by hand need not
+    var wider = TuftedCover(
+        cover.geometry.copy(), cover.vertex_parents.copy(), 9
+    )
+    var wider_mass = wider.vertex_lumped_mass_matrix()
+    wider.geometry.require[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
+    _assert_same_matrices(
+        wider_mass, wider.fold(wider.geometry.vertex_lumped_mass_matrix())
+    )
+    assert_equal(wider_mass.nrows, 9)
+    assert_equal(wider_mass.nnz(), 8)
+    var geom = _random_cloud(3000, 5)
+    geom.require[PointQuantity.TUFTED_TRIANGULATION]()
+    ref cloud_cover = geom.tufted_cover()
+    var cloud_mass = cloud_cover.vertex_lumped_mass_matrix()
+    cloud_cover.geometry.require[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
+    _assert_same_matrices(
+        cloud_mass,
+        cloud_cover.fold(cloud_cover.geometry.vertex_lumped_mass_matrix()),
+    )
+    assert_true(len(cloud_cover.vertex_parents) > geom.cloud().n_points())
+
+
 def test_poisson_disk_samples_are_apart_and_maximal() raises:
     """No two samples nearer than `min_dist`; every vertex within twice
     of a sample (the sampling is maximal); avoided points kept away; the

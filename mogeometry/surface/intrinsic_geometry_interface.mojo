@@ -50,6 +50,7 @@ agree.
 """
 
 from std.math import acos, sqrt
+from std.memory import unsafe_memcpy
 
 from molina import CSRMatrix
 from molina.parallel import chunk_scratch, num_chunks, parallel_ranges
@@ -802,7 +803,7 @@ def _laplacian_from_edges(
 
 def compute_vertex_lumped_mass_matrix(
     mesh: ManifoldSurfaceMesh, vertex_dual_areas: VertexData[Float64]
-) raises -> CSRMatrix:
+) -> CSRMatrix:
     """Builds the diagonal matrix of the vertex dual areas, in the order
     of `vertex_indices()`.
 
@@ -812,14 +813,23 @@ def compute_vertex_lumped_mass_matrix(
 
     Returns:
         The lumped mass matrix.
-
-    Raises:
-        Error: If molina's `CSRMatrix.diag()` does (not in practice).
     """
-    var d = List[Float64](capacity=mesh.n_vertices())
-    for v in mesh.vertices():
-        d.append(vertex_dual_areas[v])
-    return CSRMatrix.diag(d)
+    # The diagonal written straight into the matrix's storage: on a
+    # compressed mesh the dense indices are the indices, so it is the
+    # dual areas' first `n_vertices()` values.
+    var n = mesh.n_vertices()
+    var d = List[Float64](unsafe_uninit_length=n)
+    var dp = d.unsafe_ptr()
+    if mesh.is_compressed():
+        unsafe_memcpy(
+            dest=dp, src=vertex_dual_areas.raw().unsafe_ptr(), count=n
+        )
+    else:
+        var k = 0
+        for v in mesh.vertices():
+            dp[unsafe_offset=k] = vertex_dual_areas[v]
+            k += 1
+    return CSRMatrix(diagonal=d^)
 
 
 def compute_vertex_galerkin_mass_matrix(
@@ -903,11 +913,6 @@ def compute_face_galerkin_mass_matrix(
     return CSRMatrix.from_coo(n, n, rows, rows, vals)
 
 
-def _diagonal(values: List[Float64]) raises -> CSRMatrix:
-    """Returns the diagonal matrix of `values`."""
-    return CSRMatrix.diag(values)
-
-
 def _inverses(values: List[Float64]) -> List[Float64]:
     """Returns one over each of `values`."""
     var out = List[Float64](capacity=len(values))
@@ -984,13 +989,16 @@ def compute_dec_operators(
             cols.append(edge_indices[e])
             vals.append(1.0 if he == mesh.halfedge(e) else -1.0)
     var d1 = CSRMatrix.from_coo(n_f, n_e, rows, cols, vals)
+    var h0_inv = _inverses(h0)
+    var h1_inv = _inverses(h1)
+    var h2_inv = _inverses(h2)
     return DECOperators(
-        _diagonal(h0),
-        _diagonal(_inverses(h0)),
-        _diagonal(h1),
-        _diagonal(_inverses(h1)),
-        _diagonal(h2),
-        _diagonal(_inverses(h2)),
+        CSRMatrix(diagonal=h0^),
+        CSRMatrix(diagonal=h0_inv^),
+        CSRMatrix(diagonal=h1^),
+        CSRMatrix(diagonal=h1_inv^),
+        CSRMatrix(diagonal=h2^),
+        CSRMatrix(diagonal=h2_inv^),
         d0^,
         d1^,
     )

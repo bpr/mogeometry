@@ -241,15 +241,54 @@ struct TuftedCover(Movable):
         """Returns the cover's lumped mass matrix folded onto the soup's
         vertices (not halved).
 
+        It is `fold()` of the cover's lumped mass matrix, built from the
+        cover's dual areas without that matrix: each soup vertex's are
+        summed in cover vertex order, as `fold()` sums them, so the two
+        agree bit for bit (a soup vertex in no triangle has no entry in
+        either).
+
         Returns:
             The diagonal mass matrix.
 
         Raises:
-            Error: If the mass matrix cannot be built.
+            Error: If the dual areas cannot be computed, or a vertex
+                parent is out of range.
         """
-        self.geometry.require[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
-        var out = self.fold(self.geometry.vertex_lumped_mass_matrix())
-        self.geometry.unrequire[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
+        self.geometry.require[Quantity.VERTEX_DUAL_AREAS]()
+        ref mesh = self.geometry.mesh()
+        ref dual = self.geometry.vertex_dual_areas()
+        if mesh.n_vertices() != len(self.vertex_parents):
+            raise Error(
+                "TuftedCover.vertex_lumped_mass_matrix: a parent is needed"
+                " for every vertex"
+            )
+        var n_in = self.n_input_vertices
+        # -0 + x is x, bit for bit, so each sum starts at its first term
+        var sums = List[Float64](length=n_in, fill=-0.0)
+        var covered = List[Bool](length=n_in, fill=False)
+        var n_covered = 0
+        for v in mesh.vertices():
+            var p = self.vertex_parents[v.index()]
+            if p < 0 or p >= n_in:
+                raise Error(
+                    "TuftedCover.vertex_lumped_mass_matrix: a vertex parent"
+                    " is out of range"
+                )
+            sums[p] += dual[v]
+            if not covered[p]:
+                covered[p] = True
+                n_covered += 1
+        self.geometry.unrequire[Quantity.VERTEX_DUAL_AREAS]()
+        if n_covered == n_in:
+            return CSRMatrix(diagonal=sums^)
+        var out = CSRMatrix(n_in, n_in)
+        out.indices = List[Int](capacity=n_covered)
+        out.data = List[Float64](capacity=n_covered)
+        for p in range(n_in):
+            if covered[p]:
+                out.indices.append(p)
+                out.data.append(sums[p])
+            out.indptr[p + 1] = len(out.indices)
         return out^
 
 

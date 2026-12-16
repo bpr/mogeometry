@@ -125,13 +125,16 @@ def _systems(
     parents: List[Int] = List[Int](),
     n_parents: Int = 0,
     var laplacian: Optional[CSRMatrix] = None,
+    var mass: Optional[CSRMatrix] = None,
 ) raises -> _Systems:
     """Factors the heat and Poisson systems of a geometry and copies its
     per-face data. With `parents` (a tufted cover's `vertex_parents`), the
-    mass matrix and the face data are folded onto the `n_parents` vertices
-    the cover's vertices copy, and the Laplacian is `laplacian` (the
-    cover's `laplacian()`, assembled on them from its edges), or, if
-    that is not given, the cotan Laplacian folded."""
+    face data are folded onto the `n_parents` vertices the cover's
+    vertices copy, the Laplacian is `laplacian` (the cover's
+    `laplacian()`, assembled on them from its edges), or, if that is not
+    given, the cotan Laplacian folded, and the mass matrix is `mass` (the
+    cover's `vertex_lumped_mass_matrix()`), or, if that is not given, the
+    lumped mass matrix folded."""
     comptime Q = Quantity
     ref mesh = geom.mesh()
 
@@ -142,26 +145,20 @@ def _systems(
     mean_edge_length /= Float64(mesh.n_edges())
     var short_time = t_coef * mean_edge_length * mean_edge_length
 
-    geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
     var folded = len(parents) > 0
     var n = n_parents if folded else mesh.n_vertices()
-    var m = _fold(geom.vertex_lumped_mass_matrix(), parents, n)
+    var m: CSRMatrix
+    if mass:
+        m = mass.take()
+        _check_square(m, n, "mass matrix")
+    else:
+        geom.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
+        m = _fold(geom.vertex_lumped_mass_matrix(), parents, n)
+        geom.unrequire[Q.VERTEX_LUMPED_MASS_MATRIX]()
     var l: CSRMatrix
     if laplacian:
         l = laplacian.take()
-        if l.shape()[0] != n or l.shape()[1] != n:
-            raise Error(
-                String(
-                    "HeatMethodDistanceSolver: expected a ",
-                    n,
-                    " x ",
-                    n,
-                    " Laplacian, found ",
-                    l.shape()[0],
-                    " x ",
-                    l.shape()[1],
-                )
-            )
+        _check_square(l, n, "Laplacian")
     else:
         geom.require[Q.COTAN_LAPLACIAN]()
         l = _fold(geom.cotan_laplacian(), parents, n)
@@ -202,11 +199,29 @@ def _systems(
             out.cotans.append(cotans[he])
 
     geom.unrequire[Q.EDGE_LENGTHS]()
-    geom.unrequire[Q.VERTEX_LUMPED_MASS_MATRIX]()
     geom.unrequire[Q.VERTEX_INDICES]()
     geom.unrequire[Q.HALFEDGE_VECTORS_IN_FACE]()
     geom.unrequire[Q.HALFEDGE_COTAN_WEIGHTS]()
     return out^
+
+
+def _check_square(a: CSRMatrix, n: Int, what: StaticString) raises:
+    """Raises unless `a` is `n x n`."""
+    if a.shape()[0] != n or a.shape()[1] != n:
+        raise Error(
+            String(
+                "HeatMethodDistanceSolver: expected a ",
+                n,
+                " x ",
+                n,
+                " ",
+                what,
+                ", found ",
+                a.shape()[0],
+                " x ",
+                a.shape()[1],
+            )
+        )
 
 
 def _fold(matrix: CSRMatrix, parents: List[Int], n: Int) raises -> CSRMatrix:
@@ -309,7 +324,8 @@ struct HeatMethodDistanceSolver(Movable):
     ) raises:
         """Builds and factors the heat and Poisson systems of a tufted
         cover, on the vertices it covers: the cover's mass matrix folded
-        onto them, its Laplacian assembled on them from its edges
+        onto them (`cover.vertex_lumped_mass_matrix()`, summed from its
+        dual areas), its Laplacian assembled on them from its edges
         (`cover.laplacian()`), and its faces' gradients and divergences
         read and written at the vertices their corners copy
         (geometry-central runs its solver on the cover itself, whose
@@ -330,12 +346,14 @@ struct HeatMethodDistanceSolver(Movable):
         """
         if not laplacian:
             laplacian = cover.laplacian()
+        var mass = cover.vertex_lumped_mass_matrix()
         var systems = _systems(
             cover.geometry,
             t_coef,
             cover.vertex_parents,
             cover.n_input_vertices,
             laplacian^,
+            mass^,
         )
         self.t_coef = t_coef
         self.use_robust_laplacian = False

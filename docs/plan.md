@@ -554,7 +554,7 @@ measure and where; the result and the decision go in AGENTS.md
     about 20 MB of new arrays against geometry-central's 16 (its indices
     are 32-bit): 12.5 ms in the harness. Raw loops and a diagonal
     constructor in molina that takes the values and skips the checks
-    would make it about 5 ms warm.
+    would make it about 5 ms warm (done, below).
   - *Done (2026-12-15): one AMD ordering for both heat method systems.*
     `_systems` orders `M + tL` and factors `L + 1e-6 I` under the same
     permutation. AMD of the second gave the same permutation on the
@@ -608,6 +608,21 @@ measure and where; the result and the decision go in AGENTS.md
     and distance 2,461 to 2,544 against 1,889 to 2,122; the torus's
     cotan weights 29 to 30 against 5 to 7, face areas 8.5 against 2 to
     3.
+  - *Done (2026-12-16): the lumped mass matrix from the dual areas.*
+    molina's `CSRMatrix(diagonal=values^)` takes the values and writes
+    the arrays directly (no copy, validation, or canonical-order pass;
+    `diag()` and `identity()` use it), and
+    `compute_vertex_lumped_mass_matrix` copies a compressed mesh's dual
+    areas into it in one `memcpy` (the DEC Hodge stars use it too). The
+    tufted cover's folded mass, `TuftedCover.vertex_lumped_mass_matrix()`,
+    is summed onto the soup's vertices from the cover's dual areas,
+    without the cover's matrix and `fold()`; the heat solver on a cover
+    takes it as it takes `laplacian()`. Same bits in both
+    (`test_cover_mass_from_dual_areas`). Harness, old and new
+    alternating in one process (load 5 to 8 from another build): the
+    1M torus's matrix from its dual areas 5.8 ms to 0.95 (a cold
+    `require`, with the dual areas and new pages, about 10); the
+    cloud's folded cover mass 23 ms to 4.8.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three
