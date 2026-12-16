@@ -534,8 +534,8 @@ measure and where; the result and the decision go in AGENTS.md
     without the cover's quantities 2,286 to 1,229. The order changes
     the cover itself (632,000 vertices instead of 700,000): gluing at
     non-manifold edges follows face order, in geometry-central too. Ways
-    to cut the stage, by size: one AMD for both systems (identical
-    factors; -480 ms); the folded Laplacian assembled from the cover's
+    to cut the stage, by size: one AMD for both systems (done, below);
+    the folded Laplacian assembled from the cover's
     edges onto the points (`TuftedCover.laplacian()`, the `LAPLACIAN`
     quantity's, last bits differ) instead of the cover's 700,000-row
     Laplacian and `_fold` (-300 to -400); the per-face kernels in
@@ -555,6 +555,17 @@ measure and where; the result and the decision go in AGENTS.md
     are 32-bit): 12.5 ms in the harness. Raw loops and a diagonal
     constructor in molina that takes the values and skips the checks
     would make it about 5 ms warm.
+  - *Done (2026-12-15): one AMD ordering for both heat method systems.*
+    `_systems` orders `M + tL` and factors `L + 1e-6 I` under the same
+    permutation. AMD of the second gave the same permutation on the
+    random and the Morton cloud and on the 1M torus, so the factors and
+    distances are unchanged bit for bit. Harness, random cloud: the
+    solver's first query 2,286 to 1,804 ms (Morton: 1,229 to 1,010).
+    `bench-gc`'s binary, old and new alternating three times on a
+    machine loaded to 4 to 9 by another build: the 1M torus's heat
+    factor 4,398 to 4,983 ms old against 3,503 to 3,933 new; the cloud's
+    stage within the load's noise (3,474 to 3,622 against 3,121 to
+    3,815).
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

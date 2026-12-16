@@ -13,7 +13,8 @@ the sources for a short time `t` has a gradient pointing away from them;
 normalizing it gives the gradient of the distance, which a Poisson solve
 integrates. `HeatMethodDistanceSolver` factors the two systems once
 (the heat operator `M + t L` and the shifted Laplacian `L + 1e-6 I`,
-with molina's `SparseCholesky`), so each distance costs two triangular
+with molina's `SparseCholesky`, both under one AMD ordering, since
+their patterns are the same), so each distance costs two triangular
 solves and a pass over the faces; `heat_method_distance()` is a one-off.
 
 The time is `t_coef` times the mean edge length squared; larger values
@@ -51,7 +52,13 @@ var d4 = heat_method_distance(geom, v)  # one-off
 
 from std.math import sqrt
 
-from molina import CSRMatrix, RealArray, SparseCholesky, real_vector
+from molina import (
+    CSRMatrix,
+    RealArray,
+    SparseCholesky,
+    amd_ordering,
+    real_vector,
+)
 
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
@@ -135,10 +142,16 @@ def _systems(
     var n = n_parents if folded else mesh.n_vertices()
     var m = _fold(geom.vertex_lumped_mass_matrix(), parents, n)
     var l = _fold(geom.cotan_laplacian(), parents, n)
-    var heat = SparseCholesky(m + l * short_time)
+    var heat_matrix = m + l * short_time
+    # The two systems have the same pattern (the mass is diagonal and the
+    # Laplacian's diagonal is stored), and AMD reads only the pattern and
+    # which diagonal entries are zero, so one ordering serves both: the
+    # same permutation AMD would give the second, at half the cost.
+    var perm = amd_ordering(heat_matrix)
+    var heat = SparseCholesky(heat_matrix, perm=perm.copy())
     # L is only semidefinite; the shift makes it definite (geometry-central
     # does the same for Eigen's Cholesky)
-    var poisson = SparseCholesky(l + CSRMatrix.identity(n) * 1e-6)
+    var poisson = SparseCholesky(l + CSRMatrix.identity(n) * 1e-6, perm=perm^)
 
     # each face's tails, halfedge vectors, and cotan weights, in the order
     # of its halfedges, for the divergence
