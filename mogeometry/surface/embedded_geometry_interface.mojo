@@ -18,7 +18,9 @@ areas, corner angles, and cotan weights from the positions directly, not
 from edge lengths, so its values differ from an `EdgeLengthGeometry`'s
 in the last bits. Face areas, centroids, normals, corner angles, and the
 vertex tangent bases work on polygons; the face tangent bases and the
-cotan weights need triangles.
+cotan weights need triangles. Face areas and cotan weights run in
+parallel (molina's `parallel_ranges`), element by element, with the
+serial loops' results bit for bit.
 
 The polygon operators work on any polygons: Bunge, Herholz, Kazhdan, and
 Botsch, "Polygon Laplacian Made Simple" (Eurographics 2020), whose code
@@ -63,6 +65,7 @@ from molina import (
     real_array,
     real_vector,
 )
+from molina.parallel import num_chunks, parallel_ranges
 
 from mogeometry.surface.base_geometry_interface import (
     Quantity,
@@ -75,6 +78,7 @@ from mogeometry.surface.extrinsic_geometry_interface import (
 )
 from mogeometry.surface.halfedge_element_types import (
     CornerData,
+    Edge,
     EdgeData,
     Face,
     FaceData,
@@ -85,6 +89,12 @@ from mogeometry.surface.halfedge_element_types import (
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.utilities.linear_algebra_utilities import ComplexTriplets
+from mogeometry.utilities.parallel_utilities import (
+    any_true,
+    imm_ptr,
+    imm_ptr_to,
+    mut_ptr,
+)
 from mogeometry.utilities.utilities import clamp
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import TangentBasis, Vector3
@@ -348,15 +358,27 @@ def compute_face_areas_from_positions(
     Returns:
         The area of each face.
     """
-    var areas = FaceData[Float64](mesh, 0.0)
-    for f in mesh.faces():
-        var n = Vector3.zero()
-        for he in mesh.adjacent_halfedges(f):
-            var p_a = positions[mesh.vertex(he)]
-            var p_b = positions[mesh.vertex(mesh.next(he))]
-            n += p_a.cross(p_b)
-        areas[f] = 0.5 * n.norm()
-    return areas^
+    var n = mesh.face_index_size()
+    var n_slots = mesh.n_faces_capacity()
+    var areas = List[Float64](unsafe_uninit_length=n_slots)
+    var mp = imm_ptr_to(mesh)
+    var pp = imm_ptr(positions.raw())
+    var ap = mut_ptr(areas)
+
+    def faces(chunk: Int, lo: Int, hi: Int) {mp, pp, ap, n}:
+        for i in range(lo, hi):
+            ap[unsafe_offset=i] = 0.0
+            if i >= n or mp[].is_dead(Face(i)):
+                continue
+            var nrm = Vector3.zero()
+            for he in mp[].adjacent_halfedges(Face(i)):
+                var p_a = pp[unsafe_offset=mp[].vertex(he).index()]
+                var p_b = pp[unsafe_offset=mp[].vertex(mp[].next(he)).index()]
+                nrm += p_a.cross(p_b)
+            ap[unsafe_offset=i] = 0.5 * nrm.norm()
+
+    parallel_ranges(n_slots, _PARALLEL_ELEMENTS, faces)
+    return FaceData[Float64](mesh, _filled=areas^, default=0.0)
 
 
 def compute_corner_angles_from_positions(
@@ -384,24 +406,39 @@ def compute_corner_angles_from_positions(
     return angles^
 
 
+comptime _PARALLEL_ELEMENTS = 16_384
+"""The per-element loops (faces, halfedges, edges) run in parallel from
+this many elements (a few hundred microseconds serially)."""
+
+
 @always_inline
 def _halfedge_cotan_from_positions(
-    mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3], h: Halfedge
-) raises -> Float64:
+    mesh: ManifoldSurfaceMesh,
+    positions: Pointer[Vector3, ImmUntrackedOrigin],
+    h: Halfedge,
+    mut triangle: Bool,
+) -> Float64:
     """Returns half the cotangent of the angle opposite interior halfedge
-    `h`, from the positions."""
+    `h`, from the positions (indexed by vertex index); clears `triangle`
+    if `h`'s face is not a triangle."""
     var he = h
-    var p_b = positions[mesh.vertex(he)]
+    var p_b = positions[unsafe_offset=mesh.vertex(he).index()]
     he = mesh.next(he)
-    var p_c = positions[mesh.vertex(he)]
+    var p_c = positions[unsafe_offset=mesh.vertex(he).index()]
     he = mesh.next(he)
-    var p_a = positions[mesh.vertex(he)]
+    var p_a = positions[unsafe_offset=mesh.vertex(he).index()]
     if mesh.next(he) != h:
-        raise Error("cotan weights: faces must be triangular")
+        triangle = False
     var vec_r = p_b - p_a
     var vec_l = p_c - p_a
     var cot = vec_r.dot(vec_l) / vec_r.cross(vec_l).norm()
     return cot / 2
+
+
+def _not_triangular() -> Error:
+    """Returns the cotan weights' error for a face that is not a
+    triangle."""
+    return Error("cotan weights: faces must be triangular")
 
 
 def compute_halfedge_cotan_weights_from_positions(
@@ -420,10 +457,33 @@ def compute_halfedge_cotan_weights_from_positions(
     Raises:
         Error: If a face is not a triangle.
     """
-    var w = HalfedgeData[Float64](mesh, 0.0)
-    for h in mesh.interior_halfedges():
-        w[h] = _halfedge_cotan_from_positions(mesh, positions, h)
-    return w^
+    var n = mesh.halfedge_index_size()
+    var n_slots = mesh.n_halfedges_capacity()
+    var w = List[Float64](unsafe_uninit_length=n_slots)
+    var not_triangles = List[Bool](
+        length=num_chunks(n_slots, _PARALLEL_ELEMENTS), fill=False
+    )
+    var mp = imm_ptr_to(mesh)
+    var pp = imm_ptr(positions.raw())
+    var wp = mut_ptr(w)
+    var bad = mut_ptr(not_triangles)
+
+    def halfedges(chunk: Int, lo: Int, hi: Int) {mp, pp, wp, bad, n}:
+        var triangle = True
+        for i in range(lo, hi):
+            var h = Halfedge(i)
+            if i >= n or mp[].is_dead(h) or not mp[].is_interior(h):
+                wp[unsafe_offset=i] = 0.0
+                continue
+            wp[unsafe_offset=i] = _halfedge_cotan_from_positions(
+                mp[], pp, h, triangle
+            )
+        bad[unsafe_offset=chunk] = not triangle
+
+    parallel_ranges(n_slots, _PARALLEL_ELEMENTS, halfedges)
+    if any_true(not_triangles):
+        raise _not_triangular()
+    return HalfedgeData[Float64](mesh, _filled=w^, default=0.0)
 
 
 def compute_edge_cotan_weights_from_positions(
@@ -442,13 +502,31 @@ def compute_edge_cotan_weights_from_positions(
     Raises:
         Error: If a face is not a triangle.
     """
-    var w = EdgeData[Float64](mesh, 0.0)
-    for e in mesh.edges():
-        var s = 0.0
-        for h in mesh.adjacent_interior_halfedges(e):
-            s += _halfedge_cotan_from_positions(mesh, positions, h)
-        w[e] = s
-    return w^
+    var n = mesh.edge_index_size()
+    var n_slots = mesh.n_edges_capacity()
+    var w = List[Float64](unsafe_uninit_length=n_slots)
+    var not_triangles = List[Bool](
+        length=num_chunks(n_slots, _PARALLEL_ELEMENTS), fill=False
+    )
+    var mp = imm_ptr_to(mesh)
+    var pp = imm_ptr(positions.raw())
+    var wp = mut_ptr(w)
+    var bad = mut_ptr(not_triangles)
+
+    def edges(chunk: Int, lo: Int, hi: Int) {mp, pp, wp, bad, n}:
+        var triangle = True
+        for i in range(lo, hi):
+            var s = 0.0
+            if i < n and not mp[].is_dead(Edge(i)):
+                for h in mp[].adjacent_interior_halfedges(Edge(i)):
+                    s += _halfedge_cotan_from_positions(mp[], pp, h, triangle)
+            wp[unsafe_offset=i] = s
+        bad[unsafe_offset=chunk] = not triangle
+
+    parallel_ranges(n_slots, _PARALLEL_ELEMENTS, edges)
+    if any_true(not_triangles):
+        raise _not_triangular()
+    return EdgeData[Float64](mesh, _filled=w^, default=0.0)
 
 
 # ===----------------------------------------------------------------------=== #

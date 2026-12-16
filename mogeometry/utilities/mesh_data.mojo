@@ -161,6 +161,31 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
 
     def __init__(
         out self,
+        mesh: Some[ElementMesh],
+        *,
+        var _filled: List[Self.ValueType],
+        default: Self.ValueType,
+    ):
+        """Creates a container holding `_filled`, which has one value per
+        element index (checked in debug builds), without raising: for
+        values a loop has just written.
+
+        Args:
+            mesh: The mesh whose elements the values belong to.
+            _filled: The values, by element index.
+            default: The value given to elements added later.
+        """
+        debug_assert(
+            len(_filled) == mesh.element_capacity(Self.ElementType.KIND),
+            "MeshData: expected one value per element index",
+        )
+        self._data = _filled^
+        self._default = Self.ValueType(copy=default)
+        self._tag = mesh.mesh_tag()
+        self._generation = mesh.mesh_generation()
+
+    def __init__(
+        out self,
         *,
         var _values: List[Self.ValueType],
         _like: Self,

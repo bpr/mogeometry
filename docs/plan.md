@@ -541,7 +541,7 @@ measure and where; the result and the decision go in AGENTS.md
     Laplacian and `_fold` (done, below); the per-face kernels in
     parallel (face areas, halfedge cotan weights and vectors: each face
     writes its own; edge cotan weights per edge and dual areas per
-    vertex, or by chunks); a spatial order for clouds, like the meshes'
+    vertex, or by chunks; done, below); a spatial order for clouds, like the meshes'
     `ElementOrder.SPATIAL`, left to the caller since point indices are
     visible.
   - *Lumped mass matrix on the 1M torus (2026-12-15).* 11.5 ms against
@@ -583,6 +583,31 @@ measure and where; the result and the decision go in AGENTS.md
     alternating eight times under load 8 to 11 from another build: the
     heat solver and distance stage 3,150 to 4,173 ms (median about
     3,710) against 2,473 to 3,419 (median about 2,530).
+  - *Done (2026-12-16): the per-element geometry kernels in parallel.*
+    Face areas, vertex dual areas, halfedge and edge cotan weights, and
+    halfedge vectors in faces (and the embedded geometry's face areas
+    and cotan weights from positions) run on `parallel_ranges`, each
+    chunk writing its own slots of an uninitialized container, dead and
+    unused ones included (the serial fill of a 96 MB container was most
+    of the halfedge vectors' time). Each element's value is computed
+    from its own neighborhood: edge cotan weights edge by edge (as
+    geometry-central's loop), halfedge cotan weights halfedge by
+    halfedge, and dual areas vertex by vertex with the faces around a
+    vertex sorted, so they add in geometry-central's face order. The
+    results are the serial loops' bit for bit
+    (`test_parallel_kernels_match_serial` replays the face loops on a
+    mutated, uncompressed grid; dropping the sort fails it). Idle
+    machine, 16 threads, best of five (ms), serial against parallel: the
+    cloud's 2.4M-face cover, face areas 110 to 17, dual areas 254 to 58,
+    halfedge cotan weights 255 to 48, edge cotan weights 243 to 45,
+    halfedge vectors 263 to 48; the 1M-face torus, 8.1 to 1.2, 5.8 to
+    2.3, 11.4 to 3.2, 15.2 to 3.4, 26 to 7.3, and from positions face
+    areas 9.1 to 1.8, halfedge cotan weights 29 to 3.9, edge cotan
+    weights 25 to 3.3. `bench-gc`'s binary, three runs each, idle: the
+    cloud's Laplacian 529 to 565 ms against 263 to 308, its heat solver
+    and distance 2,461 to 2,544 against 1,889 to 2,122; the torus's
+    cotan weights 29 to 30 against 5 to 7, face areas 8.5 against 2 to
+    3.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

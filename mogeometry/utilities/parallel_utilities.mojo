@@ -3,8 +3,9 @@
 # Not in geometry-central (which is serial).
 # ===----------------------------------------------------------------------=== #
 """Helpers for the parallel loops (`molina.parallel.parallel_ranges`):
-list storage as untracked pointers, which the loops' bodies capture, and
-the exclusive scan that turns per-chunk counts into offsets.
+list storage and values as untracked pointers, which the loops' bodies
+capture, per-chunk flags, and the exclusive scan that turns per-chunk
+counts into offsets.
 
 A loop that compacts or numbers elements in order runs twice over the
 same chunks (`parallel_ranges` splits `n` the same way each time): the
@@ -62,6 +63,40 @@ def mut_ptr[
         A pointer to its first element.
     """
     return list.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+
+
+@always_inline
+def imm_ptr_to[T: AnyType](value: T) -> Pointer[T, ImmUntrackedOrigin]:
+    """Returns a pointer to a value (a mesh, a container), for parallel
+    loops to read.
+
+    Parameters:
+        T: The value's type.
+
+    Args:
+        value: The value; it must outlive the loops and not change during
+            them.
+
+    Returns:
+        A pointer to it.
+    """
+    return Pointer(to=value).unsafe_origin_cast[ImmUntrackedOrigin]()
+
+
+def any_true(flags: List[Bool]) -> Bool:
+    """Returns whether any flag is set (the per-chunk flags of a loop
+    whose body found a problem it cannot raise).
+
+    Args:
+        flags: The flags.
+
+    Returns:
+        True if one is.
+    """
+    for f in flags:
+        if f:
+            return True
+    return False
 
 
 def exclusive_scan(mut counts: List[Int]) -> Int:

@@ -438,6 +438,12 @@ Record each decision here, with its reason, when it is made.
     positions, as geometry-central's overrides do).
   - Every quantity is also a public function of its dependencies
     (`compute_face_areas(mesh, edge_lengths)`), usable without a cache.
+  - The per-element kernels (face areas, dual areas, cotan weights,
+    halfedge vectors in faces) run on molina's `parallel_ranges`, each
+    element computed from its own neighborhood, with the serial loops'
+    bits: dual areas add a vertex's faces in increasing order, as
+    geometry-central's face loop does (on the cloud's 2.4M-face cover,
+    4 to 6 times faster; `docs/plan.md`, Performance experiments).
   - The interfaces are traits (`BaseGeometry` > `IntrinsicGeometry` >
     `ExtrinsicGeometry` > `EmbeddedGeometry`) whose default methods hold
     the accessors and the cache logic; a realization implements

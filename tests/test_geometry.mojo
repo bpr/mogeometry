@@ -8,7 +8,7 @@
 # and sphere_small.ply are not ours to copy) and cover the cache itself.
 
 from std.collections import Dict, Optional
-from std.math import isnan, sqrt
+from std.math import cos, isnan, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -33,6 +33,7 @@ from mogeometry import (
     IntrinsicGeometry,
     ManifoldSurfaceMesh,
     Quantity,
+    RandomGenerator,
     TangentBasis,
     Vector2,
     Vector3,
@@ -40,6 +41,15 @@ from mogeometry import (
     VertexData,
     VertexPositionGeometry,
     complex_to_real,
+    compute_edge_cotan_weights,
+    compute_edge_cotan_weights_from_positions,
+    compute_edge_lengths_from_positions,
+    compute_face_areas,
+    compute_face_areas_from_positions,
+    compute_halfedge_cotan_weights,
+    compute_halfedge_cotan_weights_from_positions,
+    compute_halfedge_vectors_in_face,
+    compute_vertex_dual_areas,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
     real_to_complex,
@@ -2231,6 +2241,236 @@ def test_generic_over_geometries() raises:
         EdgeData[Float64](copy=geom.edge_lengths()),
     )
     assert_true(_near(_total_dual_area(geom), _total_dual_area(lengths), 1e-9))
+
+
+# ===----------------------------------------------------------------------=== #
+# The parallel kernels against serial loops
+# ===----------------------------------------------------------------------=== #
+
+
+def _mutated_wavy_grid(n: Int) raises -> VertexPositionGeometry:
+    """Builds a jittered wavy `n x n` grid of triangles (diagonals both
+    ways), then splits, flips, and collapses edges without compressing,
+    so it has a boundary, dead elements, and elements past the
+    originals."""
+    var rng = RandomGenerator(7)
+    var faces = List[List[Int]]()
+    var ps = List[Vector3]()
+    for i in range(n):
+        for j in range(n):
+            var x = Float64(i) + rng.uniform_real(-0.2, 0.2)
+            var y = Float64(j) + rng.uniform_real(-0.2, 0.2)
+            ps.append(Vector3(x, y, 0.5 * sin(x / 7.0) * cos(y / 5.0)))
+    for i in range(n - 1):
+        for j in range(n - 1):
+            var a = i * n + j
+            if (i + j) % 2 == 0:
+                faces.append([a, a + n, a + n + 1])
+                faces.append([a, a + n + 1, a + 1])
+            else:
+                faces.append([a, a + n, a + 1])
+                faces.append([a + 1, a + n, a + n + 1])
+    var geom = make_manifold_surface_mesh_and_geometry(faces, ps)
+    var n_e = geom.mesh().n_edges()
+    for k in range(0, n_e, 29):
+        var e = geom.mesh().edge(k)
+        if geom.mesh().is_dead(e):
+            continue
+        if k % 3 == 0:
+            var h = geom.mesh().halfedge(e)
+            var a = geom.vertex_positions()[geom.mesh().tail_vertex(h)]
+            var b = geom.vertex_positions()[geom.mesh().tip_vertex(h)]
+            var he = geom.mesh_mut().split_edge_triangular(e)
+            geom.vertex_positions_mut()[geom.mesh().vertex(he)] = 0.5 * (a + b)
+        elif k % 3 == 1:
+            _ = geom.mesh_mut().flip(e)
+        else:
+            _ = geom.mesh_mut().collapse_edge_triangular(e)
+    geom.mesh().validate_connectivity()
+    geom.refresh()
+    return geom^
+
+
+def _same_bits(got: List[Float64], want: List[Float64], what: String) raises:
+    assert_equal(len(got), len(want), what)
+    for i in range(len(got)):
+        if bitcast[DType.uint64](got[i]) != bitcast[DType.uint64](want[i]):
+            raise Error(
+                String(what, ": entry ", i, ": ", got[i], " != ", want[i])
+            )
+
+
+def _same_bits(got: List[Vector2], want: List[Vector2], what: String) raises:
+    assert_equal(len(got), len(want), what)
+    for i in range(len(got)):
+        var g = got[i]
+        var w = want[i]
+        if bitcast[DType.uint64](g.x) != bitcast[DType.uint64](w.x) or bitcast[
+            DType.uint64
+        ](g.y) != bitcast[DType.uint64](w.y):
+            raise Error(String(what, ": entry ", i))
+
+
+def test_parallel_kernels_match_serial() raises:
+    """The per-element kernels, which run in parallel (vertex by vertex
+    and edge by edge where geometry-central's loops go face by face),
+    give geometry-central's serial loops' results bit for bit, on a mesh
+    above their serial threshold with a boundary and dead elements."""
+    var geom = _mutated_wavy_grid(140)
+    ref mesh = geom.mesh()
+    assert_false(mesh.is_compressed())
+    assert_true(mesh.n_faces() > 32_768)
+    ref pos = geom.vertex_positions()
+    var lengths = compute_edge_lengths_from_positions(mesh, pos)
+
+    # geometry-central's loops
+    var want_areas = List[Float64](length=mesh.n_faces_capacity(), fill=0.0)
+    for f in mesh.faces():
+        var h = mesh.halfedge(f)
+        var a = lengths[mesh.edge(h)]
+        var b = lengths[mesh.edge(mesh.next(h))]
+        var c = lengths[mesh.edge(mesh.next(mesh.next(h)))]
+        var s = (a + b + c) / 2.0
+        want_areas[f.index()] = sqrt(max(0.0, s * (s - a) * (s - b) * (s - c)))
+    var got_areas = compute_face_areas(mesh, lengths)
+    _same_bits(got_areas.raw(), want_areas, "face areas")
+
+    var want_dual = List[Float64](length=mesh.n_vertices_capacity(), fill=0.0)
+    for f in mesh.faces():
+        for v in mesh.adjacent_vertices(f):
+            want_dual[v.index()] += got_areas[f] / 3.0
+    _same_bits(
+        compute_vertex_dual_areas(mesh, got_areas).raw(), want_dual, "dual"
+    )
+
+    var want_hw = List[Float64](length=mesh.n_halfedges_capacity(), fill=0.0)
+    var want_vecs = List[Vector2](
+        length=mesh.n_halfedges_capacity(), fill=Vector2.zero()
+    )
+    for f in mesh.faces():
+        var h0 = mesh.halfedge(f)
+        var h1 = mesh.next(h0)
+        var h2 = mesh.next(h1)
+        var l0 = lengths[mesh.edge(h0)]
+        var l1 = lengths[mesh.edge(h1)]
+        var l2 = lengths[mesh.edge(h2)]
+        var area = got_areas[f]
+        want_hw[h0.index()] = _cot_half(l0, l1, l2, area)
+        want_hw[h1.index()] = _cot_half(l1, l2, l0, area)
+        want_hw[h2.index()] = _cot_half(l2, l0, l1, area)
+        var p_b = Vector2(l0, 0.0)
+        var p_c = Vector2(
+            (l0 * l0 - l1 * l1 + l2 * l2) / (2.0 * l0), 2.0 * area / l0
+        )
+        want_vecs[h0.index()] = p_b
+        want_vecs[h1.index()] = p_c - p_b
+        want_vecs[h2.index()] = -p_c
+    for h in mesh.exterior_halfedges():
+        want_vecs[h.index()] = Vector2.undefined()
+    _same_bits(
+        compute_halfedge_cotan_weights(mesh, lengths, got_areas).raw(),
+        want_hw,
+        "halfedge cotan weights",
+    )
+    _same_bits(
+        compute_halfedge_vectors_in_face(mesh, lengths, got_areas).raw(),
+        want_vecs,
+        "halfedge vectors in face",
+    )
+
+    var want_ew = List[Float64](length=mesh.n_edges_capacity(), fill=0.0)
+    for e in mesh.edges():
+        var s = 0.0
+        for h in mesh.adjacent_interior_halfedges(e):
+            s += want_hw[h.index()]
+        want_ew[e.index()] = s
+    _same_bits(
+        compute_edge_cotan_weights(mesh, lengths, got_areas).raw(),
+        want_ew,
+        "edge cotan weights",
+    )
+
+    # from positions
+    var want_pa = List[Float64](length=mesh.n_faces_capacity(), fill=0.0)
+    for f in mesh.faces():
+        var nrm = Vector3.zero()
+        for h in mesh.adjacent_halfedges(f):
+            nrm += pos[mesh.vertex(h)].cross(pos[mesh.vertex(mesh.next(h))])
+        want_pa[f.index()] = 0.5 * nrm.norm()
+    _same_bits(
+        compute_face_areas_from_positions(mesh, pos).raw(),
+        want_pa,
+        "face areas from positions",
+    )
+    var want_phw = List[Float64](length=mesh.n_halfedges_capacity(), fill=0.0)
+    for h in mesh.interior_halfedges():
+        var p_b = pos[mesh.vertex(h)]
+        var p_c = pos[mesh.vertex(mesh.next(h))]
+        var p_a = pos[mesh.vertex(mesh.next(mesh.next(h)))]
+        var vec_r = p_b - p_a
+        var vec_l = p_c - p_a
+        want_phw[h.index()] = vec_r.dot(vec_l) / vec_r.cross(vec_l).norm() / 2
+    _same_bits(
+        compute_halfedge_cotan_weights_from_positions(mesh, pos).raw(),
+        want_phw,
+        "halfedge cotan weights from positions",
+    )
+    var want_pew = List[Float64](length=mesh.n_edges_capacity(), fill=0.0)
+    for e in mesh.edges():
+        var s = 0.0
+        for h in mesh.adjacent_interior_halfedges(e):
+            s += want_phw[h.index()]
+        want_pew[e.index()] = s
+    _same_bits(
+        compute_edge_cotan_weights_from_positions(mesh, pos).raw(),
+        want_pew,
+        "edge cotan weights from positions",
+    )
+
+
+@no_inline
+def _cot_half(
+    l_ij: Float64, l_jk: Float64, l_ki: Float64, area: Float64
+) -> Float64:
+    """The kernels' half cotangent, not inlined as theirs is."""
+    var cot = (-l_ij * l_ij + l_jk * l_jk + l_ki * l_ki) / (4.0 * area)
+    return cot / 2
+
+
+def test_parallel_kernels_reject_polygons() raises:
+    """A quad in a mesh above the kernels' serial threshold is refused by
+    each kernel that needs triangles."""
+    var faces = List[List[Int]]()
+    var ps = List[Vector3]()
+    var n = 140
+    for i in range(n):
+        for j in range(n):
+            ps.append(Vector3(Float64(i), Float64(j), 0.0))
+    for i in range(n - 1):
+        for j in range(n - 1):
+            var a = i * n + j
+            if i == n // 2 and j == n // 2:
+                faces.append([a, a + n, a + n + 1, a + 1])
+            else:
+                faces.append([a, a + n, a + n + 1])
+                faces.append([a, a + n + 1, a + 1])
+    var geom = make_manifold_surface_mesh_and_geometry(faces, ps)
+    ref mesh = geom.mesh()
+    ref pos = geom.vertex_positions()
+    var lengths = compute_edge_lengths_from_positions(mesh, pos)
+    var areas = compute_face_areas_from_positions(mesh, pos)
+    with assert_raises(contains="faces must be triangular"):
+        _ = compute_face_areas(mesh, lengths)
+    with assert_raises(contains="faces must be triangular"):
+        _ = compute_halfedge_cotan_weights(mesh, lengths, areas)
+    with assert_raises(contains="faces must be triangular"):
+        _ = compute_edge_cotan_weights(mesh, lengths, areas)
+    with assert_raises(contains="faces must be triangular"):
+        _ = compute_halfedge_vectors_in_face(mesh, lengths, areas)
+    with assert_raises(contains="faces must be triangular"):
+        _ = compute_halfedge_cotan_weights_from_positions(mesh, pos)
+    with assert_raises(contains="faces must be triangular"):
+        _ = compute_edge_cotan_weights_from_positions(mesh, pos)
 
 
 def main() raises:
