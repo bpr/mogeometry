@@ -639,6 +639,23 @@ measure and where; the result and the decision go in AGENTS.md
     distances moved by 0.16% of the largest (0.6% on a 3,000-point
     cube, `test_spatial_point_order`). `bench-gc` keeps the input
     order, which geometry-central's side shares.
+  - *Rerun (2026-12-16, idle, load 0.7 to 1.5; `BENCH_THREADS=1 pixi
+    run bench-gc`, then one thread), ratios against geometry-central with
+    Eigen.* 16 threads: the cloud's heat solver and distance 1,813 ms
+    (2.7x; 3.7 s on 2026-12-15), its Laplacian 291 (3.1x; 650), the
+    tufted triangulation 705 (8.0x), neighbors 13.8x, normals 33x,
+    transport 34x; the 1M torus's face areas 5.7x, cotan weights 5.8x,
+    lumped mass matrix 1.43x (5.7 ms against 8.1, a cold `require`),
+    heat factorization 14.4x (7.1x CHOLMOD's). One thread: the cloud's
+    heat solver and distance 1.6x (2,988 ms), Laplacian 1.4x, tufted
+    triangulation 1.9x, tangent coordinates 1.2x (78 ms; but 0.79
+    against the SuiteSparse binary, at 62 ms against Eigen's 95 for a
+    stage with no solve, unexplained); below even, the 1M torus's cotan weights 0.82 (31 ms
+    against 25; 29 to 30 before the kernels went parallel, so not a
+    regression) and lumped mass matrix 0.55 (14.6 ms against 8.0;
+    11.5 on 2026-12-15: the dual areas, vertex by vertex with each
+    vertex's faces sorted, cost more serially than the face loop), and
+    fast marching at 100K faces 0.95.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three
