@@ -176,6 +176,15 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`
   accept it (the `*-release` tasks pass it via `MOJO_FLAGS`); `mojo
   precompile` does not, so it applies only to code compiled from source.
+- Modular's official agent skills
+  ([modular/skills](https://github.com/modular/skills)) are cloned at
+  `~/src/mojo/repos/skills` and linked into `~/.claude/skills/`;
+  elsewhere, install them with `npx skills add modular/skills`.
+  `mojo-syntax` corrects outdated Mojo: read it before writing Mojo here.
+  This repository's own skills, `.claude/skills/mojo-code-style` and
+  `.claude/skills/mojo-docstring-style`, apply Modular's stdlib code and
+  docstring style guides with this project's exceptions; other agents can
+  read their `SKILL.md` files directly.
 
 ### Known toolchain bugs
 
@@ -621,7 +630,10 @@ Record each decision here, with its reason, when it is made.
   for a type parameter inferred once, descriptive parameter names
   otherwise; copies through the copy initializer
   (`List[Int](copy=values)`); banner sections in large structs;
-  benchmarks named `bench_*.mojo`.
+  benchmarks named `bench_*.mojo`. The skills in
+  `.claude/skills/mojo-code-style` and
+  `.claude/skills/mojo-docstring-style` hold the current guides and
+  list where this project departs from them.
 - Use American spelling everywhere (code, comments, doc strings, docs,
   commit messages): "-ize", not "-ise" (`normalize`, `initialize`).
 - Return a small struct with named fields rather than a tuple, and an

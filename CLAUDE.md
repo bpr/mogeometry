@@ -10,6 +10,12 @@ AGENTS.md.
 
 ## Workflow
 
+- Load the `mojo-syntax` skill before writing or reviewing Mojo, together
+  with this repository's `mojo-code-style` skill, and
+  `mojo-docstring-style` for doc strings. The Modular skills are installed
+  from `~/src/mojo/repos/skills` by symlinks in `~/.claude/skills/`; `git
+  pull` there to update them. The style skills live in `.claude/skills/`
+  and say how to refresh their copies of the guides.
 - Run single test files while iterating; run `pixi run test` before
   calling a change done.
 - Port a geometry-central file with its tests: the GoogleTest cases
@@ -25,10 +31,12 @@ AGENTS.md.
 
 ## Where to look
 
-| Question                                   | Where                                   |
-| ------------------------------------------ | --------------------------------------- |
-| Commands, architecture, conventions, traps | AGENTS.md                               |
-| What to port next, open design questions   | `docs/plan.md`                          |
-| Code and doc string style                  | `docs/writing-docs.md`                  |
-| The original C++                           | geometry-central, commit in `NOTICE`    |
-| Sparse matrices and solvers                | `../molina/AGENTS.md`, Architecture     |
+| Question                                   | Where                                                |
+| ------------------------------------------ | ---------------------------------------------------- |
+| Commands, architecture, conventions, traps | AGENTS.md                                            |
+| Current Mojo syntax and idioms             | `mojo-syntax` skill                                  |
+| Code style                                 | `mojo-code-style` skill, `docs/writing-docs.md`      |
+| Doc string style                           | `mojo-docstring-style` skill, `docs/writing-docs.md` |
+| What to port next, open design questions   | `docs/plan.md`                                       |
+| The original C++                           | geometry-central, commit in `NOTICE`                 |
+| Sparse matrices and solvers                | `../molina/AGENTS.md`, Architecture                  |
