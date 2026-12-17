@@ -27,6 +27,7 @@ from mogeometry.pointcloud.point_cloud import (
     PointData,
     PointLists,
     PointRange,
+    reorder_points,
 )
 from mogeometry.pointcloud.point_position_geometry import (
     OrientedTransport,

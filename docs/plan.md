@@ -543,7 +543,7 @@ measure and where; the result and the decision go in AGENTS.md
     writes its own; edge cotan weights per edge and dual areas per
     vertex, or by chunks; done, below); a spatial order for clouds, like the meshes'
     `ElementOrder.SPATIAL`, left to the caller since point indices are
-    visible.
+    visible (done, below).
   - *Lumped mass matrix on the 1M torus (2026-12-15).* 11.5 ms against
     geometry-central's 7.9, from extra passes and allocation. Warm: the
     dual areas 5.75 ms (4.5 over the raw arrays; the `adjacent_vertices`
@@ -623,6 +623,22 @@ measure and where; the result and the decision go in AGENTS.md
     1M torus's matrix from its dual areas 5.8 ms to 0.95 (a cold
     `require`, with the dual areas and new pages, about 10); the
     cloud's folded cover mass 23 ms to 4.8.
+  - *Done (2026-12-16): a spatial order for clouds.* `reorder_points`
+    (positions sorted along the meshes' Morton curve, returning each old
+    point's new index), the readers' `order=`, and
+    `SampledCloud.reorder`; never by default. The 200,000-point torus
+    cloud, release build, three alternations on an idle machine (load
+    1 to 2), input order against sorted (ms): the sort 0 against 12,
+    neighbors 56 to 82 against 61 to 64, normals and tangent
+    coordinates and transport about 50 against 32 to 43, the tufted
+    triangulation 698 to 740 against 343 to 366, the Laplacian 258 to
+    315 against 113 to 150, the heat solver and first distance 1,782 to
+    1,851 against 924 to 962: 3.0 s to 1.5 in all. The neighbors and
+    normals are the input's renumbered, bit for bit; the cover is glued
+    in the new face order (632,000 vertices instead of 700,000), so
+    distances moved by 0.16% of the largest (0.6% on a 3,000-point
+    cube, `test_spatial_point_order`). `bench-gc` keeps the input
+    order, which geometry-central's side shares.
 
 - **`Vector3` as `SIMD[DType.float64, 4]`.** *Decided: SIMD, with sums
   in order* (AGENTS.md, Architecture). `Vector3` was three

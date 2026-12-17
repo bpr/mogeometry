@@ -23,6 +23,20 @@ meshes tag their elements; a cloud's id is a hash of its size, so two
 clouds of one size share it. `printStatistics()` is not ported; a cloud
 prints as `PointCloud(N points)`.
 
+Points are numbered in the order given, as geometry-central numbers
+them. `reorder_points` sorts positions along a Z-order curve first
+(`ElementOrder.SPATIAL`), so that points near each other are near each
+other in memory, which a random cloud's order is not (not in
+geometry-central). On 200,000 random points the cloud's stages took
+about half as long (`docs/plan.md`, Performance experiments). It is
+never done unless asked for, since point indices are visible, and it
+changes more than the numbering: the tufted cover glues its triangles in
+point order, so the cover and its Laplacian, mass, and heat method
+differ (each is still the tufted construction of the same local
+triangulations); ties between neighbors at equal distances may also
+break otherwise. `read_point_cloud` and `SampledCloud.reorder` take an
+order too.
+
 Examples:
 
 ```mojo
@@ -40,7 +54,9 @@ from mogeometry.utilities.element import (
     MESH_CHECKS,
     MeshTag,
 )
+from mogeometry.surface.element_order import ElementOrder, _morton_order
 from mogeometry.utilities.mesh_data import MeshData
+from mogeometry.utilities.vector3 import Vector3
 
 comptime Point = ElementHandle[ElementKind.POINT]
 """A point of a point cloud."""
@@ -300,6 +316,52 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
         """
         if self._n_points < 0:
             raise Error("PointCloud: negative point count")
+
+
+def reorder_points(
+    mut positions: List[Vector3], order: ElementOrder
+) raises -> List[Int]:
+    """Renumbers points so that points near each other are near each other
+    in memory.
+
+    With `ElementOrder.SPATIAL` the positions are sorted along a Z-order
+    (Morton) curve, quantized to 21 bits per axis in their bounding cube,
+    stably (equal keys keep their order; a position that is not finite
+    goes first), as `SimplePolygonMesh.reorder` sorts a mesh's vertices.
+    Move any other per-point data with the result:
+    `new_values[new_point[i]] = values[i]`.
+
+    Args:
+        positions: The positions, sorted in place.
+        order: `ElementOrder.SPATIAL`, or `ElementOrder.INPUT` to change
+            nothing.
+
+    Returns:
+        Each old point's new index.
+
+    Raises:
+        Error: If the order is `ElementOrder.RCM`, which orders a mesh by
+            its edges (a cloud has none).
+    """
+    var n = len(positions)
+    if order == ElementOrder.RCM:
+        raise Error(
+            "reorder_points: RCM orders a mesh by its edges and a point"
+            " cloud has none; use ElementOrder.SPATIAL"
+        )
+    var new_point = List[Int](capacity=n)
+    if order == ElementOrder.INPUT:
+        for i in range(n):
+            new_point.append(i)
+        return new_point^
+    var old_point = _morton_order(positions)
+    new_point.resize(n, 0)
+    var sorted = List[Vector3](capacity=n)
+    for i in range(n):
+        new_point[old_point[i]] = i
+        sorted.append(positions[old_point[i]])
+    positions = sorted^
+    return new_point^
 
 
 struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):

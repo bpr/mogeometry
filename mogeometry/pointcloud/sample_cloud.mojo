@@ -26,13 +26,22 @@ var sampled = uniformly_sample_points_on_surface(geom, 1000, rng)
 var where = sampled.sources.copy()
 var cloud_geom = sampled^.into_geometry()
 ```
+
+Samples come in random order; `sampled.reorder(ElementOrder.SPATIAL)`
+sorts them along a curve first, which about halves the time the cloud's
+computations take (it changes the tufted cover: see `reorder_points`).
 """
 
 from std.math import sqrt
 
-from mogeometry.pointcloud.point_cloud import PointCloud, PointData
+from mogeometry.pointcloud.point_cloud import (
+    PointCloud,
+    PointData,
+    reorder_points,
+)
 from mogeometry.pointcloud.point_position_geometry import PointPositionGeometry
 from mogeometry.surface.base_geometry_interface import Quantity
+from mogeometry.surface.element_order import ElementOrder
 from mogeometry.surface.surface_point import SurfacePoint
 from mogeometry.surface.vertex_position_geometry import (
     VertexPositionGeometry,
@@ -87,6 +96,39 @@ struct SampledCloud(Movable):
             Error: If the geometry cannot be built.
         """
         return PointPositionGeometry(self.cloud^, self.positions^, k_neighbors)
+
+    def reorder(mut self, order: ElementOrder) raises -> List[Int]:
+        """Renumbers the points so that points near each other are near each
+        other in memory (`reorder_points`; the sources move with them).
+
+        Samples come in random order, so the cloud's computations read
+        memory at random; sorted along a curve, they took about half as
+        long on 200,000 points. The tufted cover, and so the Laplacian and
+        the heat method, come out otherwise (see `reorder_points`).
+
+        Args:
+            order: `ElementOrder.SPATIAL`, or `ElementOrder.INPUT` to
+                change nothing.
+
+        Returns:
+            Each old point's new index.
+
+        Raises:
+            Error: If the order is `ElementOrder.RCM`.
+        """
+        var n = self.cloud.n_points()
+        var coords = List[Vector3](capacity=n)
+        for i in range(n):
+            coords.append(self.positions[i])
+        var new_point = reorder_points(coords, order)
+        if order == ElementOrder.INPUT:
+            return new_point^
+        var sources = PointData[SurfacePoint](self.cloud, SurfacePoint())
+        for i in range(n):
+            sources[new_point[i]] = self.sources[i]
+        self.positions = PointData[Vector3](self.cloud, coords^, Vector3.zero())
+        self.sources = sources^
+        return new_point^
 
 
 def uniformly_sample_points_on_surface(

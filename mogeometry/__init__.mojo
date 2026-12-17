@@ -285,6 +285,7 @@ from mogeometry.pointcloud import (
     handle_to_flat_inds,
     handle_to_inds,
     read_point_cloud,
+    reorder_points,
     uniformly_sample_points_on_surface,
     write_point_cloud,
     write_point_cloud_to_bytes,

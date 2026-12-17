@@ -21,7 +21,8 @@ geometry-central's stream overloads are the byte forms:
 the type must be given, `obj` or `ply`.
 
 *Differences from geometry-central:* the reader returns the geometry,
-which owns the cloud (geometry-central returns the two). A PLY file has no
+which owns the cloud (geometry-central returns the two), and takes an
+`order` (by default the file's; see `reorder_points`). A PLY file has no
 `comment Written with hapPLY` line.
 
 Examples:
@@ -34,8 +35,13 @@ var again = read_point_cloud(bytes^, "obj")
 ```
 """
 
-from mogeometry.pointcloud.point_cloud import PointCloud, PointData
+from mogeometry.pointcloud.point_cloud import (
+    PointCloud,
+    PointData,
+    reorder_points,
+)
 from mogeometry.pointcloud.point_position_geometry import PointPositionGeometry
+from mogeometry.surface.element_order import ElementOrder
 from mogeometry.surface.simple_polygon_mesh import (
     MeshFileType,
     SimplePolygonMesh,
@@ -79,45 +85,55 @@ def _check_type(type: String) raises:
         raise Error(String("Did not recognize point cloud file type ", type))
 
 
-def _geometry(var positions: List[Vector3]) raises -> PointPositionGeometry:
-    """Returns a cloud of the points, with its geometry."""
+def _geometry(
+    var positions: List[Vector3], order: ElementOrder
+) raises -> PointPositionGeometry:
+    """Returns a cloud of the points in `order`, with its geometry."""
+    _ = reorder_points(positions, order)
     var cloud = PointCloud(len(positions))
     var pos = PointData[Vector3](cloud, positions^, Vector3.zero())
     return PointPositionGeometry(cloud^, pos^)
 
 
 def read_point_cloud(
-    filename: String, type: String = ""
+    filename: String,
+    type: String = "",
+    order: ElementOrder = ElementOrder.INPUT,
 ) raises -> PointPositionGeometry:
     """Reads a point cloud from a file.
 
     Args:
         filename: The file.
         type: `obj` or `ply`; by default, the file's extension.
+        order: The order to number the points in: by default the file's;
+            `ElementOrder.SPATIAL` sorts them along a curve (see
+            `reorder_points`).
 
     Returns:
         The cloud's geometry (holding the cloud and its positions).
 
     Raises:
-        Error: If the type is unknown, or the file cannot be read or
-            parsed.
+        Error: If the type is unknown, the file cannot be read or parsed,
+            or the order is `ElementOrder.RCM`.
     """
     var t = _type_from_filename(filename, type)
     if t == "obj":
         var mesh = SimplePolygonMesh()
         _ = mesh.read_mesh_from_file(filename, MeshFileType.OBJ)
-        return _geometry(mesh.vertex_coordinates.copy())
+        return _geometry(mesh.vertex_coordinates.copy(), order)
     var data: List[Byte]
     try:
         data = read_file_bytes(filename)
     except e:
         raise Error(String("couldn't open file ", filename, ": ", e))
     var ply = read_ply(data^, String(" in ", filename), False)
-    return _geometry(ply.positions.copy())
+    return _geometry(ply.positions.copy(), order)
 
 
 def read_point_cloud(
-    var data: List[Byte], type: String
+    var data: List[Byte],
+    type: String,
+    order: ElementOrder = ElementOrder.INPUT,
 ) raises -> PointPositionGeometry:
     """Reads a point cloud from a file's contents (geometry-central's
     stream overload).
@@ -125,20 +141,23 @@ def read_point_cloud(
     Args:
         data: The contents.
         type: `obj` or `ply`.
+        order: The order to number the points in: by default the file's;
+            `ElementOrder.SPATIAL` sorts them along a curve (see
+            `reorder_points`).
 
     Returns:
         The cloud's geometry (holding the cloud and its positions).
 
     Raises:
-        Error: If the type is not `obj` or `ply`, or the data cannot be
-            parsed.
+        Error: If the type is not `obj` or `ply`, the data cannot be
+            parsed, or the order is `ElementOrder.RCM`.
     """
     _check_type(type)
     if type == "obj":
         var mesh = SimplePolygonMesh.from_bytes(data^, MeshFileType.OBJ)
-        return _geometry(mesh.vertex_coordinates.copy())
+        return _geometry(mesh.vertex_coordinates.copy(), order)
     var ply = read_ply(data^, "", False)
-    return _geometry(ply.positions.copy())
+    return _geometry(ply.positions.copy(), order)
 
 
 def write_point_cloud_to_bytes(

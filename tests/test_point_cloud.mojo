@@ -25,6 +25,7 @@ from mogeometry.utilities.scan import read_file_bytes
 from mogeometry import (
     EdgeData,
     EdgeLengthGeometry,
+    ElementOrder,
     LevelSetConstraint,
     ManifoldSurfaceMesh,
     NearestNeighborFinder,
@@ -54,6 +55,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
     read_point_cloud,
+    reorder_points,
     uniformly_sample_points_on_surface,
     write_point_cloud,
     write_point_cloud_to_bytes,
@@ -1472,8 +1474,125 @@ def test_uniform_sampling() raises:
         assert_true(c.x >= 0.0 and c.y >= 0.0 and c.z >= 0.0)
         assert_almost_equal(c.x + c.y + c.z, 1.0, atol=1e-15, rtol=0)
         assert_true(a.positions[p] == b.positions[p.index()])
+    # sorted along the curve, each point keeps its source
+    var new_point = a.reorder(ElementOrder.SPATIAL)
+    var pts = List[Vector3]()
+    for i in range(200):
+        pts.append(b.positions[i])
+    _ = reorder_points(pts, ElementOrder.SPATIAL)
+    for i in range(200):
+        assert_true(a.positions[new_point[i]] == b.positions[i])
+        assert_true(a.positions[i] == pts[i])
+        assert_true(a.sources[new_point[i]] == b.sources[i])
     var cg = a^.into_geometry()
     assert_equal(cg.cloud().n_points(), 200)
+
+
+def test_reorder_points() raises:
+    """`reorder_points` sorts along the Z-order curve: a cube's corners,
+    shuffled, come back in key order (`4x + 2y + z`), a repeated point
+    right after its first copy; `INPUT` changes nothing; `RCM` raises."""
+    var shuffle: List[Int] = [5, 2, 7, 0, 3, 6, 1, 4]
+    var corners = List[Vector3]()
+    for k in shuffle:
+        corners.append(
+            Vector3(
+                Float64((k >> 2) & 1), Float64((k >> 1) & 1), Float64(k & 1)
+            )
+        )
+    corners.append(corners[0])
+    var before = corners.copy()
+    var same = reorder_points(corners, ElementOrder.INPUT)
+    for i in range(9):
+        assert_equal(same[i], i)
+        assert_true(corners[i] == before[i])
+    var new_point = reorder_points(corners, ElementOrder.SPATIAL)
+    for i in range(8):
+        var k = shuffle[i]
+        assert_equal(new_point[i], k + 1 if k > 5 else k)
+    assert_equal(new_point[8], 6)
+    for i in range(9):
+        assert_true(corners[new_point[i]] == before[i])
+    with assert_raises(contains="RCM"):
+        _ = reorder_points(corners, ElementOrder.RCM)
+    var empty = List[Vector3]()
+    assert_equal(len(reorder_points(empty, ElementOrder.SPATIAL)), 0)
+
+
+def test_spatial_point_order() raises:
+    """A cloud sorted along the curve has the input's neighbors and
+    normals renumbered, bit for bit, and its neighbors are near in memory;
+    its tufted cover is glued in another order, so it differs, and heat
+    distances agree to the method's accuracy (observed 0.6% of the
+    largest on this cube of points; 0.16% on 200,000 points on a
+    torus)."""
+    comptime N = 3000
+    var geom = _random_cloud(N, 5)
+    var pts = List[Vector3](capacity=N)
+    for p in geom.cloud().points():
+        pts.append(geom.positions()[p])
+    var new_point = reorder_points(pts, ElementOrder.SPATIAL)
+    var cloud = PointCloud(N)
+    var pd = PointData[Vector3](cloud, pts^, Vector3.zero())
+    var sorted = PointPositionGeometry(cloud^, pd^)
+    geom.require[PointQuantity.NORMALS]()
+    sorted.require[PointQuantity.NORMALS]()
+    var span_input = 0
+    var span_sorted = 0
+    for i in range(N):
+        var a = geom.neighbors().neighbors[i]
+        var b = sorted.neighbors().neighbors[new_point[i]]
+        assert_equal(len(a), len(b))
+        for k in range(len(a)):
+            assert_equal(new_point[a[k].index()], b[k].index())
+            span_input += abs(a[k].index() - i)
+            span_sorted += abs(b[k].index() - new_point[i])
+        var x = geom.normals()[i]
+        var y = sorted.normals()[new_point[i]]
+        assert_equal(_bits(x.x), _bits(y.x))
+        assert_equal(_bits(x.y), _bits(y.y))
+        assert_equal(_bits(x.z), _bits(y.z))
+    assert_true(span_sorted * 4 < span_input)
+    var solver = PointCloudHeatSolver(geom)
+    var d = solver.compute_distance(geom, Point(0))
+    var sorted_solver = PointCloudHeatSolver(sorted)
+    var e = sorted_solver.compute_distance(sorted, Point(new_point[0]))
+    assert_true(
+        len(geom.tufted_cover().vertex_parents)
+        != len(sorted.tufted_cover().vertex_parents)
+    )
+    var largest = 0.0
+    var worst = 0.0
+    for i in range(N):
+        largest = max(largest, abs(d[i]))
+        worst = max(worst, abs(d[i] - e[new_point[i]]))
+    print("    spatial order: neighbor span", span_input, "to", span_sorted)
+    print(
+        "    heat distance: worst difference", worst / largest, "of the largest"
+    )
+    assert_true(worst < 0.02 * largest)
+
+
+def test_read_point_cloud_in_spatial_order() raises:
+    """The readers' `order` sorts the points as `reorder_points` does, in
+    every type and form; `RCM` raises."""
+    var geom = _random_cloud(200, 11)
+    var pts = List[Vector3]()
+    for p in geom.cloud().points():
+        pts.append(geom.positions()[p])
+    _ = reorder_points(pts, ElementOrder.SPATIAL)
+    for type in ["ply", "obj"]:
+        var path = String("build/test_cloud_order.", type)
+        write_point_cloud(geom, path)
+        var from_file = read_point_cloud(path, order=ElementOrder.SPATIAL)
+        var from_bytes = read_point_cloud(
+            write_point_cloud_to_bytes(geom, type), type, ElementOrder.SPATIAL
+        )
+        for i in range(200):
+            assert_true(from_file.positions()[i] == pts[i])
+            assert_true(from_bytes.positions()[i] == pts[i])
+        with assert_raises(contains="RCM"):
+            _ = read_point_cloud(path, order=ElementOrder.RCM)
 
 
 def test_nearest_neighbors() raises:

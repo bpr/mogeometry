@@ -409,6 +409,15 @@ Record each decision here, with its reason, when it is made.
   memory-bound too. Morton and Hilbert curves were indistinguishable;
   RCM and Morton within 15% of each other on real meshes, RCM ahead on
   a grid and needing no positions, Morton half the cost.
+  Point clouds likewise keep the order given; `reorder_points`,
+  `read_point_cloud(..., order=)`, and `SampledCloud.reorder` sort them
+  along the Morton curve (`RCM` raises: a cloud has no edges). A random
+  cloud has no locality, and sorted, 200,000 points ran every stage
+  through the heat method in half the time (3.0 s to 1.5, for a 12 ms
+  sort; 2026-12-16). Neighbors and normals are the same renumbered, but
+  the tufted cover glues its triangles in point order, so it and the
+  Laplacian and distances change (0.2 to 0.6% of the largest distance),
+  which is another reason it is not the default.
 - **A geometry owns its mesh and caches quantities on demand.**
   `VertexPositionGeometry` and `EdgeLengthGeometry` hold their
   `ManifoldSurfaceMesh` by value (`geom.mesh()`, `geom.mesh_mut()`) and
