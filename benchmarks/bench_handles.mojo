@@ -807,7 +807,7 @@ def main() raises:
         "handle sizes in bytes: index",
         size_of[Halfedge](),
         " pointer",
-        size_of[PHalfedge[ImmutAnyOrigin]](),
+        size_of[PHalfedge[ImmAnyOrigin]](),
     )
     print("best of", RUNS, "runs; ns per vertex (ring, connect), face, or edge")
     var sizes: List[Int] = [100, 708]

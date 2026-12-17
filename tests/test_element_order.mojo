@@ -286,7 +286,7 @@ def test_deterministic_and_degenerate_positions() raises:
     var flat = SimplePolygonMesh(copy=soup)
     for ref p in flat.vertex_coordinates:
         p = Vector3(1, 1, 1)
-    flat.vertex_coordinates[3] = Vector3(Float64.MAX * 2, 0, 0)
+    flat.vertex_coordinates[3] = Vector3(Float64.max * 2, 0, 0)
     _ = _check_reorder(flat, ElementOrder.SPATIAL)
     # No vertices at all
     var empty = SimplePolygonMesh()

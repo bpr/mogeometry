@@ -231,7 +231,7 @@ def _smallest_eigenvector(
     var solver = CholeskyOrLU(energy, try_cholesky=True)
     var x = probe_vector(energy.nrows, 1)
     _divide(x, _mass_norm(x, mass))
-    var previous = Float64.MAX
+    var previous = Float64.max
     for _ in range(_MAX_ITERATIONS):
         var y = solver.solve(mass @ x)
         _divide(y, _mass_norm(y, mass))
@@ -243,7 +243,7 @@ def _smallest_eigenvector(
             z.unsafe_set(2 * i + 1, y.unsafe_get(2 * i + 1) - cx.y)
         var change = _mass_norm(z, mass)
         x = y^
-        if previous < Float64.MAX:
+        if previous < Float64.max:
             if change < previous:
                 var r = change / previous
                 if change * r / (1 - r) <= 1e-15:

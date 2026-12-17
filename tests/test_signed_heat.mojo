@@ -34,7 +34,7 @@ through faces with its normals preserved; most families under 100)."""
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -91,7 +91,7 @@ struct MeshCase(Copyable, Movable):
         self.queries = List[Query]()
 
 
-def _source(x: List[StringSlice[_]], mut k: Int) raises -> Source:
+def _source(x: List[StringSpan[_]], mut k: Int) raises -> Source:
     var kind = String(x[k])
     var index = atol(x[k + 1])
     k += 2
@@ -105,7 +105,7 @@ def _source(x: List[StringSlice[_]], mut k: Int) raises -> Source:
     return Source(kind, index, coords)
 
 
-def _sources(x: List[StringSlice[_]], start: Int) raises -> List[Source]:
+def _sources(x: List[StringSpan[_]], start: Int) raises -> List[Source]:
     var out = List[Source]()
     var k = start + 1
     for _ in range(atol(x[start])):

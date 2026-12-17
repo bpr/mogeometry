@@ -38,7 +38,7 @@ comptime PI = 3.141592653589793
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -121,7 +121,7 @@ struct MeshCase(Copyable, Movable):
         self.queries = List[Query]()
 
 
-def _point(x: List[StringSlice[_]], mut k: Int) raises -> Point:
+def _point(x: List[StringSpan[_]], mut k: Int) raises -> Point:
     var kind = String(x[k])
     var index = atol(x[k + 1])
     k += 2
@@ -135,7 +135,7 @@ def _point(x: List[StringSlice[_]], mut k: Int) raises -> Point:
     return Point(kind, index, coords)
 
 
-def _points(x: List[StringSlice[_]]) raises -> List[Point]:
+def _points(x: List[StringSpan[_]]) raises -> List[Point]:
     var out = List[Point]()
     var k = 2
     for _ in range(atol(x[1])):
@@ -143,7 +143,7 @@ def _points(x: List[StringSlice[_]]) raises -> List[Point]:
     return out^
 
 
-def _vector_at(x: List[StringSlice[_]]) raises -> VectorAt:
+def _vector_at(x: List[StringSpan[_]]) raises -> VectorAt:
     var k = 1
     var p = _point(x, k)
     if x[k] == "threw":

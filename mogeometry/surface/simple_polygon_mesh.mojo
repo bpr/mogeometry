@@ -174,8 +174,8 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
         Raises:
             Error: If the name has no extension, or not a supported one.
         """
-        var dot = filename.rfind(".")
-        if dot < 0:
+        var found = filename.rfind(".")
+        if not found:
             raise Error(
                 String(
                     "could not auto-detect the file type of ",
@@ -183,7 +183,7 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
                     " (no extension)",
                 )
             )
-        var extension = String(filename[byte = dot + 1 :])
+        var extension = String(filename[byte = found.value() + 1 :])
         try:
             return Self.from_name(extension)
         except:

@@ -38,7 +38,7 @@ comptime PI = 3.141592653589793
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -263,7 +263,7 @@ def _compare(
     sheets can be relabeled once those faces are left out of the energy,
     the two codes' eigenvectors differ by such a rotation)."""
     var out = Comparison()
-    var lo = Float64.MAX
+    var lo = Float64.max
     var hi = 0.0
     for f in mesh.faces():
         var h0 = mesh.halfedge(f)
@@ -639,7 +639,7 @@ def test_two_components() raises:
     # compare each copy's faces with the single mesh's, face by face
     var nf = m1.n_faces()
     for copy in range(2):
-        var lo = Float64.MAX
+        var lo = Float64.max
         var hi = 0.0
         var within = 0.0
         var k = 0
@@ -729,14 +729,14 @@ def test_errors() raises:
     var field = _unrolled_field(geom, 8, 0.0)
     var freq = VertexData[Float64](geom.mesh(), 1.0)
     var v = geom.mesh().vertex(3)
-    freq[v] = Float64.MAX * 2
+    freq[v] = Float64.max * 2
     with assert_raises(contains="frequency at vertex 3"):
         _ = compute_stripe_pattern(geom, freq, field)
     freq[v] = 1.0
     field[v] = Vector2(0.0, 0.0)
     with assert_raises(contains="field at vertex 3"):
         _ = compute_stripe_pattern(geom, freq, field)
-    field[v] = Vector2(Float64.MAX * 2, 0.0)
+    field[v] = Vector2(Float64.max * 2, 0.0)
     with assert_raises(contains="field at vertex 3"):
         _ = compute_stripe_pattern(geom, freq, field)
 

@@ -1085,11 +1085,11 @@ struct ManagerScript(Copyable, Movable):
         self.constraints = Dict[String, List[Int]]()
 
 
-def _float(word: StringSlice) raises -> Float64:
+def _float(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
-def _event(words: List[StringSlice[_]]) raises -> Event:
+def _event(words: List[StringSpan[_]]) raises -> Event:
     """Parses `KIND NAME INTS... ; DOUBLES...` (up to an `=` if there is
     one)."""
     var e = Event(String(words[1]), List[Int](), List[Float64]())

@@ -64,7 +64,7 @@ struct MeshCase(Copyable, Movable):
         self.cuts = List[Cut]()
 
 
-def _ints(line: StringSlice, first: Int) raises -> List[Int]:
+def _ints(line: StringSpan, first: Int) raises -> List[Int]:
     var words = line.split(" ")
     var out = List[Int]()
     for k in range(first, len(words)):

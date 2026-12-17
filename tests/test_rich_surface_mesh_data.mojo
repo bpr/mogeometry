@@ -400,9 +400,10 @@ def _port_data(
 def _without_happly_comment(bytes: List[Byte]) -> List[Byte]:
     """geometry-central's file without the comment happly adds."""
     var text = String(from_utf8_lossy=Span(bytes))
-    var at = text.find(HAPPLY_COMMENT)
-    if at < 0:
+    var found = text.find(HAPPLY_COMMENT)
+    if not found:
         return bytes.copy()
+    var at = found.value()
     var out = List[Byte](capacity=len(bytes))
     var skip = HAPPLY_COMMENT.byte_length()
     for i in range(len(bytes)):

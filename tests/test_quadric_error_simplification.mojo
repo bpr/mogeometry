@@ -45,7 +45,7 @@ is a least-cost point, a solve with eigenvalues down to 1e-6 of the largest
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 

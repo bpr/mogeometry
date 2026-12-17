@@ -271,7 +271,7 @@ struct ByteReader(Movable):
         var r = self.token_span()
         try:
             # raises on bytes that are not UTF-8, as on any non-number
-            return atof(StringSlice(from_utf8=Span(self.data)[r[0] : r[1]]))
+            return atof(StringSpan(from_utf8=Span(self.data)[r[0] : r[1]]))
         except:
             raise self.err(String("not a number: ", self._text(r[0], r[1])))
 

@@ -80,7 +80,7 @@ comptime POISSON_TOLERANCE = 1024.0
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -1416,7 +1416,9 @@ def test_point_cloud_streams_match_geometry_central() raises:
                 " (https://github.com/nmwsharp/happly)\n",
             )
             var theirs = String(from_utf8_lossy=Span(data))
-            var at = theirs.find(comment)
+            var found = theirs.find(comment)
+            assert_true(Bool(found))
+            var at = found.value()
             assert_true(at > 0)
             var expected = List[Byte](capacity=len(data))
             for i in range(len(data)):
@@ -1691,6 +1693,7 @@ def test_parallel_tree_build_matches_serial() raises:
     var depth = _build_subtree(
         mut_ptr(tree_points), mut_ptr(order), 0, len(pts), 1, nodes
     )
+    _ = tree_points^  # mut_ptr's pointer is untracked: keep it alive to here
     assert_equal(finder._depth, depth)
     assert_equal(finder._order, order)
     assert_equal(len(finder._nodes), len(nodes))

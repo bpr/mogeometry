@@ -56,8 +56,8 @@ def _type_from_filename(filename: String, type: String) raises -> String:
     extension in lower case; `obj` or `ply`."""
     var t = type
     if t == "":
-        var dot = filename.rfind(".")
-        if dot < 0:
+        var found = filename.rfind(".")
+        if not found:
             raise Error(
                 String(
                     "Could not auto-detect file type to read/write point",
@@ -65,7 +65,7 @@ def _type_from_filename(filename: String, type: String) raises -> String:
                     filename,
                 )
             )
-        t = String(filename[byte = dot + 1 :]).lower()
+        t = String(filename[byte = found.value() + 1 :]).lower()
     if t != "obj" and t != "ply":
         raise Error(
             String(

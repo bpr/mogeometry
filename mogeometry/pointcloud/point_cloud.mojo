@@ -454,7 +454,10 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
     @always_inline
     def __getitem__(
         ref self, p: Point
-    ) -> Span[Self.ValueType, origin_of(self._values)]:
+    ) -> Span[
+        Self.ValueType,
+        List[Self.ValueType]._InteriorOrigin[origin_of(self._values)],
+    ]:
         """Returns a point's values.
 
         Args:
@@ -481,7 +484,10 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
     @always_inline
     def __getitem__(
         ref self, i: Int
-    ) -> Span[Self.ValueType, origin_of(self._values)]:
+    ) -> Span[
+        Self.ValueType,
+        List[Self.ValueType]._InteriorOrigin[origin_of(self._values)],
+    ]:
         """Returns the values of the point with an index.
 
         Args:

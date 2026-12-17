@@ -31,7 +31,7 @@ comptime EPS = 2.220446049250313e-16
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
     return bitcast[DType.float64](Int64(atol(word)))
 
@@ -322,9 +322,11 @@ def _triangle_lattice(n: Int) raises -> VertexPositionGeometry:
 
 def test_flat_disk_parameterizes_to_itself() raises:
     """Checks that a flat Delaunay disk is laid out as itself, up to a
-    rigid motion: every distance between vertices is kept. (A flat disk
-    that is not Delaunay is not: Ptolemy flips change its metric to
-    another in its discrete conformal class.)"""
+    rigid motion: every distance between vertices is kept.
+
+    A flat disk that is not Delaunay is not: Ptolemy flips change its
+    metric to another in its discrete conformal class.
+    """
     var geom = _triangle_lattice(7)
     var mesh_copy = ManifoldSurfaceMesh(copy=geom.mesh())
     var lengths = _lengths(geom)

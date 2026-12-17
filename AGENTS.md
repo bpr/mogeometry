@@ -169,10 +169,12 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 - **No MojoDEC dependency.** mogeometry imports nothing from mojodec, so
   that MojoDEC can import mogeometry later. Code it needs from MojoDEC
   moves into molina (if it is linear algebra) or is ported here.
-- **Pinned Mojo.** `pixi.toml` pins `mojo` and `max-core` to the exact
-  nightly MojoDEC's `pixi.lock` records (1.3.0.dev2026110305), so the
-  two can be built together later. When MojoDEC moves to a new nightly,
-  move the pins and the build variant with it.
+- **Pinned Mojo.** mogeometry targets Mojo 1.3, to be released on the
+  modular-community channel when 1.3.0 is the stable Mojo; it must not
+  need a 1.4 nightly. `pixi.toml` pins `mojo` and `max-core` to the same
+  1.3 release candidate as MojoDEC (`1.3.0rc4` and `26.8.0rc4`), so the
+  two can be built together later. When MojoDEC moves (to the next
+  candidate, then 1.3.0), move the pins and the build variant with it.
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`
   accept it (the `*-release` tasks pass it via `MOJO_FLAGS`); `mojo
   precompile` does not, so it applies only to code compiled from source.
@@ -226,6 +228,16 @@ toolchain; their AGENTS.md files have the details and more.
   loops.
 - molina's `RealArray` `+`, `-`, and scaling allocate their result: in
   hot loops, write the loop over `unsafe_get`/`unsafe_set`.
+- Mojo 1.3.0rc4 miscompiled two `__init__`s that grow a `List` field of
+  `out self` (`self.xs.append(...)` in a loop, before every field is
+  set): molina's `SparseLU` freed the last factor's lists a second time,
+  and MojoDEC's `_WhitneyElement` wrote past a buffer. Not reduced to a
+  minimal repro. Build such lists in locals and move them in at the end
+  (`self.xs = xs^`); `mojo build --sanitize address` finds the symptom.
+- Since Mojo 1.3, `find()` and `rfind()` on strings return
+  `Optional[Int]`. `s.find(x) == -1` and `s.find(x) != -1` still compile
+  but are always `False` and `True`; test the `Optional` instead (`if
+  case .some(i) = s.find(x):`), or `.or_else(-1)` to keep a sentinel.
 
 ## Architecture
 

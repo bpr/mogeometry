@@ -31,7 +31,7 @@ comptime EPS = 2.220446049250313e-16
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -85,7 +85,7 @@ struct MeshCase(Copyable, Movable):
 
 
 def _result(
-    y: List[StringSlice[_]],
+    y: List[StringSpan[_]],
     s: Int,
     mut vals: List[Float64],
     mut vec3s: List[Vector3],

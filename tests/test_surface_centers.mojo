@@ -30,7 +30,7 @@ comptime REFERENCE = "tests/data/surface_centers/reference.txt"
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
     return bitcast[DType.float64](Int64(atol(word)))
 

@@ -142,7 +142,7 @@ from mogeometry.utilities.parallel_utilities import (
 comptime _Index = Scalar[MESH_INDEX]
 """A stored connectivity entry."""
 
-comptime _MAX_INDEX = Int(_Index.MAX)
+comptime _MAX_INDEX = Int(_Index.max)
 """The largest index the storage holds."""
 
 

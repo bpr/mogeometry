@@ -34,7 +34,7 @@ comptime EPS = 2.220446049250313e-16
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
     return bitcast[DType.float64](Int64(atol(word)))
 

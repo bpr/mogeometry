@@ -34,7 +34,7 @@ comptime EPS = 2.220446049250313e-16
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -65,7 +65,7 @@ struct MeshCase(Copyable, Movable):
         self.queries = List[Query]()
 
 
-def _values(x: List[StringSlice[_]]) raises -> List[Float64]:
+def _values(x: List[StringSpan[_]]) raises -> List[Float64]:
     var out = List[Float64]()
     for j in range(atol(x[1])):
         out.append(_bits(x[2 + j]))

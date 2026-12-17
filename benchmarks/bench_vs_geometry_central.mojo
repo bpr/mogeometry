@@ -163,8 +163,8 @@ def torus(n_faces: Int, exact: Bool) raises -> Float64:
 
 def mesh_file(path: String, exact: Bool) raises -> Float64:
     """Times reading a mesh file, then the stages on it."""
-    var slash = path.rfind("/")
-    var label = String(path[byte = slash + 1 :])
+    var start = path.rfind("/").or_else(-1) + 1
+    var label = String(path[byte=start:])
     var t0 = perf_counter_ns()
     var geom = read_manifold_surface_mesh(path)
     _row(label, "read mesh", _ms(t0))

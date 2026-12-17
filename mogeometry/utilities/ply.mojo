@@ -311,7 +311,9 @@ struct PlyElement(Copyable, Movable):
 
     def property(
         ref self, name: String
-    ) raises -> ref[self.properties] PlyProperty:
+    ) raises -> ref[
+        List[PlyProperty]._InteriorOrigin[origin_of(self.properties)]
+    ] PlyProperty:
         """Returns a property.
 
         Args:
@@ -618,7 +620,11 @@ struct PlyData(Copyable, Movable):
             out.append(e.name)
         return out^
 
-    def element(ref self, name: String) raises -> ref[self.elements] PlyElement:
+    def element(
+        ref self, name: String
+    ) raises -> ref[
+        List[PlyElement]._InteriorOrigin[origin_of(self.elements)]
+    ] PlyElement:
         """Returns an element.
 
         Args:

@@ -44,7 +44,7 @@ comptime EPS = 2.220446049250313e-16
 # ===----------------------------------------------------------------------=== #
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
@@ -115,7 +115,7 @@ struct MeshCase(Copyable, Movable):
         self.cases = List[DistCase]()
 
 
-def _strided(x: List[StringSlice[_]], at: Int) raises -> List[Float64]:
+def _strided(x: List[StringSpan[_]], at: Int) raises -> List[Float64]:
     """Returns the values of `STRIDE N V0 V1 ...` starting at word `at`."""
     var out = List[Float64]()
     for k in range(atol(x[at + 1])):
@@ -124,7 +124,7 @@ def _strided(x: List[StringSlice[_]], at: Int) raises -> List[Float64]:
 
 
 def _face_lines(
-    lines: List[StringSlice[_]], mut i: Int, n: Int
+    lines: List[StringSpan[_]], mut i: Int, n: Int
 ) raises -> List[List[Int]]:
     var out = List[List[Int]]()
     for _ in range(n):

@@ -60,7 +60,7 @@ struct Case(Copyable, Movable):
     var outputs: List[Float64]
 
 
-def _bits_to_float(word: StringSlice) raises -> Float64:
+def _bits_to_float(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 

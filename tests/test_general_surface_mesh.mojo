@@ -839,12 +839,12 @@ def _cubes_at_an_edge(n: Int, inward: Bool) -> _Soup:
     var across = Dict[Int, Int]()
     across[0] = 3
     across[4] = 7
-    out.add_cube(Vector3(1, 1, 0), across^, inward)
+    out.add_cube(Vector3(1, 1, 0), across, inward)
     if n > 2:
         var beside = Dict[Int, Int]()
         beside[1] = 3
         beside[5] = 7
-        out.add_cube(Vector3(0, 1, 0), beside^, inward)
+        out.add_cube(Vector3(0, 1, 0), beside, inward)
     return out^
 
 
@@ -1085,7 +1085,7 @@ def test_repair_is_independent_of_face_order() raises:
         for i in range(len(soup.faces)):
             identity.append(i)
         var want = _gluing(soup.repaired(), identity)
-        for trial in range(20):
+        for _ in range(20):
             var order = identity.copy()
             for i in range(len(order) - 1, 0, -1):
                 seed = seed * 6364136223846793005 + 1442695040888963407

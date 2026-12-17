@@ -173,8 +173,8 @@ struct PoissonDiskSampler(Movable):
             Error: If the mesh has no vertices.
         """
         ref mesh = geom.mesh()
-        var lo = Vector3.constant(Float64.MAX)
-        var hi = Vector3.constant(-Float64.MAX)
+        var lo = Vector3.constant(Float64.max)
+        var hi = Vector3.constant(-Float64.max)
         for v in mesh.vertices():
             lo = lo.componentwise_min(geom.vertex_positions()[v])
             hi = hi.componentwise_max(geom.vertex_positions()[v])

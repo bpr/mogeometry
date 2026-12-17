@@ -481,7 +481,7 @@ def bench_layout[VectorType: Vec, soa: Bool](t: Torus, variant: String):
     var nv = len(t.positions)
     var nf = mesh.n_faces()
     var normals = Points[VectorType, soa](nf)
-    var best = Float64.MAX
+    var best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         k_normals(mesh, p, normals)
@@ -489,7 +489,7 @@ def bench_layout[VectorType: Vec, soa: Bool](t: Torus, variant: String):
     _row("normals", variant, best, normals.checksum())
 
     var areas = List[Float64](length=nf, fill=0.0)
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         k_areas(mesh, p, areas)
@@ -497,7 +497,7 @@ def bench_layout[VectorType: Vec, soa: Bool](t: Torus, variant: String):
     _row("areas", variant, best, _sum(areas))
 
     var hc = List[Float64](length=mesh.n_halfedges(), fill=0.0)
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         k_he_cotan(mesh, p, hc)
@@ -505,14 +505,14 @@ def bench_layout[VectorType: Vec, soa: Bool](t: Torus, variant: String):
     _row("he-cotan", variant, best, _sum(hc))
 
     var ec = List[Float64](length=mesh.n_edges(), fill=0.0)
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         k_e_cotan(mesh, p, ec)
         best = min(best, _ms(t0))
     _row("e-cotan", variant, best, _sum(ec))
 
-    best = Float64.MAX
+    best = Float64.max
     var lp = Points[VectorType, soa](nv)
     for _ in range(RUNS):
         lp = Points[VectorType, soa](nv)
@@ -525,7 +525,7 @@ def bench_layout[VectorType: Vec, soa: Bool](t: Torus, variant: String):
     var rows = List[Int32](length=nt, fill=0)
     var cols = List[Int32](length=nt, fill=0)
     var vals = List[Float64](length=nt, fill=0.0)
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         k_assemble(mesh, p, rows, cols, vals)
@@ -539,7 +539,7 @@ def bench_ship(t: Torus) raises:
     for i in range(len(t.positions)):
         values.append(t.positions[i])
     var p = VertexData[Vector3](mesh, values^, Vector3.zero())
-    var best = Float64.MAX
+    var best = Float64.max
     var check = 0.0
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -550,7 +550,7 @@ def bench_ship(t: Torus) raises:
             check += r[f].x + 2 * r[f].y + 3 * r[f].z
     _row("normals", "ship", best, check)
 
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_face_areas_from_positions(mesh, p)
@@ -558,7 +558,7 @@ def bench_ship(t: Torus) raises:
         check = _sum(r.raw())
     _row("areas", "ship", best, check)
 
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_halfedge_cotan_weights_from_positions(mesh, p)
@@ -566,7 +566,7 @@ def bench_ship(t: Torus) raises:
         check = _sum(r.raw())
     _row("he-cotan", "ship", best, check)
 
-    best = Float64.MAX
+    best = Float64.max
     var w = compute_edge_cotan_weights_from_positions(mesh, p)
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -575,7 +575,7 @@ def bench_ship(t: Torus) raises:
         check = _sum(w.raw())
     _row("e-cotan", "ship", best, check)
 
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_vertex_dual_mean_curvature_normals(mesh, p, w)
@@ -585,7 +585,7 @@ def bench_ship(t: Torus) raises:
             check += r[v].x + 2 * r[v].y + 3 * r[v].z
     _row("lap-pos", "ship", best, check)
 
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_edge_lengths_from_positions(mesh, p)

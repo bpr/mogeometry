@@ -45,7 +45,7 @@ def _bits(x: Float64) -> String:
     return String(Int(bitcast[DType.int64](x)))
 
 
-def _float(word: StringSlice) raises -> Float64:
+def _float(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
     return bitcast[DType.float64](Int64(atol(word)))
 

@@ -210,7 +210,9 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
     @always_inline
     def __getitem__(
         ref self, e: Self.ElementType
-    ) -> ref[self._data] Self.ValueType:
+    ) -> ref[
+        List[Self.ValueType]._InteriorOrigin[origin_of(self._data)]
+    ] Self.ValueType:
         """Returns the value of an element.
 
         Args:
@@ -244,7 +246,11 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         return self._data.unsafe_ptr()[unsafe_offset=i]
 
     @always_inline
-    def __getitem__(ref self, i: Int) -> ref[self._data] Self.ValueType:
+    def __getitem__(
+        ref self, i: Int
+    ) -> ref[
+        List[Self.ValueType]._InteriorOrigin[origin_of(self._data)]
+    ] Self.ValueType:
         """Returns the value at an element index.
 
         Args:

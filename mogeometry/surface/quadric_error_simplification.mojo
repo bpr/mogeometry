@@ -541,8 +541,8 @@ struct _State(Movable):
         geom.require[Quantity.VERTEX_POSITIONS]()
         ref mesh = geom.mesh()
         ref pos = geom.vertex_positions()
-        var lo = Vector3.constant(Float64.MAX)
-        var hi = Vector3.constant(-Float64.MAX)
+        var lo = Vector3.constant(Float64.max)
+        var hi = Vector3.constant(-Float64.max)
         for v in mesh.vertices():
             var p = pos[v]
             lo = Vector3(min(lo.x, p.x), min(lo.y, p.y), min(lo.z, p.z))

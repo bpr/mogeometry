@@ -42,11 +42,11 @@ here, LU in geometry-central) of well-conditioned mass systems (observed
 849)."""
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
-def _words(line: StringSlice) -> List[String]:
+def _words(line: StringSpan) -> List[String]:
     var out = List[String]()
     for w in line.split(" "):
         out.append(String(w))

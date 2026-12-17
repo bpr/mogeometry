@@ -415,7 +415,7 @@ def _smallest_eigenvectors(
     var solver = CholeskyOrLU(energy, try_cholesky=True)
     var x = probe_vector(2 * n, 1)
     _normalize_components(x, mass, component, n_components)
-    var previous = List[Float64](length=n_components, fill=Float64.MAX)
+    var previous = List[Float64](length=n_components, fill=Float64.max)
     var done = List[Bool](length=n_components, fill=False)
     var n_done = 0
     for _ in range(_MAX_ITERATIONS):
@@ -436,7 +436,7 @@ def _smallest_eigenvectors(
                 continue
             var d = sqrt(change[c])
             var stop = False
-            if previous[c] < Float64.MAX:
+            if previous[c] < Float64.max:
                 if d < previous[c]:
                     var r = d / previous[c]
                     stop = d * r / (1 - r) <= 1e-15
@@ -686,7 +686,7 @@ def _candidates(
     for i in range(3):
         for j in range(len(lists[i])):
             var p = points[lists[i][j]]
-            var best = Float64.MAX
+            var best = Float64.max
             for k in range(3):
                 if k == i:
                     continue

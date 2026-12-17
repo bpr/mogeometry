@@ -651,7 +651,7 @@ struct ConvexEmbedder(Movable):
         """Returns the smallest slack of a triangle inequality of any
         tetrahedron's side triangle (negative where one fails)."""
         ref mesh = self.tri.mesh()
-        var m = Float64.MAX
+        var m = Float64.max
         for ij in mesh.halfedges():
             var i = mesh.vertex(ij)
             var j = mesh.vertex(mesh.next(ij))

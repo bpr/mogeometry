@@ -485,7 +485,7 @@ def _cell(x: Float64, width: Int, digits: Int = 1) -> String:
     var r = Float64(Int(x * scale + 0.5)) / scale
     var s = String(r)
     while s.byte_length() < width:
-        s = " " + s
+        s = String(" ", s)
     return s
 
 
@@ -527,7 +527,7 @@ def time_kernels(
     ref mesh = geom.mesh()
     ref p = geom.vertex_positions()
 
-    var best = Float64.MAX
+    var best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_face_areas_from_positions(mesh, p)
@@ -537,7 +537,7 @@ def time_kernels(
             out.area += r[f]
     out.values.append(best)
 
-    best = Float64.MAX
+    best = Float64.max
     var normals = compute_face_normals(mesh, p)
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -545,7 +545,7 @@ def time_kernels(
         best = min(best, _ms(t0))
     out.values.append(best)
 
-    best = Float64.MAX
+    best = Float64.max
     var w = compute_edge_cotan_weights_from_positions(mesh, p)
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -553,7 +553,7 @@ def time_kernels(
         best = min(best, _ms(t0))
     out.values.append(best)
 
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_vertex_dual_mean_curvature_normals(mesh, p, w)
@@ -562,7 +562,7 @@ def time_kernels(
     out.values.append(best)
 
     var angles = compute_corner_angles_from_positions(mesh, p)
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var r = compute_vertex_normals(mesh, normals, angles)
@@ -570,7 +570,7 @@ def time_kernels(
         _ = r^
     out.values.append(best)
 
-    best = Float64.MAX
+    best = Float64.max
     var check = 0.0
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -583,7 +583,7 @@ def time_kernels(
     var indices = VertexData[Int](mesh, 0)
     for v in mesh.vertices():
         indices[v] = v.index()
-    best = Float64.MAX
+    best = Float64.max
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
         var lap = compute_cotan_laplacian(mesh, indices, w)
@@ -597,7 +597,7 @@ def time_kernels(
     # (a scan's faces of no area give the cotan one NaN weights)
     var ones = EdgeData[Float64](mesh, 1.0)
     var lap = compute_cotan_laplacian(mesh, indices, ones)
-    best = Float64.MAX
+    best = Float64.max
     var perm = List[Int]()
     for _ in range(RUNS):
         var t0 = perf_counter_ns()
@@ -607,8 +607,8 @@ def time_kernels(
     out.fill = Float64(cholesky_nonzeros(lap, perm)) / Float64(lap.nnz())
 
     if mesh.n_faces() <= HEAT_MAX_FACES:
-        var build = Float64.MAX
-        var solve = Float64.MAX
+        var build = Float64.max
+        var solve = Float64.max
         try:
             for _ in range(HEAT_RUNS):
                 var t0 = perf_counter_ns()

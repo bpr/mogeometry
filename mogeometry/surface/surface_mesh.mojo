@@ -120,7 +120,7 @@ from mogeometry.utilities.vector3 import Vector3
 comptime _Index = Scalar[MESH_INDEX]
 """A stored connectivity entry."""
 
-comptime _MAX_INDEX = Int(_Index.MAX)
+comptime _MAX_INDEX = Int(_Index.max)
 """The largest index the storage holds."""
 
 
@@ -2784,7 +2784,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             pb = positions[self.vertex(h0)]
         var d = pb - pa
         var length = d.norm()
-        if not (length > 0.0 and length < Float64.MAX):
+        if not (length > 0.0 and length < Float64.max):
             while not self.is_manifold(e):
                 var g = self.halfedge(e)
                 var t = self.sibling(g)

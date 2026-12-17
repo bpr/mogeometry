@@ -267,8 +267,8 @@ def _morton_order(positions: List[Vector3]) -> List[Int]:
     a position that is not finite goes to the cube's low corner."""
     comptime BITS = 21
     var n = len(positions)
-    var lo = Vector3(Float64.MAX, Float64.MAX, Float64.MAX)
-    var hi = Vector3(-Float64.MAX, -Float64.MAX, -Float64.MAX)
+    var lo = Vector3(Float64.max, Float64.max, Float64.max)
+    var hi = Vector3(-Float64.max, -Float64.max, -Float64.max)
     for i in range(n):
         var p = positions[i]
         if _finite(p):

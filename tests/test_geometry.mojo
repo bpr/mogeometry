@@ -122,11 +122,11 @@ struct Case(Copyable, Movable):
         self.matrices = List[MatrixRecord]()
 
 
-def _bits(word: StringSlice) raises -> Float64:
+def _bits(word: StringSpan) raises -> Float64:
     return bitcast[DType.float64](Int64(atol(word)))
 
 
-def _complex_record(x: List[StringSlice[_]]) raises -> MatrixRecord:
+def _complex_record(x: List[StringSpan[_]]) raises -> MatrixRecord:
     """Reads a `c` record (a complex operator's entries, `r c re im`, row
     by row) as its real form's: complex row `i` becomes rows `2i` (`re` at `2j`,
     `-im` at `2j + 1`) and `2i + 1` (`im`, `re`)."""
@@ -655,7 +655,7 @@ def _roundoffs(got: Float64, want: Float64) -> Float64:
     """Returns the difference in roundoffs, `EPS * max(1, |want|)`; 0 when
     both are NaN, infinite when only one is."""
     if isnan(want) or isnan(got):
-        return 0.0 if isnan(want) and isnan(got) else Float64.MAX
+        return 0.0 if isnan(want) and isnan(got) else Float64.max
     return abs(got - want) / (EPS * max(1.0, abs(want)))
 
 
