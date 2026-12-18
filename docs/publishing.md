@@ -58,9 +58,6 @@ So mogeometry can be submitted once both of these hold:
 2. molina, built with that compiler, is on modular-community (submit it
    first; see molina's `docs/publishing.md`).
 
-proptest, used by some of the tests, is a test-only dependency and isn't
-needed by the package.
-
 ### Submitting
 
 1. Push the release commit to https://github.com/bpr/mogeometry.
