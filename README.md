@@ -27,6 +27,10 @@ Linux x86-64 only, as MojoDEC. Needs pixi 0.84 or newer (`pixi
 self-update`) to build molina. The Mojo version is pinned to the one
 MojoDEC's `pixi.lock` records.
 
+There is also a conda recipe (`conda.recipe/`). mogeometry will go on the
+modular-community channel once Mojo 1.3 is released, after molina (see
+`docs/publishing.md`).
+
 ## License
 
 MIT (`LICENSE`). geometry-central is MIT too; its notice is in `NOTICE`.

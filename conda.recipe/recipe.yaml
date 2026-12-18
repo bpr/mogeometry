@@ -1,0 +1,88 @@
+# rattler-build recipe for mogeometry. See docs/publishing.md.
+#
+# mogeometry depends on the molina package. Until molina is on
+# modular-community, build molina's package first (in ../molina, with its
+# own conda.recipe) and add its output directory as a channel. Local build
+# (from the repository root; builds the working tree):
+#
+#   rattler-build build --recipe conda.recipe/recipe.yaml \
+#     -c conda-forge -c https://conda.modular.com/max-nightly \
+#     -c ../molina/output
+#
+# The copy submitted to modular-community (recipes/mogeometry/recipe.yaml)
+# replaces `source` with the GitHub repository at a full commit SHA, and
+# pins a stable `mojo_version` (modular-community builds only against the
+# stable https://conda.modular.com/max channel).
+
+context:
+  version: "0.1.0"
+  # A precompiled .mojoc only loads in the compiler that built it, so the
+  # compiler is pinned exactly. Until Mojo 1.3.0 is out: the newest 1.3
+  # release candidate.
+  mojo_version: "1.3.0rc4"
+  # mogeometry.mojoc is compiled against molina.mojoc, so molina is pinned
+  # exactly too (built with the same compiler)
+  molina_version: "0.1.0"
+
+package:
+  name: mogeometry
+  version: ${{ version }}
+
+source:
+  - path: ..
+    use_gitignore: true
+
+build:
+  number: 0
+  skip:
+    # molina, which mogeometry builds on, is x86-64 Linux only
+    - not (linux and x86_64)
+  script:
+    - mkdir -p ${{ PREFIX }}/lib/mojo
+    - mojo precompile mogeometry -o ${{ PREFIX }}/lib/mojo/mogeometry.mojoc
+
+requirements:
+  # the compiler finds imported .mojoc files in its own environment, so
+  # molina is in build as well as host
+  build:
+    - mojo-compiler ==${{ mojo_version }}
+    - molina ==${{ molina_version }}
+  host:
+    - mojo-compiler ==${{ mojo_version }}
+    - molina ==${{ molina_version }}
+  run:
+    - mojo-compiler ==${{ mojo_version }}
+    - molina ==${{ molina_version }}
+
+tests:
+  - script:
+      - if: unix
+        then:
+          - mojo run test_package.mojo
+    files:
+      recipe:
+        - test_package.mojo
+  - package_contents:
+      files:
+        - lib/mojo/mogeometry.mojoc
+
+about:
+  homepage: https://github.com/bpr/mogeometry
+  repository: https://github.com/bpr/mogeometry
+  documentation: https://github.com/bpr/mogeometry#readme
+  license: MIT
+  license_file:
+    - LICENSE
+    - NOTICE
+  summary: Geometry processing on surface meshes and point clouds, a Mojo port of geometry-central
+  description: |
+    mogeometry is a Mojo port of geometry-central: halfedge surface meshes
+    (manifold and general) and point clouds, with their geometry (lengths,
+    angles, curvatures, DEC operators), intrinsic triangulations, geodesic
+    distance (the heat method, exact polyhedral geodesics, fast marching),
+    vector heat and signed heat methods, direction fields, parameterization
+    (BFF), remeshing, and mesh I/O. Its linear algebra is molina.
+
+extra:
+  maintainers:
+    - bpr
