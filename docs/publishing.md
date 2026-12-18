@@ -27,10 +27,10 @@ channel:
 
 ```sh
 (cd ../molina && rattler-build build --recipe conda.recipe/recipe.yaml \
-  -c conda-forge -c https://conda.modular.com/max-nightly)
+  -c conda-forge -c https://conda.modular.com/max)
 rattler-build build --recipe conda.recipe/recipe.yaml \
-  -c conda-forge -c https://conda.modular.com/max-nightly \
-  -c ../molina/output
+  -c conda-forge -c https://conda.modular.com/max \
+  -c https://prefix.dev/modular-community -c ../molina/output
 ```
 
 The molina package must be built from the commit `pixi.toml` pins, with
@@ -49,14 +49,10 @@ It does **not** use `max-nightly`. A recipe that needs a nightly compiler
 can't resolve its dependencies there. The CI records the failure, and a
 recipe still failing after four weeks is deleted automatically.
 
-So mogeometry can be submitted once both of these hold:
-
-1. `mojo-compiler 1.3.0` is on the stable `max` channel. mogeometry needs
-   Mojo 1.3, which is only on the nightly channel so far (its fourth
-   release candidate, 1.3.0rc4, since 2026-12-17); until then the recipe
-   pins the newest release candidate.
-2. molina, built with that compiler, is on modular-community (submit it
-   first; see molina's `docs/publishing.md`).
+mogeometry needs Mojo 1.3. Mojo 1.3.0 has been on the stable `max`
+channel since 2026-12-17, and the recipe pins it. It can be submitted
+once molina, built with that compiler, is on modular-community (submit
+molina first; see molina's `docs/publishing.md`).
 
 ### Submitting
 

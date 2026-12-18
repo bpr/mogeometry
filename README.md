@@ -158,13 +158,12 @@ To use mogeometry from another project, put this directory on the
 include path (`-I path/to/mogeometry`) or use `build/mogeometry.mojoc`,
 with molina installed in the same environment.
 
-mogeometry targets Mojo 1.3. Until 1.3.0 is released, `pixi.toml` pins
-its newest release candidate (`1.3.0rc4`), the same one as MojoDEC and
-molina.
+mogeometry targets Mojo 1.3: `pixi.toml` pins Mojo 1.3.0 from the stable
+channel, as MojoDEC and molina do.
 
-There is also a conda recipe (`conda.recipe/`). mogeometry will go on
-the modular-community channel once Mojo 1.3.0 is released, after molina
-(see `docs/publishing.md`).
+There is also a conda recipe (`conda.recipe/`), built for Mojo 1.3.0, for
+the modular-community channel, where it follows molina (see
+`docs/publishing.md`).
 
 ## License
 

@@ -89,7 +89,7 @@ The reference-data pipeline tests all of it against geometry-central.
 All tooling runs through pixi (linux-64 only):
 
 ```sh
-pixi install                 # Mojo 1.3 nightly (MojoDEC's version) + MAX, Python, molina
+pixi install                 # Mojo 1.3.0 (MojoDEC's version) + MAX, Python, molina
 pixi run test                # every tests/test_*.mojo
 pixi run test-release        # tests with -D ASSERT=none
 pixi run package             # build/mogeometry.mojoc
@@ -169,13 +169,13 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 - **No MojoDEC dependency.** mogeometry imports nothing from mojodec, so
   that MojoDEC can import mogeometry later. Code it needs from MojoDEC
   moves into molina (if it is linear algebra) or is ported here.
-- **Pinned Mojo.** mogeometry targets Mojo 1.3, to be released on the
-  modular-community channel when 1.3.0 is the stable Mojo; it must not
-  need a 1.4 nightly. `pixi.toml` pins `mojo` and `max-core` to the same
-  1.3 release candidate as MojoDEC (`1.3.0rc4` and `26.8.0rc4`), so the
-  two can be built together later. When MojoDEC moves (to the next
-  candidate, then 1.3.0), move the pins and the build variant with it,
-  and `mojo_version` in `conda.recipe/recipe.yaml`. The conda package
+- **Pinned Mojo.** mogeometry targets Mojo 1.3.0, the stable release
+  (2026-12-17), and is released on the modular-community channel; it
+  must not need a 1.4 nightly. `pixi.toml` takes Mojo from the stable
+  channel and pins `mojo` and `max-core` exactly, to the same releases as
+  MojoDEC (`1.3.0` and `26.8.0`), so the two can be built together later.
+  When MojoDEC moves to a new Mojo, move the pins and the build variant
+  with it, and `mojo_version` in `conda.recipe/recipe.yaml`. The conda package
   depends on the `molina` package, pinned exactly (`molina_version`;
   `docs/publishing.md`), so molina is released first.
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`

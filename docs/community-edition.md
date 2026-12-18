@@ -1,46 +1,43 @@
 # Submitting mogeometry to modular-community
 
-Wait until both of these are available:
+It can be submitted once **molina is on modular-community**, built with
+Mojo 1.3.0: mogeometry's package depends on it (see molina's
+`docs/community-edition.md`). The modular-community CI builds only
+against the stable channel (`https://conda.modular.com/max`), never
+`max-nightly`, and a recipe that fails CI is deleted automatically after
+four weeks.
 
-- **Mojo 1.3.0 stable.** The modular-community CI builds only against the
-  stable channel (`https://conda.modular.com/max`), never `max-nightly`,
-  and mogeometry needs Mojo 1.3.
-- **molina on modular-community**, built with Mojo 1.3.0. mogeometry's
-  package depends on it (see molina's `docs/community-edition.md`).
-
-A recipe that fails CI is deleted automatically after four weeks.
-
-To check:
+To check whether molina is published:
 
 ```sh
-pixi search -c https://conda.modular.com/max mojo-compiler
 pixi search -c https://prefix.dev/modular-community -c https://conda.modular.com/max molina
 ```
 
-Status as of 2026-12-17: the stable channel has Mojo 1.2.0, and molina
-isn't published yet. Mojo 1.3 is at its fourth release candidate,
-`1.3.0rc4` (on the nightly channel), which `pixi.toml` and the recipe pin.
-The recipe builds and passes its test from the working tree with
-`1.3.0rc4` and a molina package built locally from molina's own recipe.
+Status as of 2026-12-17: Mojo 1.3.0 is on the stable channel (released
+that day), and `pixi.toml` and the recipe pin it. The tests pass on it,
+and the recipe builds and passes its test with the CI's channels and a
+molina package built locally from molina's own recipe at the commit
+`pixi.toml` pins. molina isn't published yet.
 
 ## Checklist
 
 ### 1. Update mogeometry
 
-- [ ] In `pixi.toml`, move the pins from the release candidate to the
+- [x] In `pixi.toml`, move the pins from the release candidate to the
       releases, as MojoDEC does: `mojo = "==1.3.0"`, `max-core` to the
       MAX release that pairs with it, and the `mojo-compiler` build
       variant `["1.3.0"]`; and move `channels` to
       `https://conda.modular.com/max`. Bump molina's `rev` to the commit
       released for 1.3.0.
-- [ ] Run `pixi install`, `pixi run test` and `pixi run doc-check`, and fix
-      anything 1.3.0 broke.
-- [ ] In `conda.recipe/recipe.yaml`, set `mojo_version: "1.3.0"` and
-      `molina_version` to the molina release. Bump `version` too if you're
-      releasing more than 0.1.0, and keep it in step with `version` in
-      `pixi.toml`.
-- [ ] Build and test the package locally against the stable channel and
-      modular-community:
+- [x] Run `pixi install`, `pixi run test` and `pixi run doc-check`, and fix
+      anything 1.3.0 broke (nothing did).
+- [x] In `conda.recipe/recipe.yaml`, set `mojo_version: "1.3.0"`.
+- [ ] Set `molina_version` to the molina release, if it isn't 0.1.0.
+      Bump `version` too if you're releasing more than 0.1.0, and keep it
+      in step with `version` in `pixi.toml`.
+- [ ] Once molina is published, build and test the package locally
+      against the stable channel and modular-community (done already with
+      `-c ../molina/output` in place of the published molina):
       ```sh
       rattler-build build --recipe conda.recipe/recipe.yaml \
         -c conda-forge -c https://conda.modular.com/max \

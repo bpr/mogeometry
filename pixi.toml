@@ -1,6 +1,6 @@
 [workspace]
 authors = ["Brian Rogoff <brogoff@gmail.com>"]
-channels = ["https://conda.modular.com/max-nightly", "conda-forge"]
+channels = ["https://conda.modular.com/max", "conda-forge"]
 name = "mogeometry"
 platforms = ["linux-64"]
 version = "0.1.0"
@@ -10,7 +10,7 @@ preview = ["pixi-build"]
 # pixi compiles molina from source with this Mojo; a .mojoc loads only in
 # the compiler that built it, so keep this equal to the mojo pin below
 [workspace.build-variants]
-mojo-compiler = ["1.3.0rc4"]
+mojo-compiler = ["1.3.0"]
 
 [tasks]
 test = "bash tests/run_all.sh"
@@ -32,13 +32,13 @@ ref-mojodec = "bash tests/data/build_mojodec_reference.sh"
 doc-check = "python docs/check_docstrings.py"
 
 [dependencies]
-# the nightly MojoDEC's pixi.lock records, so mogeometry can be built
-# into MojoDEC later; move it with the build variant above
-mojo = "==1.3.0rc4"
-max-core = "==26.8.0rc4"
+# the release MojoDEC pins too, so mogeometry can be built into MojoDEC
+# later; move it with the build variant above
+mojo = "==1.3.0"
+max-core = "==26.8.0"
 # the linear algebra (github.com/bpr/molina); to work on both at once,
 # use { path = "../molina" } locally and don't commit it
-molina = { git = "https://github.com/bpr/molina", rev = "16e96049959a9957519d718001b77710a03f4b9c" }
+molina = { git = "https://github.com/bpr/molina", rev = "6d4999f6e02ddc3aae47595b703d2931423f928d" }
 python = ">=3.12,<3.14"
 
 # Reference data: C++ drivers that call geometry-central and write the
