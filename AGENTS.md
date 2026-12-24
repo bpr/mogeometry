@@ -154,7 +154,8 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 ## Tech stack and toolchain
 
 - **molina dependency.** `pixi.toml` takes molina as a git dependency
-  pinned to a commit (`rev`). pixi builds it with this workspace's Mojo,
+  on its current state, never on a commit (no `rev`; `pixi.lock` records
+  the one in use). pixi builds it with this workspace's Mojo,
   set by `[workspace.build-variants] mojo-compiler`, which must equal
   the `mojo` pin (a `.mojoc` loads only in the Mojo that built it), and
   installs `molina.mojoc` into the environment, so code compiles with
@@ -164,7 +165,7 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
   (refinement steps, supernodal layout), `SparseCholesky` (SPD, no
   refinement), `cg`/`minres` (keyword options, `nullspace=`), and
   `eigsh` are all described there. A fix molina needs goes into molina,
-  with its tests; then move `rev`. To work on both at once, set the
+  with its tests; then `pixi update molina`. To work on both at once, set the
   dependency to `{ path = "../molina" }` locally and don't commit that.
 - **No MojoDEC dependency.** mogeometry imports nothing from mojodec, so
   that MojoDEC can import mogeometry later. Code it needs from MojoDEC

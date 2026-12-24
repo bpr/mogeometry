@@ -24,8 +24,8 @@ AGENTS.md.
 - After changing doc strings, run `pixi run doc-check`; if it improved,
   `pixi run doc-check --update` lowers the baseline.
 - A change molina needs (a solver option, a bug) goes into molina,
-  with its tests there, not into a copy here; then move its `rev` in
-  `pixi.toml`.
+  with its tests there, not into a copy here; then run `pixi update
+  molina`.
 - Don't import mojodec: MojoDEC may depend on mogeometry, not the
   other way.
 
