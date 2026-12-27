@@ -153,20 +153,20 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 
 ## Tech stack and toolchain
 
-- **molina dependency.** `pixi.toml` takes molina as a git dependency
-  on its current state, never on a commit (no `rev`; `pixi.lock` records
-  the one in use). pixi builds it with this workspace's Mojo,
-  set by `[workspace.build-variants] mojo-compiler`, which must equal
-  the `mojo` pin (a `.mojoc` loads only in the Mojo that built it), and
-  installs `molina.mojoc` into the environment, so code compiles with
-  `-I .` alone. This needs pixi 0.84 or newer. Sparse matrices and
+- **molina dependency.** molina comes from Mojo Forge
+  (`https://forge.mojolang.org`): a release, with a lower bound in
+  `pixi.toml` and the version in use in `pixi.lock`. The package installs
+  molina's sources into the environment, so code compiles with `-I .`
+  alone. Sparse matrices and
   solvers: `from molina import CSRMatrix, SparseCholesky`. Read
   `../molina/AGENTS.md` before using the solvers: `SparseLDLT`
   (refinement steps, supernodal layout), `SparseCholesky` (SPD, no
   refinement), `cg`/`minres` (keyword options, `nullspace=`), and
   `eigsh` are all described there. A fix molina needs goes into molina,
-  with its tests; then `pixi update molina`. To work on both at once, set the
-  dependency to `{ path = "../molina" }` locally and don't commit that.
+  with its tests; release it, then `pixi update molina`, and raise the
+  bound if mogeometry needs the fix. To work on both at once, set the
+  dependency to `{ path = "../molina" }` locally (pixi 0.84 or newer) and
+  don't commit that.
 - **No MojoDEC dependency.** mogeometry imports nothing from mojodec, so
   that MojoDEC can import mogeometry later. Code it needs from MojoDEC
   moves into molina (if it is linear algebra) or is ported here.

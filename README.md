@@ -141,8 +141,8 @@ reasons behind them.
 ## Setup
 
 Linux x86-64 only: molina's thread pool uses Linux futexes. You need
-[pixi](https://pixi.sh) 0.84 or newer (`pixi self-update`), which builds
-molina from git.
+[pixi](https://pixi.sh) 0.84 or newer (`pixi self-update`), which takes
+molina from Mojo Forge.
 
 ```sh
 pixi install                # Mojo 1.3 and molina
