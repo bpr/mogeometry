@@ -1,13 +1,11 @@
 # rattler-build recipe for mogeometry. See docs/publishing.md.
 #
-# mogeometry depends on the molina package. Until molina is on
-# modular-community, build molina's package first (in ../molina, with its
-# own conda.recipe) and add its output directory as a channel. Local build
-# (from the repository root; builds the working tree):
+# mogeometry depends on the molina package, which is on modular-community.
+# Local build (from the repository root; builds the working tree):
 #
 #   rattler-build build --recipe conda.recipe/recipe.yaml \
 #     -c conda-forge -c https://conda.modular.com/max \
-#     -c https://prefix.dev/modular-community -c ../molina/output
+#     -c https://prefix.dev/modular-community
 #
 # The copy submitted to modular-community (recipes/mogeometry/recipe.yaml)
 # replaces `source` with the GitHub repository at a full commit SHA.

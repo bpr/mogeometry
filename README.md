@@ -162,8 +162,7 @@ mogeometry targets Mojo 1.3: `pixi.toml` pins Mojo 1.3.0 from the stable
 channel, as MojoDEC and molina do.
 
 There is also a conda recipe (`conda.recipe/`), built for Mojo 1.3.0, for
-the modular-community channel, where it follows molina (see
-`docs/publishing.md`).
+the modular-community channel (see `docs/publishing.md`).
 
 ## License
 

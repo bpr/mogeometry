@@ -175,8 +175,8 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
   must not need a 1.4 nightly. `pixi.toml` takes Mojo from the stable
   channel and pins `mojo` and `max-core` exactly, to the same releases as
   MojoDEC (`1.3.0` and `26.8.0`), so the two can be built together later.
-  When MojoDEC moves to a new Mojo, move the pins and the build variant
-  with it, and `mojo_version` in `conda.recipe/recipe.yaml`. The conda package
+  When MojoDEC moves to a new Mojo, move the pins with it, and
+  `mojo_version` in `conda.recipe/recipe.yaml`. The conda package
   depends on the `molina` package, pinned exactly (`molina_version`;
   `docs/publishing.md`), so molina is released first.
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`

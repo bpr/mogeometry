@@ -1,23 +1,14 @@
 # Submitting mogeometry to modular-community
 
-It can be submitted once **molina is on modular-community**, built with
-Mojo 1.3.0: mogeometry's package depends on it (see molina's
-`docs/community-edition.md`). The modular-community CI builds only
-against the stable channel (`https://conda.modular.com/max`), never
-`max-nightly`, and a recipe that fails CI is deleted automatically after
-four weeks.
+mogeometry's package depends on molina, which is on modular-community
+(0.1.0, built with Mojo 1.3.0, since 2026-12-22). The modular-community CI
+builds only against the stable channel (`https://conda.modular.com/max`),
+never `max-nightly`, and a recipe that fails CI is deleted automatically
+after four weeks.
 
-To check whether molina is published:
-
-```sh
-pixi search -c https://prefix.dev/modular-community -c https://conda.modular.com/max molina
-```
-
-Status as of 2026-12-17: Mojo 1.3.0 is on the stable channel (released
-that day), and `pixi.toml` and the recipe pin it. The tests pass on it,
-and the recipe builds and passes its test with the CI's channels and a
-molina package built locally from molina's own recipe at the commit
-`pixi.toml` pins. molina isn't published yet.
+Status as of 2026-12-27: ready to submit. The branch `add-mogeometry` of the
+fork has the recipe, which builds and passes its test with the CI's
+channels. It isn't pushed yet, and no pull request is open.
 
 ## Checklist
 
@@ -32,37 +23,36 @@ molina package built locally from molina's own recipe at the commit
 - [x] Run `pixi install`, `pixi run test` and `pixi run doc-check`, and fix
       anything 1.3.0 broke (nothing did).
 - [x] In `conda.recipe/recipe.yaml`, set `mojo_version: "1.3.0"`.
-- [ ] Set `molina_version` to the molina release, if it isn't 0.1.0.
+- [x] Set `molina_version` to the molina release, if it isn't 0.1.0.
       Bump `version` too if you're releasing more than 0.1.0, and keep it
       in step with `version` in `pixi.toml`.
-- [ ] Once molina is published, build and test the package locally
-      against the stable channel and modular-community (done already with
-      `-c ../molina/output` in place of the published molina):
+- [x] Once molina is published, build and test the package locally
+      against the stable channel and modular-community:
       ```sh
       rattler-build build --recipe conda.recipe/recipe.yaml \
         -c conda-forge -c https://conda.modular.com/max \
         -c https://prefix.dev/modular-community
       ```
       The test should print `mogeometry package OK` and `all tests passed!`.
-- [ ] Commit and push. Note the full 40-character hash: `git rev-parse HEAD`.
+- [x] Commit and push. Note the full 40-character hash: `git rev-parse HEAD`.
 - [ ] Optional: tag it, `git tag v0.1.0 && git push --tags`.
 
 ### 2. Add the recipe to your modular-community fork
 
-- [ ] Sync the fork with upstream and create a branch, e.g.
+- [x] Sync the fork with upstream and create a branch, e.g.
       `add-mogeometry`.
-- [ ] Create `recipes/mogeometry/` with copies of
+- [x] Create `recipes/mogeometry/` with copies of
       `conda.recipe/recipe.yaml` and `conda.recipe/test_package.mojo`.
-- [ ] In `recipes/mogeometry/recipe.yaml`:
-  - [ ] Replace the `source` entry (`path: ..`) with the pushed commit:
+- [x] In `recipes/mogeometry/recipe.yaml`:
+  - [x] Replace the `source` entry (`path: ..`) with the pushed commit:
         ```yaml
         source:
           - git: https://github.com/bpr/mogeometry.git
             rev: <full 40-character commit hash>
         ```
-  - [ ] Delete the header comment, which refers to files in the
+  - [x] Delete the header comment, which refers to files in the
         mogeometry repo.
-- [ ] Build it with the channels the CI uses:
+- [x] Build it with the channels the CI uses:
       ```sh
       rattler-build build --recipe recipes/mogeometry/recipe.yaml \
         -c conda-forge -c https://conda.modular.com/max \
