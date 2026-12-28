@@ -14,9 +14,8 @@ from mogeometry import (
     SignedHeatOptions,
     SignedHeatSolver,
     SurfacePoint,
-    SurfacePointType,
     Vector3,
-    VertexData,
+    Vertex,
     VertexPositionGeometry,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
@@ -35,7 +34,7 @@ through faces with its normals preserved; most families under 100)."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -124,58 +123,61 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "delaunay":
-                c.delaunay = atol(x[1]) == 1
-            elif x[0] == "query":
-                var q = Query()
-                q.t_coef = _bits(x[1])
-                q.preserve = atol(x[2]) == 1
-                q.constraint = String(x[3])
-                q.soft = _bits(x[4])
-                for _ in range(atol(x[5])):
-                    var y = lines[i].split(" ")
+                case "delaunay":
+                    c.delaunay = atol(x[1]) == 1
+                case "query":
+                    var q = Query()
+                    q.t_coef = _bits(x[1])
+                    q.preserve = atol(x[2]) == 1
+                    q.constraint = String(x[3])
+                    q.soft = _bits(x[4])
+                    for _ in range(atol(x[5])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        q.curves.append(
+                            CurveSpec(atol(y[1]) == 1, _sources(y, 2))
+                        )
+                    var z = lines[i].split(" ")
                     i += 1
-                    q.curves.append(CurveSpec(atol(y[1]) == 1, _sources(y, 2)))
-                var z = lines[i].split(" ")
-                i += 1
-                q.points = _sources(z, 1)
-                var r = lines[i].split(" ")
-                i += 1
-                if r[0] == "threw":
-                    q.threw = True
-                else:
-                    q.stride = atol(r[1])
-                    for j in range(atol(r[2])):
-                        q.vals.append(_bits(r[3 + j]))
-                c.queries.append(q^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                    q.points = _sources(z, 1)
+                    var r = lines[i].split(" ")
+                    i += 1
+                    if r[0] == "threw":
+                        q.threw = True
+                    else:
+                        q.stride = atol(r[1])
+                        for j in range(atol(r[2])):
+                            q.vals.append(_bits(r[3 + j]))
+                    c.queries.append(q^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -296,7 +298,7 @@ def test_signed_heat_matches_geometry_central() raises:
             assert_equal(j, len(q.vals), label)
             var fam = _family(q)
             worst[fam] = max(worst.get(fam, 0.0), err)
-            assert_true(err <= TOLERANCE, String(label, err, " roundoffs"))
+            assert_true(err <= TOLERANCE, String(t"{label}{err} roundoffs"))
     for e in worst.items():
         print("   ", e.key, "worst:", e.value, "roundoffs")
     # the regular torus's curve through faces (three queries) and bob's
@@ -424,9 +426,7 @@ def test_level_set_constraints_hold() raises:
     for w in mesh.adjacent_vertices(b):
         ring_b.append(SurfacePoint(w))
     ring_b.append(ring_b[0])
-    var phi = solver.compute_distance(
-        geom, [Curve(List[SurfacePoint](copy=ring_a))]
-    )
+    var phi = solver.compute_distance(geom, [Curve(ring_a.copy())])
     for p in ring_a:
         assert_equal(phi[p.vertex], 0.0)
     # through faces: midpoints of the spokes around a
@@ -434,9 +434,7 @@ def test_level_set_constraints_hold() raises:
     for he in mesh.outgoing_halfedges(a):
         mids.append(SurfacePoint(mesh.edge(he), 0.5))
     mids.append(mids[0])
-    var psi = solver.compute_distance(
-        geom, [Curve(List[SurfacePoint](copy=mids))]
-    )
+    var psi = solver.compute_distance(geom, [Curve(mids.copy())])
     for p in mids:
         var at = 0.5 * (
             psi[mesh.first_vertex(p.edge)] + psi[mesh.second_vertex(p.edge)]
@@ -445,14 +443,14 @@ def test_level_set_constraints_hold() raises:
     var multi = solver.compute_distance(
         geom,
         [
-            Curve(List[SurfacePoint](copy=ring_a)),
-            Curve(List[SurfacePoint](copy=ring_b)),
+            Curve(ring_a.copy()),
+            Curve(ring_b.copy()),
         ],
         SignedHeatOptions(level_set_constraint=LevelSetConstraint.MULTIPLE),
     )
     for ring in [
-        List[SurfacePoint](copy=ring_a),
-        List[SurfacePoint](copy=ring_b),
+        ring_a.copy(),
+        ring_b.copy(),
     ]:
         var v0 = multi[ring[0].vertex]
         for p in ring:
@@ -469,13 +467,13 @@ def test_a_component_without_sources() raises:
     var h = 1.0 / Float64(n - 1)
     var one = _grid(n, h)
     var two = _grid(n, h, 5.0)
-    var faces = List[List[Int]](copy=one[0])
+    var faces = one[0].copy()
     for f in two[0]:
         var g = List[Int]()
         for v in f:
             g.append(v + n * n)
         faces.append(g^)
-    var ps = List[Vector3](copy=one[1])
+    var ps = one[1].copy()
     for p in two[1]:
         ps.append(p)
     var both = make_manifold_surface_mesh_and_geometry(faces, ps)
@@ -498,7 +496,7 @@ def test_a_component_without_sources() raises:
         for i in range(n * n):
             var x = d_both[both.mesh().vertex(i)]
             var y = d_alone[alone.mesh().vertex(i)]
-            assert_true(abs(x - y) < 1e-13, String(i, ": ", x, " ", y))
+            assert_true(abs(x - y) < 1e-13, String(t"{i}: {x} {y}"))
         for v in both.mesh().vertices():
             assert_true(isfinite(d_both[v]))
 
@@ -557,6 +555,29 @@ def test_signed_heat_errors() raises:
         _ = solver.compute_distance(
             other, [SurfacePoint(other.mesh().vertex(0))]
         )
+
+
+def test_rejects_sources_off_the_mesh() raises:
+    """A curve node or point source out of range, or deleted, raises (the
+    dense index of a deleted vertex is -1)."""
+    var geom = _flat_grid(7)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    var solver = SignedHeatSolver(geom)
+    var v = SurfacePoint(geom.mesh().vertex(0))
+    for vertex in [dead, Vertex(-1), Vertex(1_000_000)]:
+        var bad = SurfacePoint(vertex)
+        with assert_raises(contains="there is no element"):
+            _ = solver.compute_distance(geom, [bad])
+        for signed in [False, True]:
+            with assert_raises(contains="there is no element"):
+                _ = solver.compute_distance(geom, [Curve([v, bad], signed)])
 
 
 def main() raises:

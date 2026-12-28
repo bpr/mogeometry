@@ -27,8 +27,8 @@ check for non-oriented meshes is dropped: a manifold mesh is oriented.
 Examples:
 
 ```mojo
-var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
-var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+var mesh = geom.mesh().copy()
+var lengths = geom.edge_lengths().copy()
 var n_flips = flip_to_delaunay(mesh, lengths)
 var idt = EdgeLengthGeometry(mesh^, lengths^)
 ```
@@ -38,12 +38,7 @@ from std.math import isfinite
 
 from molina.parallel import parallel_ranges
 
-from mogeometry.surface.halfedge_element_types import (
-    Edge,
-    EdgeData,
-    Face,
-    Halfedge,
-)
+from mogeometry.surface.halfedge_element_types import Edge, EdgeData, Halfedge
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.utilities.elementary_geometry import (
     layout_triangle_vertex,
@@ -60,7 +55,7 @@ struct FlipType(Equatable, ImplicitlyCopyable, Writable):
     """Selects the geometry `flip_to_delaunay()` flips in."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime EUCLIDEAN = FlipType(0)
@@ -166,7 +161,7 @@ def _halfedge_cotan_weight(
     return cot / 2.0
 
 
-@no_inline
+@inline(.never)
 def _should_flip(
     mesh: ManifoldSurfaceMesh,
     lengths: EdgeData[Float64],
@@ -223,7 +218,7 @@ comptime _QUEUED: UInt8 = 4
 """`flip_to_delaunay`: the edge is waiting in the queue."""
 
 
-@always_inline
+@inline(.always)
 def _touch(mut state: List[UInt8], mut queue: List[Edge], e: Edge):
     """Marks an edge beside a flip touched, and queues it unless it is
     queued already."""
@@ -272,23 +267,29 @@ def flip_to_delaunay(
     # tested again. Each edge's state is one byte: whether the first test
     # failed, whether a flip touched it, whether it is queued.
     var n_slots = mesh.n_edges_capacity()
+    # SAFETY: `first_sweep` writes every entry before one is read.
     var state = List[UInt8](unsafe_uninit_length=n_slots)
     var stp = mut_ptr(state)
-    # (read only)
-    var mp = Pointer(to=mesh).unsafe_origin_cast[MutUntrackedOrigin]()
-    var lp = Pointer(to=edge_lengths).unsafe_origin_cast[MutUntrackedOrigin]()
+    # SAFETY: the caller's `mesh` and `edge_lengths` outlive `first_sweep`, the
+    # only user of these pointers, and it only reads them.
+    var mp = Pointer(to=mesh).unsafe_origin_cast[MutUnsafeUntrackedOrigin]()
+    var lp = Pointer(to=edge_lengths).unsafe_origin_cast[
+        MutUnsafeUntrackedOrigin
+    ]()
 
     def first_sweep(
         chunk: Int, lo: Int, hi: Int
     ) {stp, mp, lp, flip_type, delaunay_eps}:
+        # SAFETY: `i` is below `n_slots`, the length of `state`, and each chunk
+        # writes its own entries.
         for i in range(lo, hi):
             var e = Edge(i)
             if mp[].is_dead(e):
-                stp[unsafe_offset=i] = 0
+                stp.unsafe_offset(i)[] = 0
             elif _should_flip(mp[], lp[], e, flip_type, delaunay_eps):
-                stp[unsafe_offset=i] = _QUEUED | _FAILED
+                stp.unsafe_offset(i)[] = _QUEUED | _FAILED
             else:
-                stp[unsafe_offset=i] = _QUEUED
+                stp.unsafe_offset(i)[] = _QUEUED
 
     parallel_ranges(n_slots, _PARALLEL_EDGES, first_sweep)
     var queue = List[Edge]()

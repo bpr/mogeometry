@@ -105,6 +105,7 @@ from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_point import (
     SurfacePoint,
     SurfacePointType,
+    _check_point,
     shared_edge,
     shared_face,
 )
@@ -163,9 +164,13 @@ def fmm_distance(
         reach: components without a source).
 
     Raises:
-        Error: If a face is not a triangle, or (signed) consecutive points
-            of a curve share no face.
+        Error: If a face is not a triangle, (signed) consecutive points of a
+            curve share no face, or a source is at an element the mesh does not
+            have (out of range or deleted).
     """
+    for ref curve in curves:
+        for ref x in curve:
+            _check_point(geom.mesh(), x.point, "fmm_distance")
     comptime Q = Quantity
     geom.require[Q.EDGE_LENGTHS]()
     geom.require[Q.CORNER_ANGLES]()
@@ -198,11 +203,12 @@ def fmm_distance(
         reach).
 
     Raises:
-        Error: If a face is not a triangle, or (signed) consecutive points
-            share no face.
+        Error: If a face is not a triangle, (signed) consecutive points share no
+            face, or a source is at an element the mesh does not have (out of
+            range or deleted).
     """
     var curves = List[List[InitialDistance]]()
-    curves.append(List[InitialDistance](copy=sources))
+    curves.append(sources.copy())
     return fmm_distance(geom, curves, signed=signed)
 
 
@@ -434,7 +440,7 @@ struct _State(Movable):
 
     def __init__(out self, mesh: ManifoldSurfaceMesh):
         """Makes the state: every distance infinite, every sign 1."""
-        self.distances = VertexData[Float64](mesh, inf[DType.float64]())
+        self.distances = VertexData[Float64](mesh, inf[.float64]())
         self.signs = VertexData[Int](mesh, 1)
         self.finalized = VertexData[Bool](mesh, False)
         self.is_source = VertexData[Bool](mesh, False)
@@ -798,82 +804,84 @@ def _init_distances(
             ref p = x.point
             var label = next_label
             next_label += 1
-            if p.type == SurfacePointType.VERTEX:
-                st.add_candidate(p.vertex, x.distance, label)
-                st.is_source[p.vertex] = True
-            elif p.type == SurfacePointType.EDGE:
-                var v_a = mesh.first_vertex(p.edge)
-                var v_b = mesh.second_vertex(p.edge)
-                var l = lengths[p.edge]
-                st.add_candidate(
-                    v_a,
-                    x.distance + Float64(st.signs[v_a]) * p.t_edge * l,
-                    label,
-                )
-                st.add_candidate(
-                    v_b,
-                    x.distance + Float64(st.signs[v_b]) * (1.0 - p.t_edge) * l,
-                    label,
-                )
-                st.is_source[v_a] = True
-                st.is_source[v_b] = True
-                st.mark_source_base_edge(p.edge, label)
-            else:
-                var he = mesh.halfedge(p.face)
-                var he1 = mesh.next(he)
-                var he2 = mesh.next(he1)
-                var v_a = mesh.vertex(he)
-                var v_b = mesh.vertex(he1)
-                var v_c = mesh.vertex(he2)
-                var l_ab = lengths[mesh.edge(he)]
-                var l_bc = lengths[mesh.edge(he1)]
-                var l_ca = lengths[mesh.edge(he2)]
-                var l_ab2 = l_ab * l_ab
-                var l_bc2 = l_bc * l_bc
-                var l_ca2 = l_ca * l_ca
-                var u = p.face_coords.x
-                var v = p.face_coords.y
-                var w = p.face_coords.z
-                # squared distances from the point to A, B, C
-                var dist2_a = (
-                    l_ab2 * (v * (1.0 - u))
-                    + l_ca2 * (w * (1.0 - u))
-                    - l_bc2 * v * w
-                )
-                var dist2_b = (
-                    l_ab2 * (u * (1.0 - v))
-                    + l_bc2 * (w * (1.0 - v))
-                    - l_ca2 * u * w
-                )
-                var dist2_c = (
-                    l_ca2 * (u * (1.0 - w))
-                    + l_bc2 * (v * (1.0 - w))
-                    - l_ab2 * u * v
-                )
-                st.add_candidate(
-                    v_a,
-                    x.distance
-                    + Float64(st.signs[v_a]) * sqrt(max(0.0, dist2_a)),
-                    label,
-                )
-                st.add_candidate(
-                    v_b,
-                    x.distance
-                    + Float64(st.signs[v_b]) * sqrt(max(0.0, dist2_b)),
-                    label,
-                )
-                st.add_candidate(
-                    v_c,
-                    x.distance
-                    + Float64(st.signs[v_c]) * sqrt(max(0.0, dist2_c)),
-                    label,
-                )
-                st.is_source[v_a] = True
-                st.is_source[v_b] = True
-                st.is_source[v_c] = True
-                st.mark_source_base_edge(mesh.edge(he), label)
-                st.mark_source_base_edge(mesh.edge(he1), label)
-                st.mark_source_base_edge(mesh.edge(he2), label)
+            match p.type:
+                case .VERTEX:
+                    st.add_candidate(p.vertex, x.distance, label)
+                    st.is_source[p.vertex] = True
+                case .EDGE:
+                    var v_a = mesh.first_vertex(p.edge)
+                    var v_b = mesh.second_vertex(p.edge)
+                    var l = lengths[p.edge]
+                    st.add_candidate(
+                        v_a,
+                        x.distance + Float64(st.signs[v_a]) * p.t_edge * l,
+                        label,
+                    )
+                    st.add_candidate(
+                        v_b,
+                        x.distance
+                        + Float64(st.signs[v_b]) * (1.0 - p.t_edge) * l,
+                        label,
+                    )
+                    st.is_source[v_a] = True
+                    st.is_source[v_b] = True
+                    st.mark_source_base_edge(p.edge, label)
+                case _:
+                    var he = mesh.halfedge(p.face)
+                    var he1 = mesh.next(he)
+                    var he2 = mesh.next(he1)
+                    var v_a = mesh.vertex(he)
+                    var v_b = mesh.vertex(he1)
+                    var v_c = mesh.vertex(he2)
+                    var l_ab = lengths[mesh.edge(he)]
+                    var l_bc = lengths[mesh.edge(he1)]
+                    var l_ca = lengths[mesh.edge(he2)]
+                    var l_ab2 = l_ab * l_ab
+                    var l_bc2 = l_bc * l_bc
+                    var l_ca2 = l_ca * l_ca
+                    var u = p.face_coords.x
+                    var v = p.face_coords.y
+                    var w = p.face_coords.z
+                    # squared distances from the point to A, B, C
+                    var dist2_a = (
+                        l_ab2 * (v * (1.0 - u))
+                        + l_ca2 * (w * (1.0 - u))
+                        - l_bc2 * v * w
+                    )
+                    var dist2_b = (
+                        l_ab2 * (u * (1.0 - v))
+                        + l_bc2 * (w * (1.0 - v))
+                        - l_ca2 * u * w
+                    )
+                    var dist2_c = (
+                        l_ca2 * (u * (1.0 - w))
+                        + l_bc2 * (v * (1.0 - w))
+                        - l_ab2 * u * v
+                    )
+                    st.add_candidate(
+                        v_a,
+                        x.distance
+                        + Float64(st.signs[v_a]) * sqrt(max(0.0, dist2_a)),
+                        label,
+                    )
+                    st.add_candidate(
+                        v_b,
+                        x.distance
+                        + Float64(st.signs[v_b]) * sqrt(max(0.0, dist2_b)),
+                        label,
+                    )
+                    st.add_candidate(
+                        v_c,
+                        x.distance
+                        + Float64(st.signs[v_c]) * sqrt(max(0.0, dist2_c)),
+                        label,
+                    )
+                    st.is_source[v_a] = True
+                    st.is_source[v_b] = True
+                    st.is_source[v_c] = True
+                    st.mark_source_base_edge(mesh.edge(he), label)
+                    st.mark_source_base_edge(mesh.edge(he1), label)
+                    st.mark_source_base_edge(mesh.edge(he2), label)
 
 
 def _update_across(

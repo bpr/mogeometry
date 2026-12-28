@@ -53,8 +53,9 @@ then never recomputed or freed.
 - The geometry owns its cloud and positions (`cloud()`,
   `positions_mut()`); after `positions_mut()`, the next `require`
   recomputes everything required (geometry-central's
-  `refreshQuantities()`, which is also here). In debug builds, reading
-  a quantity not computed, or stale, stops the program.
+  `refreshQuantities()`, which is also here), as it does after
+  `k_neighbor_size` changes. Reading a quantity not computed or, in debug
+  builds, stale stops the program.
 - `require[q]()` with a `PointQuantity` replaces the named
   `requireNormals()` and the others; `tuftedMesh` and `tuftedGeom` are
   one `TuftedCover` (`tufted_cover()`), whose vertices are copies of the
@@ -65,8 +66,7 @@ then never recomputed or freed.
   column pivoting, not Eigen's Householder QR (the same solutions, up to
   rounding; a neighborhood on one line gets the basic solution, as
   Eigen's does).
-- `reinterpret_to` and `k_neighbor_size` changes after construction are
-  not ported: give `k_neighbors` when building.
+- `reinterpret_to` is not ported.
 - The neighbors, tangent coordinates, and tangent transport are
   `PointLists`, each quantity in one array, not a list per point
   (`neighbors().neighbors[p]`, `tangent_coordinates()[p]`, and
@@ -88,7 +88,8 @@ var l = geom.laplacian().copy()
 ```
 """
 
-from std.math import isfinite, sqrt
+from std.math import sqrt
+from std.os import abort
 from std.sys.intrinsics import prefetch
 
 from molina import CSRMatrix
@@ -237,7 +238,7 @@ def best_fit_normal(offsets: List[Vector3]) -> Vector3:
     Returns:
         The normal; NaN if it is undefined (no offsets, or all zero).
     """
-    var rows = List[Vector3](copy=offsets)
+    var rows = offsets.copy()
     return _best_fit_normal_in_place(rows)
 
 
@@ -393,21 +394,25 @@ comptime _PARALLEL_POINTS = 512
 microsecond)."""
 
 
-@always_inline
+@inline(.always)
 def _imm[
     T: Copyable & Deinitable
-](list: List[T]) -> Pointer[T, ImmUntrackedOrigin]:
+](list: List[T]) -> Pointer[T, ImmUnsafeUntrackedOrigin]:
     """Returns a list's storage, for the parallel loops to read."""
-    return list.unsafe_ptr().unsafe_origin_cast[ImmUntrackedOrigin]()
+    # SAFETY: the untracked origin does not keep the list alive or stop it from
+    # growing: the callers' lists outlive their loops, which do not resize them.
+    return list.unsafe_ptr().unsafe_origin_cast[ImmUnsafeUntrackedOrigin]()
 
 
-@always_inline
+@inline(.always)
 def _mut[
     T: Copyable & Deinitable
-](mut list: List[T]) -> Pointer[T, MutUntrackedOrigin]:
+](mut list: List[T]) -> Pointer[T, MutUnsafeUntrackedOrigin]:
     """Returns a list's storage, for the parallel loops to write (each
     chunk its own entries)."""
-    return list.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+    # SAFETY: the untracked origin does not keep the list alive or stop it from
+    # growing: the callers' lists outlive their loops, which do not resize them.
+    return list.unsafe_ptr().unsafe_origin_cast[MutUnsafeUntrackedOrigin]()
 
 
 def _max_length[T: Copyable & Deinitable](lists: PointLists[T]) -> Int:
@@ -419,32 +424,34 @@ def _max_length[T: Copyable & Deinitable](lists: PointLists[T]) -> Int:
     return longest
 
 
-@always_inline
+@inline(.always)
 def _put_block(
     i: Int,
     j: Int,
     val: Vector2,
     conj: Bool,
-    rows: Pointer[Int, MutUntrackedOrigin],
-    cols: Pointer[Int, MutUntrackedOrigin],
-    vals: Pointer[Float64, MutUntrackedOrigin],
+    rows: Pointer[Int, MutUnsafeUntrackedOrigin],
+    cols: Pointer[Int, MutUnsafeUntrackedOrigin],
+    vals: Pointer[Float64, MutUnsafeUntrackedOrigin],
     at: Int,
 ):
     """Writes the 2x2 real block of the complex `val` at `(i, j)`, or with
     `conj`, of the map `z -> val * conj(z)`, at entries `at` to `at + 3`."""
     var c = -1.0 if conj else 1.0
-    rows[unsafe_offset=at] = 2 * i
-    cols[unsafe_offset=at] = 2 * j
-    vals[unsafe_offset=at] = val.x
-    rows[unsafe_offset=at + 1] = 2 * i
-    cols[unsafe_offset=at + 1] = 2 * j + 1
-    vals[unsafe_offset=at + 1] = -val.y * c
-    rows[unsafe_offset=at + 2] = 2 * i + 1
-    cols[unsafe_offset=at + 2] = 2 * j
-    vals[unsafe_offset=at + 2] = val.y
-    rows[unsafe_offset=at + 3] = 2 * i + 1
-    cols[unsafe_offset=at + 3] = 2 * j + 1
-    vals[unsafe_offset=at + 3] = val.x * c
+    # SAFETY: the caller's lists have entries `at` to `at + 3`, which no other
+    # thread writes.
+    rows.unsafe_offset(at)[] = 2 * i
+    cols.unsafe_offset(at)[] = 2 * j
+    vals.unsafe_offset(at)[] = val.x
+    rows.unsafe_offset(at + 1)[] = 2 * i
+    cols.unsafe_offset(at + 1)[] = 2 * j + 1
+    vals.unsafe_offset(at + 1)[] = -val.y * c
+    rows.unsafe_offset(at + 2)[] = 2 * i + 1
+    cols.unsafe_offset(at + 2)[] = 2 * j
+    vals.unsafe_offset(at + 2)[] = val.y
+    rows.unsafe_offset(at + 3)[] = 2 * i + 1
+    cols.unsafe_offset(at + 3)[] = 2 * j + 1
+    vals.unsafe_offset(at + 3)[] = val.x * c
 
 
 struct PointPositionGeometry(Movable):
@@ -461,7 +468,10 @@ struct PointPositionGeometry(Movable):
     var _positions: PointData[Vector3]
     """The position of each point."""
     var k_neighbor_size: Int
-    """How many neighbors each point gets."""
+    """How many neighbors each point gets (at least 1); after a change, the
+    next `require` recomputes every quantity required."""
+    var _k_computed: Int
+    """The `k_neighbor_size` the computed quantities are for."""
     var _given: Int
     """0, or 1 if the normals were given, or 2 if the frames were."""
     var _count: List[Int]
@@ -509,13 +519,8 @@ struct PointPositionGeometry(Movable):
         positions.sync(cloud)
         if k_neighbors < 1:
             raise Error(
-                String(
-                    (
-                        "PointPositionGeometry: k_neighbors must be positive,"
-                        " found "
-                    ),
-                    k_neighbors,
-                )
+                t"PointPositionGeometry: k_neighbors must be positive, found"
+                t" {k_neighbors}"
             )
         self._point_indices = PointData[Int](cloud, 0)
         self._neighbors = Neighborhoods(
@@ -534,6 +539,7 @@ struct PointPositionGeometry(Movable):
         self._cloud = cloud^
         self._positions = positions^
         self.k_neighbor_size = k_neighbors
+        self._k_computed = k_neighbors
         self._given = 0
         self._count = List[Int](length=PointQuantity.COUNT, fill=0)
         self._have = List[Bool](length=PointQuantity.COUNT, fill=False)
@@ -593,17 +599,13 @@ struct PointPositionGeometry(Movable):
                 not have three vectors.
         """
         var out = Self(cloud^, positions^, k_neighbors)
+        frames._check_size(out._cloud, "PointPositionGeometry.with_frames")
         for p in out._cloud.points():
             ref f = frames[p]
             if len(f) != 3:
                 raise Error(
-                    String(
-                        "PointPositionGeometry.with_frames: frame of ",
-                        p,
-                        " has ",
-                        len(f),
-                        " vectors; expected 3",
-                    )
+                    t"PointPositionGeometry.with_frames: frame of {p} has"
+                    t" {len(f)} vectors; expected 3"
                 )
             out._tangent_basis[p] = TangentBasis(f[0], f[1])
             out._normals[p] = f[2]
@@ -636,7 +638,8 @@ struct PointPositionGeometry(Movable):
         mut self,
     ) -> ref[self._positions] PointData[Vector3]:
         """Returns the point positions, to change; the next `require`
-        recomputes every quantity required.
+        recomputes every quantity required (and raises if the container was
+        replaced by another cloud's).
 
         Returns:
             A mutable reference to them.
@@ -657,13 +660,15 @@ struct PointPositionGeometry(Movable):
 
         Raises:
             Error: If a computation fails (too few points for the
-                neighborhoods, a degenerate tufted triangulation).
+                neighborhoods, a degenerate tufted triangulation), or as
+                `refresh_quantities()` does.
         """
         comptime assert 0 <= q < PointQuantity.COUNT, "not a PointQuantity"
-        if self._input_changed:
+        if self._is_stale():
             self.refresh_quantities()
-        self._count[q] += 1
+        # counted once it is stored: a computation that raises keeps nothing
         self._ensure(q)
+        self._count[q] += 1
 
     def unrequire[q: Int](mut self):
         """Releases one `require` of a quantity (it is freed by
@@ -692,9 +697,17 @@ struct PointPositionGeometry(Movable):
         given normals or frames), dropping the rest.
 
         Raises:
-            Error: If a computation fails.
+            Error: If a computation fails, `k_neighbor_size` is not positive,
+                or the positions were replaced by another cloud's.
         """
+        if self.k_neighbor_size < 1:
+            raise Error(
+                t"PointPositionGeometry: k_neighbor_size must be positive,"
+                t" found {self.k_neighbor_size}"
+            )
+        self._positions.sync(self._cloud)
         self._input_changed = False
+        self._k_computed = self.k_neighbor_size
         for q in range(PointQuantity.COUNT):
             if not self._is_given(q):
                 self._have[q] = False
@@ -711,6 +724,12 @@ struct PointPositionGeometry(Movable):
                 self._have[q] = False
                 self._clear(q)
 
+    @inline(.always)
+    def _is_stale(self) -> Bool:
+        """Returns whether the positions or the neighborhoods' size may have
+        changed since the quantities were computed."""
+        return self._input_changed or self.k_neighbor_size != self._k_computed
+
     def _is_given(self, q: Int) -> Bool:
         return (q == PointQuantity.NORMALS and self._given >= 1) or (
             q == PointQuantity.TANGENT_BASIS and self._given == 2
@@ -722,55 +741,66 @@ struct PointPositionGeometry(Movable):
         for d in PointQuantity.dependencies(q):
             self._ensure(d)
         comptime Q = PointQuantity
-        if q == Q.POINT_INDICES:
-            self._point_indices = self._cloud.point_indices()
-        elif q == Q.NEIGHBORS:
-            self._neighbors = Neighborhoods(
-                self._cloud, self._positions, self.k_neighbor_size
-            )
-        elif q == Q.NORMALS:
-            self._compute_normals()
-        elif q == Q.TANGENT_BASIS:
-            self._compute_tangent_basis()
-        elif q == Q.TANGENT_COORDINATES:
-            self._compute_tangent_coordinates()
-        elif q == Q.TANGENT_TRANSPORT:
-            self._compute_tangent_transport()
-        elif q == Q.TUFTED_TRIANGULATION:
-            self._compute_tufted_triangulation()
-        elif q == Q.LAPLACIAN:
-            self._laplacian = self._tufted[0].laplacian()
-        elif q == Q.CONNECTION_LAPLACIAN:
-            self._compute_connection_laplacian()
-        else:
-            self._compute_gradient()
+        match q:
+            case Q.POINT_INDICES:
+                self._point_indices = self._cloud.point_indices()
+            case Q.NEIGHBORS:
+                self._neighbors = Neighborhoods(
+                    self._cloud, self._positions, self.k_neighbor_size
+                )
+            case Q.NORMALS:
+                self._compute_normals()
+            case Q.TANGENT_BASIS:
+                self._compute_tangent_basis()
+            case Q.TANGENT_COORDINATES:
+                self._compute_tangent_coordinates()
+            case Q.TANGENT_TRANSPORT:
+                self._compute_tangent_transport()
+            case Q.TUFTED_TRIANGULATION:
+                self._compute_tufted_triangulation()
+            case Q.LAPLACIAN:
+                self._laplacian = self._tufted[0].laplacian()
+            case Q.CONNECTION_LAPLACIAN:
+                self._compute_connection_laplacian()
+            case _:
+                self._compute_gradient()
         self._have[q] = True
 
     def _clear(mut self, q: Int):
         comptime Q = PointQuantity
-        if q == Q.NEIGHBORS:
-            self._neighbors.neighbors = PointLists[Point](self._cloud)
-        elif q == Q.TANGENT_COORDINATES:
-            self._tangent_coordinates = PointLists[Vector2](self._cloud)
-        elif q == Q.TANGENT_TRANSPORT:
-            self._tangent_transport = PointLists[Vector2](self._cloud)
-        elif q == Q.TUFTED_TRIANGULATION:
-            self._tufted.clear()
-        elif q == Q.LAPLACIAN:
-            self._laplacian = CSRMatrix(0, 0)
-        elif q == Q.CONNECTION_LAPLACIAN:
-            self._connection_laplacian = CSRMatrix(0, 0)
-        elif q == Q.GRADIENT:
-            self._gradient = CSRMatrix(0, 0)
+        match q:
+            case Q.NEIGHBORS:
+                self._neighbors.neighbors = PointLists[Point](self._cloud)
+            case Q.TANGENT_COORDINATES:
+                self._tangent_coordinates = PointLists[Vector2](self._cloud)
+            case Q.TANGENT_TRANSPORT:
+                self._tangent_transport = PointLists[Vector2](self._cloud)
+            case Q.TUFTED_TRIANGULATION:
+                self._tufted.clear()
+            case Q.LAPLACIAN:
+                self._laplacian = CSRMatrix(0, 0)
+            case Q.CONNECTION_LAPLACIAN:
+                self._connection_laplacian = CSRMatrix(0, 0)
+            case Q.GRADIENT:
+                self._gradient = CSRMatrix(0, 0)
+            case _:
+                pass
 
-    @always_inline
+    @inline(.always)
     def _check(self, q: Int):
+        """Stops the program unless a quantity is computed and, in debug
+        builds, not stale."""
+        if not self._have[q]:
+            abort(
+                t"PointPositionGeometry: the {PointQuantity.name(q)} are not"
+                t" computed (require them first)"
+            )
         comptime if MESH_CHECKS:
             debug_assert[assert_mode="safe"](
-                self._have[q] and not self._input_changed,
+                not self._is_stale(),
                 "PointPositionGeometry: the ",
                 PointQuantity.name(q),
-                " are not computed or are stale (require them first)",
+                " are stale (require them again)",
             )
 
     # ===------------------------------------------------------------------=== #
@@ -848,7 +878,9 @@ struct PointPositionGeometry(Movable):
             quantities).
         """
         self._check(PointQuantity.TUFTED_TRIANGULATION)
-        # the list's element is part of the list (sound to widen)
+        # SAFETY: the element is part of the list, so it lives as long as the
+        # reference's origin, `self._tufted`, unless the list changes, which
+        # takes a mutable `self`.
         return Pointer(to=self._tufted[0]).unsafe_origin_cast[
             origin_of(self._tufted)
         ]()[]
@@ -974,16 +1006,21 @@ struct PointPositionGeometry(Movable):
 
         def points(chunk: Int, lo: Int, hi: Int) {starts, nbr, pos, nrm, k_max}:
             var offsets = chunk_scratch(k_max, Vector3.zero())
+            # SAFETY: `i` is below `n`, the number of points, and `positions`
+            # and `normals` have an entry per point, of which each chunk writes
+            # its own. Each point's run of neighbors is bounded by the `n + 1`
+            # starts, and the neighbors are points.
             for i in range(lo, hi):
-                var center = pos[unsafe_offset=i]
+                var center = pos.unsafe_offset(i)[]
                 offsets.clear()
                 for j in range(
-                    starts[unsafe_offset=i], starts[unsafe_offset=i + 1]
+                    starts.unsafe_offset(i)[], starts.unsafe_offset(i + 1)[]
                 ):
                     offsets.append(
-                        pos[unsafe_offset=nbr[unsafe_offset=j].index()] - center
+                        pos.unsafe_offset(nbr.unsafe_offset(j)[].index())[]
+                        - center
                     )
-                nrm[unsafe_offset=i] = _best_fit_normal_in_place(offsets)
+                nrm.unsafe_offset(i)[] = _best_fit_normal_in_place(offsets)
 
         parallel_ranges(n, _PARALLEL_POINTS, points)
 
@@ -992,15 +1029,20 @@ struct PointPositionGeometry(Movable):
         var basis = _mut(self._tangent_basis.raw())
 
         def points(chunk: Int, lo: Int, hi: Int) {nrm, basis}:
+            # SAFETY: `i` is below the number of points, and `normals` and
+            # `tangent_basis` have an entry per point, of which each chunk
+            # writes its own.
             for i in range(lo, hi):
-                basis[unsafe_offset=i] = nrm[
-                    unsafe_offset=i
-                ].build_tangent_basis()
+                basis.unsafe_offset(i)[] = nrm.unsafe_offset(
+                    i
+                )[].build_tangent_basis()
 
         parallel_ranges(self._cloud.n_points(), _PARALLEL_POINTS, points)
 
     def _compute_tangent_coordinates(mut self) raises:
         var n = self._cloud.n_points()
+        # SAFETY: the loop writes an entry per neighbor of every point, which is
+        # all of them, before one is read.
         var coords = List[Vector2](
             unsafe_uninit_length=len(self._neighbors.neighbors.values())
         )
@@ -1015,28 +1057,36 @@ struct PointPositionGeometry(Movable):
         def points(
             chunk: Int, lo: Int, hi: Int
         ) {starts, nbr, pos, nrm, bases, out}:
+            # SAFETY: `i` is below `n`, the number of points, and the positions,
+            # normals, and bases have an entry per point. Each point's run of
+            # neighbors is bounded by the `n + 1` starts, and the neighbors are
+            # points. The runs are disjoint, so no two chunks write one entry of
+            # `coords`, which has one per neighbor. The prefetch reads the
+            # starts up to `i + 3 <= n`, as `i + 2 < hi`.
             for i in range(lo, hi):
                 # the neighbors' positions are read at random: fetch those
                 # of a point ahead while this one is computed (~15% faster)
                 if i + 2 < hi:
                     for j in range(
-                        starts[unsafe_offset=i + 2], starts[unsafe_offset=i + 3]
+                        starts.unsafe_offset(i + 2)[],
+                        starts.unsafe_offset(i + 3)[],
                     ):
                         prefetch(
                             pos.unsafe_offset(
-                                nbr[unsafe_offset=j].index()
+                                nbr.unsafe_offset(j)[].index()
                             ).unsafe_bitcast[Float64]()
                         )
-                var center = pos[unsafe_offset=i]
-                var normal = nrm[unsafe_offset=i]
-                var basis = bases[unsafe_offset=i]
+                var center = pos.unsafe_offset(i)[]
+                var normal = nrm.unsafe_offset(i)[]
+                var basis = bases.unsafe_offset(i)[]
                 for j in range(
-                    starts[unsafe_offset=i], starts[unsafe_offset=i + 1]
+                    starts.unsafe_offset(i)[], starts.unsafe_offset(i + 1)[]
                 ):
                     var vec = (
-                        pos[unsafe_offset=nbr[unsafe_offset=j].index()] - center
+                        pos.unsafe_offset(nbr.unsafe_offset(j)[].index())[]
+                        - center
                     ).remove_component(normal)
-                    out[unsafe_offset=j] = Vector2(
+                    out.unsafe_offset(j)[] = Vector2(
                         basis.basis_x.dot(vec), basis.basis_y.dot(vec)
                     )
 
@@ -1044,12 +1094,14 @@ struct PointPositionGeometry(Movable):
         # in the neighbors' order, so their starts are the same
         self._tangent_coordinates = PointLists[Vector2](
             self._cloud,
-            List[Int](copy=self._neighbors.neighbors.starts()),
+            self._neighbors.neighbors.starts().copy(),
             coords^,
         )
 
     def _compute_tangent_transport(mut self) raises:
         var n = self._cloud.n_points()
+        # SAFETY: the loop writes an entry per neighbor of every point, which is
+        # all of them, before one is read.
         var rotations = List[Vector2](
             unsafe_uninit_length=len(self._neighbors.neighbors.values())
         )
@@ -1061,29 +1113,36 @@ struct PointPositionGeometry(Movable):
 
         # each point writes its own neighbors' slots
         def points(chunk: Int, lo: Int, hi: Int) {starts, nbr, nrm, bases, out}:
+            # SAFETY: `i` is below `n`, the number of points, and the normals
+            # and bases have an entry per point. Each point's run of neighbors
+            # is bounded by the `n + 1` starts, and the neighbors are points.
+            # The runs are disjoint, so no two chunks write one entry of
+            # `rotations`, which has one per neighbor. The prefetch reads the
+            # starts up to `i + 3 <= n`, as `i + 2 < hi`.
             for i in range(lo, hi):
                 # the neighbors' normals and bases are read at random: fetch
                 # those of a point ahead while this one is computed
                 if i + 2 < hi:
                     for j in range(
-                        starts[unsafe_offset=i + 2], starts[unsafe_offset=i + 3]
+                        starts.unsafe_offset(i + 2)[],
+                        starts.unsafe_offset(i + 3)[],
                     ):
-                        var q = nbr[unsafe_offset=j].index()
+                        var q = nbr.unsafe_offset(j)[].index()
                         prefetch(nrm.unsafe_offset(q).unsafe_bitcast[Float64]())
                         prefetch(
                             bases.unsafe_offset(q).unsafe_bitcast[Float64]()
                         )
-                var normal = nrm[unsafe_offset=i]
-                var basis = bases[unsafe_offset=i]
+                var normal = nrm.unsafe_offset(i)[]
+                var basis = bases.unsafe_offset(i)[]
                 for j in range(
-                    starts[unsafe_offset=i], starts[unsafe_offset=i + 1]
+                    starts.unsafe_offset(i)[], starts.unsafe_offset(i + 1)[]
                 ):
-                    var q = nbr[unsafe_offset=j].index()
-                    out[unsafe_offset=j] = _transport_between(
+                    var q = nbr.unsafe_offset(j)[].index()
+                    out.unsafe_offset(j)[] = _transport_between(
                         normal,
                         basis,
-                        nrm[unsafe_offset=q],
-                        bases[unsafe_offset=q],
+                        nrm.unsafe_offset(q)[],
+                        bases.unsafe_offset(q)[],
                         False,
                     ).rotation
 
@@ -1091,7 +1150,7 @@ struct PointPositionGeometry(Movable):
         # in the neighbors' order, so their starts are the same
         self._tangent_transport = PointLists[Vector2](
             self._cloud,
-            List[Int](copy=self._neighbors.neighbors.starts()),
+            self._neighbors.neighbors.starts().copy(),
             rotations^,
         )
 
@@ -1120,25 +1179,27 @@ struct PointPositionGeometry(Movable):
             for i in range(n):
                 if not used[i]:
                     raise Error(
-                        String(
-                            "PointPositionGeometry: point ",
-                            i,
-                            " is in no local triangle (its neighborhood is",
-                            " degenerate: every neighbor at the point?)",
-                        )
+                        t"PointPositionGeometry: point {i} is in no local"
+                        t" triangle (its neighborhood is degenerate: every"
+                        t" neighbor at the point?)"
                     )
+        # SAFETY: `gather` writes three entries per triangle, `start[n]` in all,
+        # before one is read.
         var corners = List[Int](unsafe_uninit_length=start[n])
         var cp = _mut(corners)
         var sp = _imm(start)
         var lp = _imm(local.raw())
 
         def gather(chunk: Int, lo: Int, hi: Int) {cp, sp, lp}:
+            # SAFETY: `i` is below `n`, the number of points: `local` has a list
+            # per point, and point `i`'s triangles fill `corners` from
+            # `start[i]` to `start[i + 1]`, which no other point writes.
             for i in range(lo, hi):
-                var at = sp[unsafe_offset=i]
-                for t in lp[unsafe_offset=i]:
-                    cp[unsafe_offset=at] = t.a.index()
-                    cp[unsafe_offset=at + 1] = t.b.index()
-                    cp[unsafe_offset=at + 2] = t.c.index()
+                var at = sp.unsafe_offset(i)[]
+                for t in lp.unsafe_offset(i)[]:
+                    cp.unsafe_offset(at)[] = t.a.index()
+                    cp.unsafe_offset(at + 1)[] = t.b.index()
+                    cp.unsafe_offset(at + 2)[] = t.c.index()
                     at += 3
 
         parallel_ranges(n, _PARALLEL_POINTS, gather)
@@ -1167,6 +1228,8 @@ struct PointPositionGeometry(Movable):
                     off += 8
             at.append(at[i] + off)
         var total = at[n_rows]
+        # SAFETY: `matrix_rows` writes eight entries per stored entry off the
+        # diagonal, `total` in all, before one is read.
         var rows = List[Int](unsafe_uninit_length=total)
         var cols = List[Int](unsafe_uninit_length=total)
         var vals = List[Float64](unsafe_uninit_length=total)
@@ -1183,20 +1246,25 @@ struct PointPositionGeometry(Movable):
         def matrix_rows(
             chunk: Int, lo: Int, hi: Int
         ) {atp, indptr, indices, data, nrm, bases, rp, cp, vp}:
+            # SAFETY: `i` is a row of the Laplacian, which has a row and a
+            # column per point, as the normals and bases have entries. Its
+            # `indptr` bounds the row's run of `indices` and `data`, and row `i`
+            # writes the entries from `at[i]` to `at[i + 1]`, which no other row
+            # does.
             for i in range(lo, hi):
-                var o = atp[unsafe_offset=i]
+                var o = atp.unsafe_offset(i)[]
                 for k in range(
-                    indptr[unsafe_offset=i], indptr[unsafe_offset=i + 1]
+                    indptr.unsafe_offset(i)[], indptr.unsafe_offset(i + 1)[]
                 ):
-                    var j = indices[unsafe_offset=k]
+                    var j = indices.unsafe_offset(k)[]
                     if j == i:
                         continue
-                    var w = data[unsafe_offset=k]
+                    var w = data.unsafe_offset(k)[]
                     var t = _transport_between(
-                        nrm[unsafe_offset=j],
-                        bases[unsafe_offset=j],
-                        nrm[unsafe_offset=i],
-                        bases[unsafe_offset=i],
+                        nrm.unsafe_offset(j)[],
+                        bases.unsafe_offset(j)[],
+                        nrm.unsafe_offset(i)[],
+                        bases.unsafe_offset(i)[],
                         True,
                     )
                     _put_block(i, j, t.rotation * w, t.inverted, rp, cp, vp, o)
@@ -1215,6 +1283,8 @@ struct PointPositionGeometry(Movable):
         var starts = _imm(self._neighbors.neighbors.starts())
         var total = len(self._neighbors.neighbors.values()) + n
         var triplets = ComplexTriplets()
+        # SAFETY: the loop writes an entry per point and one per neighbor,
+        # `total` in all, before one is read.
         triplets.rows = List[Int](unsafe_uninit_length=total)
         triplets.cols = List[Int](unsafe_uninit_length=total)
         triplets.values = List[Vector2](unsafe_uninit_length=total)
@@ -1228,26 +1298,33 @@ struct PointPositionGeometry(Movable):
         def points(
             chunk: Int, lo: Int, hi: Int
         ) {starts, nbr, coords, index, rp, cp, vp}:
+            # SAFETY: `i` is below `n`, the number of points, and
+            # `point_indices` has an entry per point. Each point's run of
+            # neighbors is bounded by the `n + 1` starts, and the neighbors are
+            # points. The tangent coordinates were computed with the same starts
+            # (`refresh_quantities()` drops both when `k_neighbor_size`
+            # changes). Point `i` writes the entries from `starts[i] + i` to
+            # `starts[i + 1] + i`, which no other point does.
             for i in range(lo, hi):
-                var begin = starts[unsafe_offset=i]
-                var k = starts[unsafe_offset=i + 1] - begin
-                var i_pt = index[unsafe_offset=i]
+                var begin = starts.unsafe_offset(i)[]
+                var k = starts.unsafe_offset(i + 1)[] - begin
+                var i_pt = index.unsafe_offset(i)[]
                 var fit = _LeastSquares2(
                     Span(unsafe_ptr=coords.unsafe_offset(begin), length=k)
                 )
                 # the column of -1s, then one unit column per neighbor
                 var ones = List[Float64](length=k, fill=-1.0)
                 var o = begin + i
-                rp[unsafe_offset=o] = i_pt
-                cp[unsafe_offset=o] = i_pt
-                vp[unsafe_offset=o] = fit.solve(ones)
+                rp.unsafe_offset(o)[] = i_pt
+                cp.unsafe_offset(o)[] = i_pt
+                vp.unsafe_offset(o)[] = fit.solve(ones)
                 for i_n in range(k):
                     o += 1
-                    rp[unsafe_offset=o] = i_pt
-                    cp[unsafe_offset=o] = index[
-                        unsafe_offset=nbr[unsafe_offset=begin + i_n].index()
-                    ]
-                    vp[unsafe_offset=o] = fit.solve_unit(i_n)
+                    rp.unsafe_offset(o)[] = i_pt
+                    cp.unsafe_offset(o)[] = index.unsafe_offset(
+                        nbr.unsafe_offset(begin + i_n)[].index()
+                    )[]
+                    vp.unsafe_offset(o)[] = fit.solve_unit(i_n)
 
         parallel_ranges(n, _PARALLEL_POINTS, points)
         self._gradient = triplets.to_real(n, n)
@@ -1297,7 +1374,7 @@ struct _LeastSquares2:
         self.rank = 1
         for i in range(k):
             self.q0[i] = a[i] / self.r00
-        var w = List[Float64](copy=b)
+        var w = b.copy()
         for _ in range(2):
             var proj = 0.0
             for i in range(k):

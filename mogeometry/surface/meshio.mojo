@@ -98,7 +98,7 @@ struct RepeatedEdges(Equatable, ImplicitlyCopyable, Writable):
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime KEEP = RepeatedEdges(0)
@@ -106,9 +106,9 @@ struct RepeatedEdges(Equatable, ImplicitlyCopyable, Writable):
     comptime SPLIT = RepeatedEdges(1)
     """Splits every edge but the first (by index) between two vertices at
     its midpoint, so the file reads back, without repair (and in any
-    program), as the same surface: a triangle with one split side becomes two triangles (the
-    second written after every face), any other face takes the new vertex
-    as a corner. New vertices are written after the mesh's; texture
+    program), as the same surface: a triangle with one split side becomes two
+    triangles (the second written after every face), any other face takes the
+    new vertex as a corner. New vertices are written after the mesh's; texture
     coordinates at a new corner are the mean of its side's two ends'."""
 
     # ===------------------------------------------------------------------=== #

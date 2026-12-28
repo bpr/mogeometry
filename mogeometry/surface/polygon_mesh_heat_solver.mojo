@@ -95,6 +95,7 @@ var phi = solver.compute_signed_distance(geom, [[a, b, c, a]])
 """
 
 from std.math import inf, isfinite, nan
+from std.os import abort
 
 from molina import CSRMatrix, RealArray, real_vector
 
@@ -114,6 +115,7 @@ from mogeometry.surface.vector_heat_method import (
     _vertex_components,
 )
 from mogeometry.utilities.disjoint_sets import DisjointSets
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.linear_algebra_utilities import CholeskyOrLU
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
@@ -172,7 +174,7 @@ struct PolygonMeshHeatSolver(Movable):
                 and finite.
         """
         if not (t_coef > 0.0) or not isfinite(t_coef):
-            raise Error(String("PolygonMeshHeatSolver: t_coef is ", t_coef))
+            raise Error(t"PolygonMeshHeatSolver: t_coef is {t_coef}")
         comptime Q = Quantity
         geom.require[Q.EDGE_LENGTHS]()
         geom.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
@@ -191,8 +193,10 @@ struct PolygonMeshHeatSolver(Movable):
         var diag = geom.simple_polygon_vertex_lumped_mass_matrix().diagonal()
         self._mass = List[Float64](capacity=self._n_vertices)
         for i in range(self._n_vertices):
+            # SAFETY: The mass matrix is square, with a row per vertex, so its
+            # diagonal has `_n_vertices` entries.
             self._mass.append(diag.unsafe_get(i))
-        self._laplacian = CSRMatrix(copy=geom.simple_polygon_laplacian())
+        self._laplacian = geom.simple_polygon_laplacian().copy()
         self._component = _vertex_components(mesh, geom.vertex_indices())
         self._n_components = 0
         for c in self._component:
@@ -223,7 +227,8 @@ struct PolygonMeshHeatSolver(Movable):
             components).
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices, or a source
+                is not a vertex of the mesh (out of range or deleted).
         """
         return self.compute_distance(geom, [source])
 
@@ -248,12 +253,17 @@ struct PolygonMeshHeatSolver(Movable):
             component without a source).
 
         Raises:
-            Error: If there are no sources, or the geometry has another
-                number of vertices.
+            Error: If there are no sources, the geometry has another number of
+                vertices, or a source is not a vertex of the mesh (out of range
+                or deleted).
         """
         self._check(geom)
         if len(sources) == 0:
             raise Error("PolygonMeshHeatSolver.compute_distance: no sources")
+        for v in sources:
+            _check_element(
+                geom.mesh(), v, "PolygonMeshHeatSolver.compute_distance"
+            )
         self._ensure_scalar_heat()
         self._ensure_poisson()
         comptime Q = Quantity
@@ -264,15 +274,22 @@ struct PolygonMeshHeatSolver(Movable):
         ref index = geom.vertex_indices()
         var n = self._n_vertices
         var rho = real_vector(n)
+        # SAFETY: `rho` has `n` entries, one per vertex, and the sources are
+        # vertices of the mesh (checked above), so their dense indices are below
+        # `n`.
         for v in sources:
             var i = index[v]
             rho.unsafe_set(i, rho.unsafe_get(i) + 1.0)
-        var x = self._scalar_heat.value().solve(rho)
+        guard case .some(ref scalar_heat) = self._scalar_heat else:
+            abort("_ensure_scalar_heat() built the system")
+        var x = scalar_heat.solve(rho)
 
         # normalize the gradient in each fan triangle
         ref gradient = geom.simple_polygon_gradient_matrix()
         var y = gradient @ x
         var k = 0
+        # SAFETY: The gradient has three rows per fan triangle, and `y` an
+        # entry per row.
         while k < gradient.nrows:
             var g = Vector3(
                 y.unsafe_get(k), y.unsafe_get(k + 1), y.unsafe_get(k + 2)
@@ -284,26 +301,29 @@ struct PolygonMeshHeatSolver(Movable):
             k += 3
 
         var div = geom.simple_polygon_divergence_matrix() @ y
-        var distances = self._poisson.value().solve(div)
+        guard case .some(ref poisson) = self._poisson else:
+            abort("_ensure_poisson() built the system")
+        var distances = poisson.solve(div)
 
         # shift each component's minimum to zero
         var has_source = List[Bool](length=self._n_components, fill=False)
         for v in sources:
             has_source[self._component[index[v]]] = True
-        var low = List[Float64](
-            length=self._n_components, fill=inf[DType.float64]()
-        )
+        var low = List[Float64](length=self._n_components, fill=inf[.float64]())
         for i in range(n):
             var c = self._component[i]
+            # SAFETY: The solution has an entry per vertex: `n`.
             low[c] = min(low[c], distances.unsafe_get(i))
         var out = VertexData[Float64](mesh, 0.0)
         for v in mesh.vertices():
             var i = index[v]
             var c = self._component[i]
             if has_source[c]:
+                # SAFETY: `distances` has an entry per vertex, and `v` is live,
+                # so its dense index is below `n`.
                 out[v] = distances.unsafe_get(i) - low[c]
             else:
-                out[v] = inf[DType.float64]()
+                out[v] = inf[.float64]()
         geom.unrequire[Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
         geom.unrequire[Q.SIMPLE_POLYGON_GRADIENT_MATRIX]()
         geom.unrequire[Q.VERTEX_INDICES]()
@@ -332,22 +352,22 @@ struct PolygonMeshHeatSolver(Movable):
             source).
 
         Raises:
-            Error: If there are no sources, the lists differ in length, or
-                the geometry has another number of vertices.
+            Error: If there are no sources, the lists differ in length, the
+                geometry has another number of vertices, or a source is not a
+                vertex of the mesh (out of range or deleted).
         """
         self._check(geom)
         if len(sources) != len(values):
             raise Error(
-                String(
-                    "PolygonMeshHeatSolver.extend_scalars: ",
-                    len(sources),
-                    " sources and ",
-                    len(values),
-                    " values",
-                )
+                t"PolygonMeshHeatSolver.extend_scalars: {len(sources)} sources"
+                t" and {len(values)} values"
             )
         if len(sources) == 0:
             raise Error("PolygonMeshHeatSolver.extend_scalars: no sources")
+        for v in sources:
+            _check_element(
+                geom.mesh(), v, "PolygonMeshHeatSolver.extend_scalars"
+            )
         self._ensure_scalar_heat()
         geom.require[Quantity.VERTEX_INDICES]()
         ref mesh = geom.mesh()
@@ -360,16 +380,22 @@ struct PolygonMeshHeatSolver(Movable):
             counts[i] = counts.get(i, 0) + 1
         var data_rhs = real_vector(self._n_vertices)
         var indicator_rhs = real_vector(self._n_vertices)
+        # SAFETY: Both vectors have an entry per vertex, and the sources are
+        # vertices of the mesh (checked above), so their dense indices are below
+        # that.
         for item in sums.items():
             var i = item.key
             data_rhs.unsafe_set(i, item.value / Float64(counts[i]))
             indicator_rhs.unsafe_set(i, 1.0)
-        ref heat = self._scalar_heat.value()
+        guard case .some(ref heat) = self._scalar_heat else:
+            abort("_ensure_scalar_heat() built the system")
         var data = heat.solve(data_rhs)
         var indicator = heat.solve(indicator_rhs)
         var out = VertexData[Float64](mesh, 0.0)
         for v in mesh.vertices():
             var i = index[v]
+            # SAFETY: The solutions have an entry per vertex, and `v` is live,
+            # so its dense index is below that.
             out[v] = data.unsafe_get(i) / indicator.unsafe_get(i)
         geom.unrequire[Quantity.VERTEX_INDICES]()
         return out^
@@ -393,8 +419,9 @@ struct PolygonMeshHeatSolver(Movable):
             of the source vector's length.
 
         Raises:
-            Error: If the vector is zero or not finite, or the geometry
-                has another number of vertices.
+            Error: If the vector is zero or not finite, the geometry has another
+                number of vertices, or a source is not a vertex of the mesh (out
+                of range or deleted).
         """
         return self.transport_tangent_vectors(geom, [source], [vector])
 
@@ -423,36 +450,33 @@ struct PolygonMeshHeatSolver(Movable):
             connected component without a source).
 
         Raises:
-            Error: If there are no sources, the lists differ in length, a
-                vector is zero or not finite, or the geometry has another
-                number of vertices.
+            Error: If there are no sources, the lists differ in length, a vector
+                is zero or not finite, the geometry has another number of
+                vertices, or a source is not a vertex of the mesh (out of range
+                or deleted).
         """
         self._check(geom)
         if len(sources) != len(vectors):
             raise Error(
-                String(
-                    "PolygonMeshHeatSolver.transport_tangent_vectors: ",
-                    len(sources),
-                    " sources and ",
-                    len(vectors),
-                    " vectors",
-                )
+                t"PolygonMeshHeatSolver.transport_tangent_vectors:"
+                t" {len(sources)} sources and {len(vectors)} vectors"
             )
         if len(sources) == 0:
             raise Error(
                 "PolygonMeshHeatSolver.transport_tangent_vectors: no sources"
             )
+        for v in sources:
+            _check_element(
+                geom.mesh(),
+                v,
+                "PolygonMeshHeatSolver.transport_tangent_vectors",
+            )
         for k in range(len(vectors)):
             var n2 = vectors[k].norm2()
             if not (n2 > 0) or not isfinite(n2):
                 raise Error(
-                    String(
-                        "PolygonMeshHeatSolver.transport_tangent_vectors:",
-                        " source vector ",
-                        k,
-                        " is ",
-                        vectors[k],
-                    )
+                    t"PolygonMeshHeatSolver.transport_tangent_vectors: source"
+                    t" vector {k} is {vectors[k]}"
                 )
         var first_norm = vectors[0].norm()
         var norms_all_same = True
@@ -473,7 +497,9 @@ struct PolygonMeshHeatSolver(Movable):
             dense.append(geom.vertex_indices()[v])
         geom.unrequire[Quantity.VERTEX_INDICES]()
 
-        var solution = self._vector_heat.value().solve(rhs)
+        guard case .some(ref vector_heat) = self._vector_heat else:
+            abort("_ensure_vector_heat() built the system")
+        var solution = vector_heat.solve(rhs)
         var out = VertexData[Vector2](geom.mesh(), Vector2.zero())
         if norms_all_same:
             var k = 0
@@ -517,16 +543,24 @@ struct PolygonMeshHeatSolver(Movable):
             without a curve).
 
         Raises:
-            Error: If there are no curves, a curve has fewer than two
-                vertices, consecutive vertices coincide, a curve has
-                vertices in two connected components, the curves' normals
-                cancel, or the geometry has another number of vertices.
+            Error: If there are no curves, a curve has fewer than two vertices,
+                consecutive vertices coincide, a curve has vertices in two
+                connected components, the curves' normals cancel, the geometry
+                has another number of vertices, or a curve's vertex is not a
+                vertex of the mesh (out of range or deleted).
         """
         self._check(geom)
         if len(curves) == 0:
             raise Error(
                 "PolygonMeshHeatSolver.compute_signed_distance: no curves"
             )
+        for ref curve in curves:
+            for v in curve:
+                _check_element(
+                    geom.mesh(),
+                    v,
+                    "PolygonMeshHeatSolver.compute_signed_distance",
+                )
         self._ensure_vector_heat(geom)
         self._ensure_poisson()
         comptime Q = Quantity
@@ -548,34 +582,21 @@ struct PolygonMeshHeatSolver(Movable):
             ref curve = curves[k]
             if len(curve) < 2:
                 raise Error(
-                    String(
-                        "PolygonMeshHeatSolver.compute_signed_distance:",
-                        " curve ",
-                        k,
-                        " has fewer than two vertices",
-                    )
+                    t"PolygonMeshHeatSolver.compute_signed_distance: curve {k}"
+                    t" has fewer than two vertices"
                 )
             var c = self._component[index[curve[0]]]
             has_curve[c] = True
             for i in range(len(curve)):
                 if self._component[index[curve[i]]] != c:
                     raise Error(
-                        String(
-                            "PolygonMeshHeatSolver.compute_signed_distance:",
-                            " curve ",
-                            k,
-                            " has vertices in two connected components",
-                        )
+                        t"PolygonMeshHeatSolver.compute_signed_distance: curve"
+                        t" {k} has vertices in two connected components"
                     )
                 if i > 0 and curve[i] == curve[i - 1]:
                     raise Error(
-                        String(
-                            "PolygonMeshHeatSolver.compute_signed_distance:",
-                            " curve ",
-                            k,
-                            " repeats vertex ",
-                            curve[i],
-                        )
+                        t"PolygonMeshHeatSolver.compute_signed_distance: curve"
+                        t" {k} repeats vertex {curve[i]}"
                     )
 
         # the curves' normals in the vertex tangent planes
@@ -595,6 +616,7 @@ struct PolygonMeshHeatSolver(Movable):
                 _add_complex(x0, index[a], za)
                 _add_complex(x0, index[b], zb)
         for i in range(2 * n):
+            # SAFETY: `x0` has `2 n` entries.
             if x0.unsafe_get(i) != 0.0:
                 any_source = True
         if not any_source:
@@ -602,7 +624,9 @@ struct PolygonMeshHeatSolver(Movable):
                 "PolygonMeshHeatSolver.compute_signed_distance: the curves'"
                 " normals cancel"
             )
-        var xt = self._vector_heat.value().solve(x0)
+        guard case .some(ref vector_heat) = self._vector_heat else:
+            abort("_ensure_vector_heat() built the system")
+        var xt = vector_heat.solve(x0)
 
         # in 3D (not normalized: as geometry-central, whose
         # `g / g.norm();` does nothing)
@@ -613,6 +637,8 @@ struct PolygonMeshHeatSolver(Movable):
             var i = index[v]
             var z = _complex_at(xt, i)
             var g = basis[v].basis_x * z.x + basis[v].basis_y * z.y
+            # SAFETY: The three vectors have an entry per vertex, and `v` is
+            # live, so `i` is below `n`.
             yx.unsafe_set(i, g.x)
             yy.unsafe_set(i, g.y)
             yz.unsafe_set(i, g.z)
@@ -625,6 +651,11 @@ struct PolygonMeshHeatSolver(Movable):
         ref divergence = geom.simple_polygon_divergence_matrix()
         var y = real_vector(divergence.ncols)
         var t = 0
+        # SAFETY: The prolongation has a row per vertex, then one per face, so
+        # `px`, `py`, and `pz` have entries at the dense vertex index `i0` and
+        # `i1` and at `n` plus the dense face index. The divergence has three
+        # columns per interior halfedge, and `t` goes up by three at each of
+        # them.
         for f in mesh.faces():
             var m = n + geom.face_indices()[f]
             var mid = Vector3(
@@ -653,15 +684,18 @@ struct PolygonMeshHeatSolver(Movable):
         var div = divergence @ y
 
         var phi: RealArray
-        if level_set_constraint == LevelSetConstraint.NONE:
-            phi = self._poisson.value().solve(div)
-        elif level_set_constraint == LevelSetConstraint.ZERO_SET:
-            phi = self._solve_zero_set(div, index, curves, has_curve)
-        else:
-            var a = _level_set_constraints(index, curves, n)
-            phi = _solve_with_constraints(
-                self._laplacian, div, mesh, index, a, -1.0
-            )
+        match level_set_constraint:
+            case LevelSetConstraint.NONE:
+                guard case .some(ref poisson) = self._poisson else:
+                    abort("_ensure_poisson() built the system")
+                phi = poisson.solve(div)
+            case LevelSetConstraint.ZERO_SET:
+                phi = self._solve_zero_set(div, index, curves, has_curve)
+            case _:
+                var a = _level_set_constraints(index, curves, n)
+                phi = _solve_with_constraints(
+                    self._laplacian, div, mesh, index, a, -1.0
+                )
 
         var shift = List[Float64](length=self._n_components, fill=0.0)
         if level_set_constraint != LevelSetConstraint.ZERO_SET:
@@ -673,9 +707,11 @@ struct PolygonMeshHeatSolver(Movable):
             var i = index[v]
             var c = self._component[i]
             if has_curve[c]:
+                # SAFETY: `phi` has an entry per vertex, and `v` is live, so
+                # its dense index is below `n`.
                 out[v] = phi.unsafe_get(i) - shift[c]
             else:
-                out[v] = nan[DType.float64]()
+                out[v] = nan[.float64]()
         geom.unrequire[Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
         geom.unrequire[Q.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
         geom.unrequire[Q.VERTEX_TANGENT_BASIS]()
@@ -693,12 +729,8 @@ struct PolygonMeshHeatSolver(Movable):
         var n = geom.mesh().n_vertices()
         if n != self._n_vertices:
             raise Error(
-                String(
-                    "PolygonMeshHeatSolver: built on ",
-                    self._n_vertices,
-                    " vertices, given a geometry with ",
-                    n,
-                )
+                t"PolygonMeshHeatSolver: built on {self._n_vertices} vertices,"
+                t" given a geometry with {n}"
             )
 
     def _ensure_scalar_heat(mut self) raises:
@@ -730,9 +762,7 @@ struct PolygonMeshHeatSolver(Movable):
         """Builds and factors the grounded Laplacian, unless it is."""
         if self._poisson:
             return
-        self._poisson = _Poisson(
-            self._laplacian, List[Int](copy=self._component)
-        )
+        self._poisson = _Poisson(self._laplacian, self._component.copy())
 
     def _solve_zero_set(
         self,
@@ -757,6 +787,8 @@ struct PolygonMeshHeatSolver(Movable):
             var c = self._component[i]
             if has_curve[c]:
                 continue
+            # SAFETY: The caller's `rhs` is a product with the divergence, with
+            # an entry per vertex: `n`.
             sums[c] += rhs.unsafe_get(i)
             sizes[c] += 1
             if not seen[c]:
@@ -767,6 +799,7 @@ struct PolygonMeshHeatSolver(Movable):
             if fixed[i] or grounded[i]:
                 continue
             var c = self._component[i]
+            # SAFETY: `rhs` (as above) and `b` have `n` entries.
             var value = rhs.unsafe_get(i)
             if not has_curve[c]:
                 value -= sums[c] / Float64(sizes[c])
@@ -810,6 +843,9 @@ struct PolygonMeshHeatSolver(Movable):
                 var length = (
                     positions[curve[i + 1]] - positions[curve[i]]
                 ).norm()
+                # SAFETY: `phi` has an entry per vertex, and the curves'
+                # vertices are vertices of the mesh (`compute_signed_distance()`
+                # checks them), so their dense indices are below that.
                 shift[c] += (
                     0.5 * length * (phi.unsafe_get(ia) + phi.unsafe_get(ib))
                 )

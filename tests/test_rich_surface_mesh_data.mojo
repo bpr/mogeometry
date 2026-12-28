@@ -10,13 +10,7 @@
 # port's fixes by exact answers.
 
 from std.memory import bitcast
-from std.testing import (
-    TestSuite,
-    assert_equal,
-    assert_false,
-    assert_raises,
-    assert_true,
-)
+from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from mogeometry import (
     BoundaryLoop,
@@ -131,7 +125,7 @@ def _u64_bits(s: String) raises -> Int:
     var x: UInt64 = 0
     for b in s.as_bytes():
         x = x * 10 + UInt64(Int(b) - ord("0"))
-    return Int(bitcast[DType.int64](x))
+    return Int(bitcast[.int64](x))
 
 
 def _cases() raises -> List[Case]:
@@ -146,43 +140,46 @@ def _cases() raises -> List[Case]:
             out.append(Case(String(w[1]), w[2] == "general"))
             continue
         ref c = out[len(out) - 1]
-        if key == "face":
-            var f = List[Int]()
-            for k in range(2, len(w)):
-                f.append(atol(w[k]))
-            c.faces.append(f^)
-        elif key == "collapse" or key == "split" or key == "insert":
-            var m = List[String]()
-            for x in w:
-                m.append(String(x))
-            c.mutations.append(m^)
-        elif key == "compressed":
-            c.compressed = w[1] == "1"
-        elif key == "file":
-            c.files.append(FileRecord(String(w[1]), String(w[2])))
-        elif key == "read":
-            c.files[len(c.files) - 1].read_ok = w[1] == "ok"
-        elif key == "valid":
-            c.files[len(c.files) - 1].valid = w[1] == "1"
-        elif key == "get":
-            var g = Get(String(w[1]), String(w[2]), String(w[3]))
-            g.ok = w[4] == "ok"
-            if g.ok:
-                var is_float = g.type == "double" or g.type == "float"
-                for k in range(6, len(w)):
-                    g.values.append(
-                        _u64_bits(String(w[k])) if is_float else atol(w[k])
-                    )
-            c.files[len(c.files) - 1].gets.append(g^)
-        elif key == "colors":
-            ref f = c.files[len(c.files) - 1]
-            f.has_colors = True
-            f.colors_ok = w[1] == "ok"
-            if f.colors_ok:
-                for k in range(3, len(w)):
-                    f.colors.append(_u64_bits(String(w[k])))
+        match key:
+            case "face":
+                var f = List[Int]()
+                for k in range(2, len(w)):
+                    f.append(atol(w[k]))
+                c.faces.append(f^)
+            case "collapse" | "split" | "insert":
+                var m = List[String]()
+                for x in w:
+                    m.append(String(x))
+                c.mutations.append(m^)
+            case "compressed":
+                c.compressed = w[1] == "1"
+            case "file":
+                c.files.append(FileRecord(String(w[1]), String(w[2])))
+            case "read":
+                c.files[len(c.files) - 1].read_ok = w[1] == "ok"
+            case "valid":
+                c.files[len(c.files) - 1].valid = w[1] == "1"
+            case "get":
+                var g = Get(String(w[1]), String(w[2]), String(w[3]))
+                g.ok = w[4] == "ok"
+                if g.ok:
+                    var is_float = g.type == "double" or g.type == "float"
+                    for k in range(6, len(w)):
+                        g.values.append(
+                            _u64_bits(String(w[k])) if is_float else atol(w[k])
+                        )
+                c.files[len(c.files) - 1].gets.append(g^)
+            case "colors":
+                ref f = c.files[len(c.files) - 1]
+                f.has_colors = True
+                f.colors_ok = w[1] == "ok"
+                if f.colors_ok:
+                    for k in range(3, len(w)):
+                        f.colors.append(_u64_bits(String(w[k])))
+            case _:
+                pass
     if len(out) == 0:
-        raise Error("no cases in " + REFERENCE)
+        raise Error(t"no cases in {REFERENCE}")
     return out^
 
 
@@ -191,15 +188,16 @@ def _mesh(c: Case) raises -> ManifoldSurfaceMesh:
     var mesh = ManifoldSurfaceMesh(c.faces)
     for ref m in c.mutations:
         var at = String(c.name, ": ", m[0], " ", m[1])
-        if m[0] == "collapse":
-            var v = mesh.collapse_edge_triangular(mesh.edge(atol(m[1])))
-            assert_equal(v.is_valid(), m[2] == "ok", at)
-        elif m[0] == "split":
-            var h = mesh.split_edge_triangular(mesh.edge(atol(m[1])))
-            assert_equal(mesh.vertex(h).index(), atol(m[2]), at)
-        else:
-            var v = mesh.insert_vertex(mesh.face(atol(m[1])))
-            assert_equal(v.index(), atol(m[2]), at)
+        match m[0]:
+            case "collapse":
+                var v = mesh.collapse_edge_triangular(mesh.edge(atol(m[1])))
+                assert_equal(v.is_valid(), m[2] == "ok", at)
+            case "split":
+                var h = mesh.split_edge_triangular(mesh.edge(atol(m[1])))
+                assert_equal(mesh.vertex(h).index(), atol(m[2]), at)
+            case _:
+                var v = mesh.insert_vertex(mesh.face(atol(m[1])))
+                assert_equal(v.index(), atol(m[2]), at)
     assert_equal(mesh.is_compressed(), c.compressed, c.name)
     return mesh^
 
@@ -228,7 +226,7 @@ def _values[
     for i in range(len(got)):
         if mesh.has_element(E.KIND, i):
             comptime if dtype.is_floating_point():
-                out.append(Int(bitcast[DType.int64](Float64(got[i]))))
+                out.append(Int(bitcast[.int64](Float64(got[i]))))
             else:
                 out.append(Int(got[i]))
     return out^
@@ -258,7 +256,7 @@ def _get_kind[
         return _values[E, DType.uint16](data, mesh, name)
     if type == "uchar":
         return _values[E, DType.uint8](data, mesh, name)
-    raise Error("unknown type " + type)
+    raise Error(t"unknown type {type}")
 
 
 def _get(
@@ -289,7 +287,7 @@ def _check_gets(
         var got = _get(data, mesh, g)
         assert_equal(len(got), len(g.values), at)
         for i in range(len(got)):
-            assert_equal(got[i], g.values[i], String(at, " [", i, "]"))
+            assert_equal(got[i], g.values[i], String(t"{at} [{i}]"))
 
 
 # ===----------------------------------------------------------------------=== #
@@ -371,9 +369,9 @@ def _port_data(
     data.add_mesh_connectivity(mesh)
     if c.has_geometry():
         ref v = reference.element("vertex")
-        var x = v.get_property[DType.float64]("x")
-        var y = v.get_property[DType.float64]("y")
-        var z = v.get_property[DType.float64]("z")
+        var x = v.get_property[.float64]("x")
+        var y = v.get_property[.float64]("y")
+        var z = v.get_property[.float64]("z")
         var positions = VertexData[Vector3](mesh, Vector3.zero())
         var k = 0
         for vert in mesh.vertices():
@@ -381,7 +379,7 @@ def _port_data(
             k += 1
         var geom = VertexPositionGeometry(mesh.copy(), positions^)
         data.add_geometry(geom)
-        var raw = reference.element("edge").get_property[DType.float64](
+        var raw = reference.element("edge").get_property[.float64](
             "intrinsic_edge_lengths"
         )
         var lengths = EdgeData[Float64](mesh, 0.0)
@@ -400,10 +398,8 @@ def _port_data(
 def _without_happly_comment(bytes: List[Byte]) -> List[Byte]:
     """geometry-central's file without the comment happly adds."""
     var text = String(from_utf8_lossy=Span(bytes))
-    var found = text.find(HAPPLY_COMMENT)
-    if not found:
+    guard case .some(at) = text.find(HAPPLY_COMMENT) else:
         return bytes.copy()
-    var at = found.value()
     var out = List[Byte](capacity=len(bytes))
     var skip = HAPPLY_COMMENT.byte_length()
     for i in range(len(bytes)):
@@ -439,9 +435,7 @@ def _assert_same_ply(
                 continue
             assert_equal(len(gp.values), len(wp.values), atp)
             for j in range(len(gp.values)):
-                assert_equal(
-                    gp.values[j], wp.values[j], String(atp, " [", j, "]")
-                )
+                assert_equal(gp.values[j], wp.values[j], String(t"{atp} [{j}]"))
 
 
 # ===----------------------------------------------------------------------=== #
@@ -474,7 +468,7 @@ def test_reads_geometry_centrals_files() raises:
                     for v in back.mesh.vertices():
                         for j in range(3):
                             assert_equal(
-                                Int(bitcast[DType.int64](colors[v][j])),
+                                Int(bitcast[.int64](colors[v][j])),
                                 f.colors[k],
                                 f.path,
                             )
@@ -505,7 +499,7 @@ def test_reads_the_same_mesh() raises:
             ]:
                 ref g = mine.ply.element(name)
                 ref w = theirs.element(name)
-                assert_equal(g.count, w.count, String(f.path, " ", name))
+                assert_equal(g.count, w.count, String(t"{f.path} {name}"))
                 for ref wp in w.properties:
                     ref gp = g.property(wp.name)
                     var at = String(f.path, " ", wp.name)
@@ -522,9 +516,7 @@ def test_reads_the_same_mesh() raises:
                             )
                             if gp.values[i] >= Float64(mesh.face_index_size()):
                                 want -= Float64(gap)
-                        assert_equal(
-                            gp.values[i], want, String(at, " [", i, "]")
-                        )
+                        assert_equal(gp.values[i], want, String(t"{at} [{i}]"))
             if f.valid:
                 var back = read_manifold_mesh_and_data(f.path)
                 assert_equal(back.mesh.n_vertices(), mesh.n_vertices())
@@ -567,7 +559,9 @@ def test_writes_geometry_centrals_bytes() raises:
                 var want = _without_happly_comment(read_file_bytes(f.path))
                 assert_equal(len(bytes), len(want), f.path)
                 for i in range(len(bytes)):
-                    assert_equal(bytes[i], want[i], String(f.path, " byte ", i))
+                    assert_equal(
+                        bytes[i], want[i], String(t"{f.path} byte {i}")
+                    )
                 binary += 1
             # and the port reads its own file back to the same mesh and data
             var back = read_manifold_mesh_and_data(bytes^)
@@ -597,7 +591,9 @@ def test_general_mesh() raises:
                 var want = _without_happly_comment(read_file_bytes(f.path))
                 assert_equal(len(bytes), len(want), f.path)
                 for i in range(len(bytes)):
-                    assert_equal(bytes[i], want[i], String(f.path, " byte ", i))
+                    assert_equal(
+                        bytes[i], want[i], String(t"{f.path} byte {i}")
+                    )
             var back = read_mesh_and_data(bytes^)
             _check_gets(back.data, back.mesh, f)
             assert_equal(back.mesh.n_edges(), mesh.n_edges())
@@ -673,9 +669,7 @@ def test_grown_mesh_round_trips() raises:
     back.mesh.validate_connectivity()
     assert_equal(back.mesh.n_boundary_loops(), 1)
     assert_equal(back.mesh.get_face_vertex_list(), mesh.get_face_vertex_list())
-    var tag = back.data.get_boundary_loop_property[DType.int32](
-        back.mesh, "tag"
-    )
+    var tag = back.data.get_boundary_loop_property[.int32](back.mesh, "tag")
     for b in back.mesh.boundary_loops():
         assert_equal(tag[b], 77)
         # the loop is the same cycle of vertices
@@ -704,7 +698,7 @@ def test_wrong_mesh_raises() raises:
     _ = c.collapse_edge_triangular(c.edge(0))
     c.compress()
     with assert_raises(contains="compressed"):
-        _ = on_c.get_vertex_property[DType.float64](c, "x")
+        _ = on_c.get_vertex_property[.float64](c, "x")
 
 
 def test_errors() raises:
@@ -717,9 +711,9 @@ def test_errors() raises:
         _ = data.to_bytes()
     data.ply.element("vertex").count = 4
     with assert_raises(contains="no property"):
-        _ = data.get_vertex_property[DType.float64](mesh, "w")
+        _ = data.get_vertex_property[.float64](mesh, "w")
     with assert_raises(contains="no element"):
-        _ = data.get_face_property[DType.float64](mesh, "u")
+        _ = data.get_face_property[.float64](mesh, "u")
     # a file without connectivity
     with assert_raises(contains="without connectivity"):
         _ = read_manifold_mesh_and_data(data.to_bytes())
@@ -812,34 +806,34 @@ def test_ply_type_rules() raises:
     var d = PlyData()
     d.add_element("e", 2)
     ref e = d.element("e")
-    e.add_property[DType.int16]("s", [Int16(-3), Int16(4)])
-    e.add_property[DType.uint32]("u", [UInt32(0), UInt32(0xFFFFFFFF)])
-    e.add_property[DType.float32]("f", [Float32(0.1), Float32(2)])
+    e.add_property[.int16]("s", [Int16(-3), Int16(4)])
+    e.add_property[.uint32]("u", [UInt32(0), UInt32(0xFFFFFFFF)])
+    e.add_property[.float32]("f", [Float32(0.1), Float32(2)])
     # the same kind, no narrower: taken
-    assert_equal(e.get_property[DType.int32]("s")[0], -3)
-    assert_equal(e.get_property[DType.int]("s")[1], 4)
-    assert_equal(e.get_property[DType.uint64]("u")[1], 0xFFFFFFFF)
-    assert_equal(e.get_property[DType.float64]("f")[0], Float64(Float32(0.1)))
+    assert_equal(e.get_property[.int32]("s")[0], -3)
+    assert_equal(e.get_property[.int]("s")[1], 4)
+    assert_equal(e.get_property[.uint64]("u")[1], 0xFFFFFFFF)
+    assert_equal(e.get_property[.float64]("f")[0], Float64(Float32(0.1)))
     # narrower, other sign, other kind: refused
     with assert_raises(contains="does not hold"):
-        _ = e.get_property[DType.int8]("s")
+        _ = e.get_property[.int8]("s")
     with assert_raises(contains="does not hold"):
-        _ = e.get_property[DType.int32]("u")
+        _ = e.get_property[.int32]("u")
     with assert_raises(contains="does not hold"):
-        _ = e.get_property[DType.float64]("s")
+        _ = e.get_property[.float64]("s")
     with assert_raises(contains="does not hold"):
-        _ = e.get_property[DType.int32]("f")
+        _ = e.get_property[.int32]("f")
     # a 64-bit value must fit in 32 bits
     with assert_raises(contains="32-bit"):
-        e.add_property[DType.int64]("w", [Int64(1) << 31, Int64(0)])
+        e.add_property[.int64]("w", [Int64(1) << 31, Int64(0)])
     with assert_raises(contains="32-bit"):
-        e.add_property[DType.uint64]("w", [UInt64(1) << 32, UInt64(0)])
-    e.add_property[DType.int64]("w", [-(Int64(1) << 31), Int64(5)])
+        e.add_property[.uint64]("w", [UInt64(1) << 32, UInt64(0)])
+    e.add_property[.int64]("w", [-(Int64(1) << 31), Int64(5)])
     assert_equal(e.property("w").type_name(), "int")
     with assert_raises(contains="2 elements"):
-        e.add_property[DType.uint8]("x", [UInt8(1)])
+        e.add_property[.uint8]("x", [UInt8(1)])
     # replacing keeps one property of the name, last
-    e.add_property[DType.uint8]("s", [UInt8(1), UInt8(2)])
+    e.add_property[.uint8]("s", [UInt8(1), UInt8(2)])
     assert_equal(e.property_names(), ["u", "f", "w", "s"])
 
 
@@ -851,7 +845,7 @@ def test_ply_lists() raises:
         long.append(i)
     var faces: List[List[Int]] = [[0, 1, 2], List[Int](), long^]
     d.add_face_indices(faces)
-    d.element("face").add_list_property[DType.uint32](
+    d.element("face").add_list_property[.uint32](
         "u", [[UInt32(0xFFFFFFFF)], List[UInt32](), [UInt32(1), UInt32(2)]]
     )
     for format in [
@@ -866,15 +860,13 @@ def test_ply_lists() raises:
         assert_true("property list uchar uint u" in text)
         var back = PlyData(bytes^)
         assert_equal(back.get_face_indices(), faces)
-        var u = back.element("face").get_list_property_any_sign[DType.int32](
-            "u"
-        )
+        var u = back.element("face").get_list_property_any_sign[.int32]("u")
         assert_equal(Int(u[0][0]), -1)  # converted as C converts
         assert_equal(len(u[1]), 0)
         with assert_raises(contains="does not hold"):
-            _ = back.element("face").get_list_property[DType.int32]("u")
+            _ = back.element("face").get_list_property[.int32]("u")
         with assert_raises(contains="is a list property"):
-            _ = back.element("face").get_property[DType.int32]("u")
+            _ = back.element("face").get_property[.int32]("u")
 
 
 def test_ply_header() raises:
@@ -903,19 +895,19 @@ def test_ply_float_text() raises:
     # floats are written in the fewest digits that read back as the float
     var d = PlyData()
     d.add_element("e", 3)
-    d.element("e").add_property[DType.float32](
+    d.element("e").add_property[.float32](
         "f", [Float32(0.1), Float32(1e-30), Float32(16777217)]
     )
-    d.element("e").add_property[DType.float64]("d", [0.1, 1e-300, 2.0 / 3.0])
+    d.element("e").add_property[.float64]("d", [0.1, 1e-300, 2.0 / 3.0])
     var bytes = d.to_bytes(PlyFormat.ASCII)
     var text = String(from_utf8_lossy=Span(bytes))
     assert_true("\n0.1 0.1\n" in text, text)
     var back = PlyData(bytes^)
-    var f = back.element("e").get_property[DType.float32]("f")
+    var f = back.element("e").get_property[.float32]("f")
     assert_equal(f[0], Float32(0.1))
     assert_equal(f[1], Float32(1e-30))
     assert_equal(f[2], Float32(16777217))
-    var x = back.element("e").get_property[DType.float64]("d")
+    var x = back.element("e").get_property[.float64]("d")
     assert_equal(x[2], 2.0 / 3.0)
 
 

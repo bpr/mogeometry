@@ -38,21 +38,21 @@ mesh methods: `he.twin().vertex()` is `mesh.vertex(mesh.twin(he))`,
 `mesh.adjacent_vertices(f)`. The general mesh (`SurfaceMesh`, with
 `sibling` cycles, nonmanifold and unoriented meshes) is a type of its own,
 not a base of this one, so queries geometry-central answers in general
-(`is_manifold`, `is_oriented`) are constant here. Connectivity is stored as `MESH_INDEX`
-(`Int32`), so a mesh has fewer than 2^31 halfedges. Invalid input raises
-(geometry-central throws from `GC_SAFETY_ASSERT`, or skips the check when
+(`is_manifold`, `is_oriented`) are constant here. Connectivity is stored as
+`MESH_INDEX` (`Int32`), so a mesh has fewer than 2^31 halfedges. Invalid input
+raises (geometry-central throws from `GC_SAFETY_ASSERT`, or skips the check when
 built with `NGC_SAFETY_CHECKS`). In the mutations, `connect_vertices()`,
 `insert_vertex()`, and `triangulate()` raise in a boundary loop;
 `separate_edge()` handles an edge with both ends on the boundary, which
-geometry-central throws on as not implemented (joining two boundary loops,
-or splitting one). `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
-renumberings (`set_renumbering_history()`): geometry-central's containers
-are permuted by callbacks instead. A mutation that would outgrow
-`MESH_INDEX` raises. Not yet ported: `get_vertex_manifold_status` and the other constant status queries, the
-no-op `separate_nonmanifold_edges`, `separate_nonmanifold_vertices`, and
-`greedily_orient_faces`, `MutationManager` (it needs the geometry), and
-conversion to a general mesh (`SurfaceMesh.to_manifold_mesh()` goes the
-other way).
+geometry-central throws on as not implemented (joining two boundary loops, or
+splitting one). `compress()` keeps the last `DEFAULT_RENUMBERING_HISTORY`
+renumberings (`set_renumbering_history()`): geometry-central's containers are
+permuted by callbacks instead. A mutation that would outgrow `MESH_INDEX`
+raises. Not yet ported: `get_vertex_manifold_status` and the other constant
+status queries, the no-op `separate_nonmanifold_edges`,
+`separate_nonmanifold_vertices`, and `greedily_orient_faces`, `MutationManager`
+(it needs the geometry), and conversion to a general mesh
+(`SurfaceMesh.to_manifold_mesh()` goes the other way).
 
 *Where geometry-central is wrong:* its `separate_edge` steps around a
 vertex by `next().next()`, and its `remove_face_along_boundary` fixes up
@@ -125,12 +125,12 @@ from mogeometry.surface.halfedge_element_types import (
 )
 from mogeometry.utilities.disjoint_sets import DisjointSets
 from mogeometry.utilities.element import (
-    INVALID_IND,
-    MESH_CHECKS,
-    MESH_INDEX,
     ElementHandle,
     ElementKind,
     ElementMesh,
+    INVALID_IND,
+    MESH_CHECKS,
+    MESH_INDEX,
     MeshTag,
 )
 from mogeometry.utilities.parallel_utilities import (
@@ -189,18 +189,21 @@ def _hash_flat_input(
     def blocks(
         chunk: Int, lo: Int, hi: Int
     ) {bp, fs, sv, st, n_starts, n_slots, start_blocks}:
+        # SAFETY: the blocks' ranges are clipped to the lengths of the lists
+        # (`slot_twin` is as long as `slot_vertex`), which outlive the loop, and
+        # each chunk writes its own blocks' hashes.
         for b in range(lo, hi):
             var h = UInt64(0x9E3779B97F4A7C15) * UInt64(b + 1)
             if b < start_blocks:
                 var i0 = b * _HASH_BLOCK
                 for i in range(i0, min(i0 + _HASH_BLOCK, n_starts)):
-                    h = _mix64(h, fs[unsafe_offset=i])
+                    h = _mix64(h, fs.unsafe_offset(i)[])
             else:
                 var i0 = (b - start_blocks) * _HASH_BLOCK
                 for i in range(i0, min(i0 + _HASH_BLOCK, n_slots)):
-                    h = _mix64(h, sv[unsafe_offset=i])
-                    h = _mix64(h, st[unsafe_offset=i])
-            bp[unsafe_offset=b] = h
+                    h = _mix64(h, sv.unsafe_offset(i)[])
+                    h = _mix64(h, st.unsafe_offset(i)[])
+            bp.unsafe_offset(b)[] = h
 
     parallel_ranges(n_blocks, 2, blocks)
     var hash: UInt64 = 0x84222325CBF29CE4
@@ -211,7 +214,7 @@ def _hash_flat_input(
     return hash
 
 
-@always_inline
+@inline(.always)
 def _mix64(h: UInt64, x: Int) -> UInt64:
     """Returns one step of a word-at-a-time hash (a multiply and a
     xorshift per word, where FNV-1a takes eight multiplies)."""
@@ -244,12 +247,9 @@ def _check_orbits_serial(
     for h in range(n_halfedges):
         if not seen[h]:
             raise Error(
-                String(
-                    "ManifoldSurfaceMesh: mesh not manifold. Vertex ",
-                    Int(he_vertex[h]),
-                    " has disconnected neighborhoods incident (imagine an",
-                    " hourglass)",
-                )
+                t"ManifoldSurfaceMesh: mesh not manifold. Vertex"
+                t" {Int(he_vertex[h])} has disconnected neighborhoods incident"
+                t" (imagine an hourglass)"
             )
 
 
@@ -272,35 +272,20 @@ def _check_gluing_serial(
             var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
             if a == b:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: self-edge in face list ",
-                        a,
-                        " -- ",
-                        b,
-                    )
+                    t"ManifoldSurfaceMesh: self-edge in face list {a} -- {b}"
                 )
             var t = slot_twin[s]
             if t < 0:
                 continue
             if t >= n_slots:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: side ",
-                        s - s0,
-                        " of face ",
-                        f,
-                        " is glued to a side that does not exist",
-                    )
+                    t"ManifoldSurfaceMesh: side {s - s0} of face {f} is glued"
+                    t" to a side that does not exist"
                 )
             if slot_twin[t] != s:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: side ",
-                        s - s0,
-                        " of face ",
-                        f,
-                        " is glued to a side glued elsewhere",
-                    )
+                    t"ManifoldSurfaceMesh: side {s - s0} of face {f} is glued"
+                    t" to a side glued elsewhere"
                 )
             if t < s:
                 continue  # the pair's ends were checked from t
@@ -308,13 +293,8 @@ def _check_gluing_serial(
             var t_next = t + 1 if t + 1 < face_start[tf + 1] else face_start[tf]
             if slot_vertex[t] != b or slot_vertex[t_next] != a:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: side ",
-                        s - s0,
-                        " of face ",
-                        f,
-                        " is glued to a side between other vertices",
-                    )
+                    t"ManifoldSurfaceMesh: side {s - s0} of face {f} is glued"
+                    t" to a side between other vertices"
                 )
 
 
@@ -437,7 +417,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     possibly with boundary, with polygon faces (geometry-central's
     `ManifoldSurfaceMesh`).
 
-    Copies (`ManifoldSurfaceMesh(copy=mesh)`) have the same elements, and
+    Copies (`mesh.copy()`) have the same elements, and
     their handles are interchangeable. In debug builds, every method that
     takes a handle checks that it belongs to this mesh (see `owns()`).
 
@@ -550,19 +530,14 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             ref poly = polygons[f]
             if len(poly) < 3:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: face ",
-                        f,
-                        " has degree ",
-                        len(poly),
-                        "; faces must have degree >= 3",
-                    )
+                    t"ManifoldSurfaceMesh: face {f} has degree {len(poly)};"
+                    t" faces must have degree >= 3"
                 )
             hash = _fnv1a(hash, len(poly))
             for v in poly:
                 if v < 0:
                     raise Error(
-                        String("ManifoldSurfaceMesh: negative vertex index ", v)
+                        t"ManifoldSurfaceMesh: negative vertex index {v}"
                     )
                 n_vertices = max(n_vertices, v)
                 hash = _fnv1a(hash, v)
@@ -588,12 +563,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 var b = poly[(k + 1) % d]
                 if a == b:
                     raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: self-edge in face list ",
-                            a,
-                            " -- ",
-                            b,
-                        )
+                        t"ManifoldSurfaceMesh: self-edge in face list {a} --"
+                        t" {b}"
                     )
                 tail.append(a)
                 tip.append(b)
@@ -616,7 +587,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             tail_start[tail[s] + 1] += 1
         for v in range(n_vertices):
             tail_start[v + 1] += tail_start[v]
-        var fill = List[Int](copy=tail_start)
+        var fill = tail_start.copy()
         var order = List[Int](length=n_slots, fill=0)
         for k in range(n_slots):
             var s = by_tip[k]
@@ -627,12 +598,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             var r = order[k - 1]
             if tail[s] == tail[r] and tip[s] == tip[r]:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: duplicate edge in list ",
-                        tail[s],
-                        " -- ",
-                        tip[s],
-                    )
+                    t"ManifoldSurfaceMesh: duplicate edge in list {tail[s]} --"
+                    t" {tip[s]}"
                 )
 
         # == Walk the faces, creating halfedges and hooking up pointers
@@ -738,13 +705,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             var d = len(polygons[f])
             if d < 3:
                 raise Error(
-                    String(
-                        "ManifoldSurfaceMesh: face ",
-                        f,
-                        " has degree ",
-                        d,
-                        "; faces must have degree >= 3",
-                    )
+                    t"ManifoldSurfaceMesh: face {f} has degree {d}; faces must"
+                    t" have degree >= 3"
                 )
             if len(twins[f]) != d:
                 raise Error(
@@ -769,13 +731,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     or t.side >= len(polygons[t.face])
                 ):
                     raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: side ",
-                            k,
-                            " of face ",
-                            f,
-                            " is glued to a side that does not exist",
-                        )
+                        t"ManifoldSurfaceMesh: side {k} of face {f} is glued to"
+                        t" a side that does not exist"
                     )
                 else:
                     slot_twin.append(face_start[t.face] + t.side)
@@ -825,8 +782,17 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         # give the serial walk's arrays: a side opens a new edge (halfedge
         # 2e, in the order such sides come) unless its twin comes before it.
         # Checks that fail are rerun serially for their message.
+        #
+        # SAFETY: the lists these pointers and those below go to live until the
+        # steps are over (see the end) and are not resized before. The callers'
+        # `face_start` ascends from 0 to `n_slots`, so a face's sides are below
+        # `n_slots`, the length of the other two, and every side is in one face.
+        # The entries of `slot_vertex` and `slot_twin` are used as indices only
+        # once the checks below have bounded them.
 
         # == Each side's face; the largest vertex index; negative ones
+        # SAFETY: `faces_of_slots` writes the entry of every side, each being in
+        # one face, before one is read.
         var slot_face = List[Int](unsafe_uninit_length=n_slots)
         var sfp = mut_ptr(slot_face)
         var n_face_chunks = max(1, num_chunks(n_faces, _PARALLEL_FACES))
@@ -836,13 +802,18 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         def faces_of_slots(chunk: Int, lo: Int, hi: Int) {fs, sv, sfp, cmp}:
             var largest = 0
             var negative = False
+            # SAFETY: see above for `fs`, `sv`, and `sfp`; faces have distinct
+            # sides, so no two chunks write one.
             for f in range(lo, hi):
-                for s in range(fs[unsafe_offset=f], fs[unsafe_offset=f + 1]):
-                    sfp[unsafe_offset=s] = f
-                    var v = sv[unsafe_offset=s]
+                for s in range(
+                    fs.unsafe_offset(f)[], fs.unsafe_offset(f + 1)[]
+                ):
+                    sfp.unsafe_offset(s)[] = f
+                    var v = sv.unsafe_offset(s)[]
                     largest = max(largest, v)
                     negative = negative or v < 0
-            cmp[unsafe_offset=chunk] = -1 if negative else largest
+            # SAFETY: `chunk_max` has an entry per chunk.
+            cmp.unsafe_offset(chunk)[] = -1 if negative else largest
 
         parallel_ranges(n_faces, _PARALLEL_FACES, faces_of_slots)
         var n_vertices = 0
@@ -851,10 +822,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 for s in range(n_slots):
                     if slot_vertex[s] < 0:
                         raise Error(
-                            String(
-                                "ManifoldSurfaceMesh: negative vertex index ",
-                                slot_vertex[s],
-                            )
+                            t"ManifoldSurfaceMesh: negative vertex index"
+                            t" {slot_vertex[s]}"
                         )
             n_vertices = max(n_vertices, chunk_max[c])
         n_vertices += 1
@@ -875,33 +844,36 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         def check_gluing(
             chunk: Int, lo: Int, hi: Int
         ) {fs, sv, st, sfi, okp, n_slots}:
+            # SAFETY: see above for a face's sides. `t` is used only when in
+            # `[0, n_slots)`, `slot_face` holds faces, and `t_next` is a side of
+            # face `tf`. Each chunk writes its own `chunk_ok`.
             for f in range(lo, hi):
-                var s0 = fs[unsafe_offset=f]
-                var s1 = fs[unsafe_offset=f + 1]
+                var s0 = fs.unsafe_offset(f)[]
+                var s1 = fs.unsafe_offset(f + 1)[]
                 for s in range(s0, s1):
-                    var a = sv[unsafe_offset=s]
-                    var b = sv[unsafe_offset=s + 1 if s + 1 < s1 else s0]
-                    var t = st[unsafe_offset=s]
+                    var a = sv.unsafe_offset(s)[]
+                    var b = sv.unsafe_offset(s + 1 if s + 1 < s1 else s0)[]
+                    var t = st.unsafe_offset(s)[]
                     if a == b or t >= n_slots:
-                        okp[unsafe_offset=chunk] = False
+                        okp.unsafe_offset(chunk)[] = False
                         return
                     if t < 0:
                         continue
-                    if st[unsafe_offset=t] != s:
-                        okp[unsafe_offset=chunk] = False
+                    if st.unsafe_offset(t)[] != s:
+                        okp.unsafe_offset(chunk)[] = False
                         return
                     if t < s:
                         continue  # the pair's ends were checked from t
-                    var tf = sfi[unsafe_offset=t]
+                    var tf = sfi.unsafe_offset(t)[]
                     var t_next = (
                         t + 1 if t + 1
-                        < fs[unsafe_offset=tf + 1] else fs[unsafe_offset=tf]
+                        < fs.unsafe_offset(tf + 1)[] else fs.unsafe_offset(tf)[]
                     )
                     if (
-                        sv[unsafe_offset=t] != b
-                        or sv[unsafe_offset=t_next] != a
+                        sv.unsafe_offset(t)[] != b
+                        or sv.unsafe_offset(t_next)[] != a
                     ):
-                        okp[unsafe_offset=chunk] = False
+                        okp.unsafe_offset(chunk)[] = False
                         return
 
         parallel_ranges(n_faces, _PARALLEL_FACES, check_gluing)
@@ -921,39 +893,51 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
         def count_edges(chunk: Int, lo: Int, hi: Int) {st, opp}:
             var count = 0
+            # SAFETY: `s` is below `n_slots`, and `opened` has an entry per
+            # chunk.
             for s in range(lo, hi):
-                var t = st[unsafe_offset=s]
+                var t = st.unsafe_offset(s)[]
                 if t < 0 or t > s:
                     count += 1
-            opp[unsafe_offset=chunk] = count
+            opp.unsafe_offset(chunk)[] = count
 
         parallel_ranges(n_slots, _PARALLEL_SLOTS, count_edges)
         var n_halfedges = 2 * exclusive_scan(opened)
+        # SAFETY: `open_edges` writes the sides that open an edge, and
+        # `close_edges` the others, whose twin comes before them (no side is its
+        # own twin: the check of the gluing excludes it), before one is read.
         var he_of_slot = List[Int](unsafe_uninit_length=n_slots)
         var hp = mut_ptr(he_of_slot)
         var opi = imm_ptr(opened)
 
         def open_edges(chunk: Int, lo: Int, hi: Int) {st, hp, opi}:
-            var e = opi[unsafe_offset=chunk]
+            # SAFETY: `opened` has an entry per chunk (the loop is split as
+            # `count_edges` was), and `s` is below `n_slots`.
+            var e = opi.unsafe_offset(chunk)[]
             for s in range(lo, hi):
-                var t = st[unsafe_offset=s]
+                var t = st.unsafe_offset(s)[]
                 if t < 0 or t > s:
-                    hp[unsafe_offset=s] = 2 * e
+                    hp.unsafe_offset(s)[] = 2 * e
                     e += 1
 
         parallel_ranges(n_slots, _PARALLEL_SLOTS, open_edges)
         var hi_ = imm_ptr(he_of_slot)
 
         def close_edges(chunk: Int, lo: Int, hi: Int) {st, hp, hi_}:
+            # SAFETY: `s` and `t` are below `n_slots`. `t` opened an edge, so
+            # `open_edges` wrote its entry and no chunk writes it here.
             for s in range(lo, hi):
-                var t = st[unsafe_offset=s]
+                var t = st.unsafe_offset(s)[]
                 if t >= 0 and t < s:
-                    hp[unsafe_offset=s] = hi_[unsafe_offset=t] ^ 1
+                    hp.unsafe_offset(s)[] = hi_.unsafe_offset(t)[] ^ 1
 
         parallel_ranges(n_slots, _PARALLEL_SLOTS, close_edges)
 
         # == Hook up the halfedges, face by face; each vertex's halfedge is
         # that of its last side (the serial walk's last write)
+        # SAFETY: `hook_up` writes every face, and every halfedge: the one of
+        # each side, and the other of its edge, which is its twin's or, on the
+        # boundary, written with it.
         var he_next = List[_Index](unsafe_uninit_length=n_halfedges)
         var he_vertex = List[_Index](unsafe_uninit_length=n_halfedges)
         var he_face = List[_Index](unsafe_uninit_length=n_halfedges)
@@ -968,26 +952,35 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         def hook_up(
             chunk: Int, lo: Int, hi: Int
         ) {fs, sv, st, hi_, np_, vp, fp, fhp, lsp}:
+            # SAFETY: see above for a face's sides. The sides' halfedges are
+            # distinct and below `n_halfedges`, an even number, and an edge's
+            # two are written by its sides alone (the tails by the side that
+            # opens it), so no two chunks write one entry. A vertex is below
+            # `n_vertices` (the largest index, plus one), and its entry of
+            # `last_slot` is written atomically.
             for f in range(lo, hi):
-                var s0 = fs[unsafe_offset=f]
-                var s1 = fs[unsafe_offset=f + 1]
-                fhp[unsafe_offset=f] = _Index(hi_[unsafe_offset=s0])
+                var s0 = fs.unsafe_offset(f)[]
+                var s1 = fs.unsafe_offset(f + 1)[]
+                fhp.unsafe_offset(f)[] = _Index(hi_.unsafe_offset(s0)[])
                 for s in range(s0, s1):
                     var nxt = s + 1 if s + 1 < s1 else s0
-                    var he = hi_[unsafe_offset=s]
-                    var a = sv[unsafe_offset=s]
-                    np_[unsafe_offset=he] = _Index(hi_[unsafe_offset=nxt])
-                    fp[unsafe_offset=he] = _Index(f)
-                    var t = st[unsafe_offset=s]
+                    var he = hi_.unsafe_offset(s)[]
+                    var a = sv.unsafe_offset(s)[]
+                    np_.unsafe_offset(he)[] = _Index(hi_.unsafe_offset(nxt)[])
+                    fp.unsafe_offset(he)[] = _Index(f)
+                    var t = st.unsafe_offset(s)[]
                     if t < 0 or t > s:
-                        vp[unsafe_offset=he] = _Index(a)
-                        vp[unsafe_offset=he ^ 1] = _Index(sv[unsafe_offset=nxt])
+                        vp.unsafe_offset(he)[] = _Index(a)
+                        vp.unsafe_offset(he ^ 1)[] = _Index(
+                            sv.unsafe_offset(nxt)[]
+                        )
                         if t < 0:
-                            np_[unsafe_offset=he ^ 1] = -1
-                            fp[unsafe_offset=he ^ 1] = -1
+                            np_.unsafe_offset(he ^ 1)[] = -1
+                            fp.unsafe_offset(he ^ 1)[] = -1
                     Atomic[Int].max(lsp.unsafe_offset(a), s)
 
         parallel_ranges(n_faces, _PARALLEL_FACES, hook_up)
+        # SAFETY: `vertex_halfedges` writes the entries of every vertex.
         var v_halfedge = List[_Index](unsafe_uninit_length=n_vertices)
         var vertex_used = List[Bool](unsafe_uninit_length=n_vertices)
         var vhp = mut_ptr(v_halfedge)
@@ -995,12 +988,15 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var lsi = imm_ptr(last_slot)
 
         def vertex_halfedges(chunk: Int, lo: Int, hi: Int) {hi_, lsi, vhp, vup}:
+            # SAFETY: `v` is below `n_vertices`, the length of `last_slot`,
+            # `v_halfedge`, and `vertex_used`, and `last_slot` holds sides or
+            # -1.
             for v in range(lo, hi):
-                var s = lsi[unsafe_offset=v]
-                vhp[unsafe_offset=v] = _Index(
-                    hi_[unsafe_offset=s] if s >= 0 else -1
+                var s = lsi.unsafe_offset(v)[]
+                vhp.unsafe_offset(v)[] = _Index(
+                    hi_.unsafe_offset(s)[] if s >= 0 else -1
                 )
-                vup[unsafe_offset=v] = s >= 0
+                vup.unsafe_offset(v)[] = s >= 0
 
         parallel_ranges(n_vertices, _PARALLEL_VERTICES, vertex_halfedges)
         # the loops read these through pointers, which do not keep them
@@ -1065,9 +1061,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var hash = _hash
         for v in range(n_vertices):
             if not _vertex_used[v]:
-                raise Error(
-                    String("ManifoldSurfaceMesh: unreferenced vertex ", v)
-                )
+                raise Error(t"ManifoldSurfaceMesh: unreferenced vertex {v}")
 
         # == Each boundary neighborhood must be a disk or a half-disk
         var n_halfedges = len(he_next)
@@ -1077,11 +1071,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 var v = Int(he_vertex[h])
                 if on_boundary[v]:
                     raise Error(
-                        String(
-                            "ManifoldSurfaceMesh: vertex ",
-                            v,
-                            " appears in more than one boundary loop",
-                        )
+                        t"ManifoldSurfaceMesh: vertex {v} appears in more than"
+                        t" one boundary loop"
                     )
                 on_boundary[v] = True
 
@@ -1139,21 +1130,25 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             chunk: Int, lo: Int, hi: Int
         ) {wp, np_, vp, vhp, n_halfedges}:
             var total = 0
+            # SAFETY: `v` is below `n_vertices`, the length of `v_halfedge`.
+            # `cur` is checked to be below `n_halfedges`, the length of
+            # `he_next` and `he_vertex`; that is even, so `cur ^ 1` is too. The
+            # lists outlive the loop, and `walked` has an entry per chunk.
             for v in range(lo, hi):
-                var first = Int(vhp[unsafe_offset=v])
+                var first = Int(vhp.unsafe_offset(v)[])
                 if first < 0 or first >= n_halfedges:
                     return  # walked stays -1: failed
                 var cur = first
                 while True:
                     total += 1
-                    if Int(vp[unsafe_offset=cur]) != v or total > n_halfedges:
+                    if Int(vp.unsafe_offset(cur)[]) != v or total > n_halfedges:
                         return
-                    cur = Int(np_[unsafe_offset=cur ^ 1])
+                    cur = Int(np_.unsafe_offset(cur ^ 1)[])
                     if cur < 0 or cur >= n_halfedges:
                         return
                     if cur == first:
                         break
-            wp[unsafe_offset=chunk] = total
+            wp.unsafe_offset(chunk)[] = total
 
         parallel_ranges(n_vertices, _PARALLEL_VERTICES, walk_orbits)
         var n_walked = 0
@@ -1245,15 +1240,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
         def bad(what: String, i: Int, value: Int) -> Error:
             return Error(
-                String(
-                    "ManifoldSurfaceMesh: raw ",
-                    what,
-                    "[",
-                    i,
-                    "] = ",
-                    value,
-                    " is out of range",
-                )
+                t"ManifoldSurfaceMesh: raw {what}[{i}] = {value} is out of"
+                t" range"
             )
 
         var hash: UInt64 = 0x9E3779B97F4A7C15
@@ -1371,7 +1359,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             return self.n_faces_capacity()
         return self.n_boundary_loops_capacity()
 
-    @always_inline
+    @inline(.always)
     def mesh_tag(self) -> Int:
         """Returns the mesh's tag (`MeshTag`), which its handles carry in debug
         builds.
@@ -1417,16 +1405,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                         out.append(Int(i))
                 return out^
         raise Error(
-            String(
-                "ManifoldSurfaceMesh: no renumbering for generation ",
-                generation,
-                " (the mesh is at generation ",
-                self._generation,
-                " and keeps the last ",
-                self._renumbering_history,
-                "; sync containers before compressing again, or raise",
-                " set_renumbering_history)",
-            )
+            t"ManifoldSurfaceMesh: no renumbering for generation {generation}"
+            t" (the mesh is at generation {self._generation} and keeps the last"
+            t" {self._renumbering_history}; sync containers before compressing"
+            t" again, or raise set_renumbering_history)"
         )
 
     def has_element(self, kind: Int, index: Int) -> Bool:
@@ -1893,7 +1875,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Halfedges ---
 
-    @always_inline
+    @inline(.always)
     def twin(self, h: Halfedge) -> Halfedge:
         """Returns the other halfedge of `h`'s edge.
 
@@ -1905,7 +1887,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._halfedge_at(self._check(h) ^ 1)
 
-    @always_inline
+    @inline(.always)
     def sibling(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge around `h`'s edge: its twin, in a manifold
         mesh.
@@ -1918,7 +1900,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.twin(h)
 
-    @always_inline
+    @inline(.always)
     def next(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge around `h`'s face (or boundary loop).
 
@@ -1930,7 +1912,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._halfedge_at(Int(self._he_next_arr[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def vertex(self, h: Halfedge) -> Vertex:
         """Returns the vertex `h` leaves (its tail).
 
@@ -1942,7 +1924,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._vertex_at(Int(self._he_vertex_arr[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def tail_vertex(self, h: Halfedge) -> Vertex:
         """Returns the vertex `h` leaves.
 
@@ -1954,7 +1936,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.vertex(h)
 
-    @always_inline
+    @inline(.always)
     def tip_vertex(self, h: Halfedge) -> Vertex:
         """Returns the vertex `h` points to.
 
@@ -1966,7 +1948,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.vertex(self.next(h))
 
-    @always_inline
+    @inline(.always)
     def next_outgoing_neighbor(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge leaving `h`'s tail (`next(twin(h))`).
 
@@ -1978,7 +1960,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.next(self.twin(h))
 
-    @always_inline
+    @inline(.always)
     def next_incoming_neighbor(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge arriving at `h`'s tip (`twin(next(h))`).
 
@@ -1990,7 +1972,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.twin(self.next(h))
 
-    @always_inline
+    @inline(.always)
     def edge(self, h: Halfedge) -> Edge:
         """Returns the edge `h` is a side of.
 
@@ -2002,7 +1984,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return Edge(index=self._check(h) // 2, tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def face(self, h: Halfedge) -> Face:
         """Returns the face `h` is in: a boundary loop's face (see
         `is_boundary_loop`) if `h` is exterior.
@@ -2015,7 +1997,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._face_at(Int(self._he_face_arr[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def corner(self, h: Halfedge) -> Corner:
         """Returns the corner at `h`'s tail in its face (meaningful for interior
         halfedges).
@@ -2039,7 +2021,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return Int(self._he_next_arr[self._check(h)]) == INVALID_IND
 
-    @always_inline
+    @inline(.always)
     def is_interior(self, h: Halfedge) -> Bool:
         """Returns whether `h` is in a face (rather than a boundary loop).
 
@@ -2148,7 +2130,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Vertices ---
 
-    @always_inline
+    @inline(.always)
     def halfedge(self, v: Vertex) -> Halfedge:
         """Returns a halfedge leaving `v`: for a boundary vertex, the interior
         one along the boundary (whose twin is exterior).
@@ -2332,7 +2314,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Edges ---
 
-    @always_inline
+    @inline(.always)
     def halfedge(self, e: Edge) -> Halfedge:
         """Returns the edge's halfedge, `2e`: interior unless the edge is on the
         boundary with its face on the other side.
@@ -2532,7 +2514,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Faces ---
 
-    @always_inline
+    @inline(.always)
     def halfedge(self, f: Face) -> Halfedge:
         """Returns a halfedge of `f`.
 
@@ -4260,24 +4242,25 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         if extra > 0:
             var kept = List[_Renumbering]()
             for i in range(extra, len(self._renumberings)):
-                kept.append(_Renumbering(copy=self._renumberings[i]))
+                kept.append(self._renumberings[i].copy())
             self._renumberings = kept^
 
-    @always_inline
+    @inline(.always)
     def _index_size[kind: Int](self) -> Int:
         """Returns one past the largest valid index of a kind of handle."""
-        comptime if kind == ElementKind.VERTEX:
-            return self._n_vertices_fill_count
-        elif kind == ElementKind.HALFEDGE or kind == ElementKind.CORNER:
-            return self._n_halfedges_fill_count
-        elif kind == ElementKind.EDGE:
-            return self._n_edges_fill_count
-        elif kind == ElementKind.FACE:
-            return self._n_faces_capacity_count
-        else:
-            return self._n_boundary_loops_fill_count
+        comptime match kind:
+            case ElementKind.VERTEX:
+                return self._n_vertices_fill_count
+            case ElementKind.HALFEDGE | ElementKind.CORNER:
+                return self._n_halfedges_fill_count
+            case ElementKind.EDGE:
+                return self._n_edges_fill_count
+            case ElementKind.FACE:
+                return self._n_faces_capacity_count
+            case _:
+                return self._n_boundary_loops_fill_count
 
-    @always_inline
+    @inline(.always)
     def _check[kind: Int](self, e: ElementHandle[kind]) -> Int:
         """Returns the handle's index, asserting (in debug builds) that it
         belongs to this mesh."""
@@ -4294,58 +4277,66 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             )
         return e.index()
 
-    @always_inline
+    @inline(.always)
     def _halfedge_at(self, i: Int) -> Halfedge:
         """Returns the halfedge with index `i`, tagged with this mesh."""
         return Halfedge(index=i, tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def _vertex_at(self, i: Int) -> Vertex:
         """Returns the vertex with index `i`, tagged with this mesh."""
         return Vertex(index=i, tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def _face_at(self, i: Int) -> Face:
         """Returns the face with index `i`, tagged with this mesh."""
         return Face(index=i, tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def _face_is_boundary_loop(self, f: Int) -> Bool:
         """Returns whether face index `f` is a boundary loop's."""
         return f >= self._n_faces_fill_count
 
-    @always_inline
+    @inline(.always)
     def _element_okay[kind: Int, filter: Int](self, i: Int) -> Bool:
         """Returns whether index `i` is a live element an `ElementRange`
         yields."""
-        comptime if kind == ElementKind.VERTEX:
-            return Int(self._v_halfedge_arr[i]) != INVALID_IND
-        elif kind == ElementKind.HALFEDGE:
-            if Int(self._he_next_arr[i]) == INVALID_IND:
-                return False
-            comptime if filter == RangeFilter.INTERIOR:
-                return not self._face_is_boundary_loop(
+        comptime match kind:
+            case ElementKind.VERTEX:
+                return Int(self._v_halfedge_arr[i]) != INVALID_IND
+            case ElementKind.HALFEDGE:
+                if Int(self._he_next_arr[i]) == INVALID_IND:
+                    return False
+                comptime match filter:
+                    case RangeFilter.INTERIOR:
+                        return not self._face_is_boundary_loop(
+                            Int(self._he_face_arr[i])
+                        )
+                    case RangeFilter.EXTERIOR:
+                        return self._face_is_boundary_loop(
+                            Int(self._he_face_arr[i])
+                        )
+                    case _:
+                        return True
+            case ElementKind.CORNER:
+                return Int(
+                    self._he_next_arr[i]
+                ) != INVALID_IND and not self._face_is_boundary_loop(
                     Int(self._he_face_arr[i])
                 )
-            elif filter == RangeFilter.EXTERIOR:
-                return self._face_is_boundary_loop(Int(self._he_face_arr[i]))
-            else:
-                return True
-        elif kind == ElementKind.CORNER:
-            return Int(
-                self._he_next_arr[i]
-            ) != INVALID_IND and not self._face_is_boundary_loop(
-                Int(self._he_face_arr[i])
-            )
-        elif kind == ElementKind.EDGE:
-            return Int(self._he_next_arr[2 * i]) != INVALID_IND
-        elif kind == ElementKind.FACE:
-            return Int(self._f_halfedge_arr[i]) != INVALID_IND
-        else:
-            return (
-                Int(self._f_halfedge_arr[self._n_faces_capacity_count - 1 - i])
-                != INVALID_IND
-            )
+            case ElementKind.EDGE:
+                return Int(self._he_next_arr[2 * i]) != INVALID_IND
+            case ElementKind.FACE:
+                return Int(self._f_halfedge_arr[i]) != INVALID_IND
+            case _:
+                return (
+                    Int(
+                        self._f_halfedge_arr[
+                            self._n_faces_capacity_count - 1 - i
+                        ]
+                    )
+                    != INVALID_IND
+                )
 
     # --- Mutation ---
 
@@ -4368,27 +4359,27 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Mutation helpers: element creation and deletion ---
 
-    @always_inline
+    @inline(.always)
     def _set_next(mut self, h: Halfedge, n: Halfedge):
         """Sets the next halfedge of `h` to `n`."""
         self._he_next_arr[h.index()] = _Index(n.index())
 
-    @always_inline
+    @inline(.always)
     def _set_vertex(mut self, h: Halfedge, v: Vertex):
         """Sets the tail vertex of `h` to `v`."""
         self._he_vertex_arr[h.index()] = _Index(v.index())
 
-    @always_inline
+    @inline(.always)
     def _set_face(mut self, h: Halfedge, f: Face):
         """Sets the face of `h` to `f`."""
         self._he_face_arr[h.index()] = _Index(f.index())
 
-    @always_inline
+    @inline(.always)
     def _set_halfedge(mut self, v: Vertex, h: Halfedge):
         """Sets the outgoing halfedge of `v` to `h`."""
         self._v_halfedge_arr[v.index()] = _Index(h.index())
 
-    @always_inline
+    @inline(.always)
     def _set_halfedge(mut self, f: Face, h: Halfedge):
         """Sets the halfedge of `f` to `h`."""
         self._f_halfedge_arr[f.index()] = _Index(h.index())
@@ -4545,7 +4536,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or i >= self._n_vertices_fill_count
             or Int(self._v_halfedge_arr[i]) == INVALID_IND
         ):
-            raise Error(msg, " - bad vertex reference")
+            raise Error(t"{msg} - bad vertex reference")
 
     def _validate_halfedge(self, i: Int, msg: StaticString) raises:
         """Raises `msg` if `i` is not a live halfedge index."""
@@ -4554,7 +4545,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or i >= self._n_halfedges_fill_count
             or Int(self._he_next_arr[i]) == INVALID_IND
         ):
-            raise Error(msg, " - bad halfedge reference")
+            raise Error(t"{msg} - bad halfedge reference")
 
     def _validate_edge(self, i: Int, msg: StaticString) raises:
         """Raises `msg` if `i` is not a live edge index."""
@@ -4563,7 +4554,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or i >= self._n_edges_fill_count
             or Int(self._he_next_arr[2 * i]) == INVALID_IND
         ):
-            raise Error(msg, " - bad edge reference")
+            raise Error(t"{msg} - bad edge reference")
 
     def _validate_face(self, i: Int, msg: StaticString) raises:
         """Raises `msg` if `i` is not a live face or boundary loop index."""
@@ -4578,4 +4569,4 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 - self._n_boundary_loops_fill_count
             )
         ):
-            raise Error(msg, " - bad face reference")
+            raise Error(t"{msg} - bad face reference")

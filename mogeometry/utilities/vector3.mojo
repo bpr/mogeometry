@@ -8,7 +8,7 @@
 
 `Vector3` is a point or direction in space, with the arithmetic, norms,
 products, and angles that geometry code needs. It is stored as a
-`SIMD[DType.float64, 4]`, `(x, y, z, 0)`, so sums, differences,
+`SIMD[.float64, 4]`, `(x, y, z, 0)`, so sums, differences,
 scaling, and the cross product are a few vector instructions; `v.x`,
 `v.y`, `v.z` read and write the lanes. Dot products and norms multiply
 as a vector but add `x + y + z` in order, as geometry-central does
@@ -27,7 +27,7 @@ as a vector but add `x + y + z` in order, as geometry-central does
   instead of a `std::array`.
 - No stream input, `std::hash`, or `to_string`; `Vector3` is `Writable`
   and prints as geometry-central's `operator<<` does, `<x, y, z>`.
-- The storage is a `SIMD[DType.float64, 4]` rather than three fields
+- The storage is a `SIMD[.float64, 4]` rather than three fields
   (AGENTS.md, Architecture, has the measurements): 32 bytes per vector
   instead of 24.
 
@@ -91,7 +91,7 @@ struct Vector3(
     # Fields
     # ===------------------------------------------------------------------=== #
 
-    var _v: SIMD[DType.float64, 4]
+    var _v: SIMD[.float64, 4]
     """`(x, y, z, w)`. The last lane is never read into the others (sums
     take the first three lanes; the cross product's shuffles keep it in
     place); it starts at zero and becomes NaN after scaling by an
@@ -101,7 +101,7 @@ struct Vector3(
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, x: Float64, y: Float64, z: Float64):
         """Makes the vector `(x, y, z)`.
 
@@ -110,10 +110,10 @@ struct Vector3(
             y: The second component.
             z: The third component.
         """
-        self._v = SIMD[DType.float64, 4](x, y, z, 0.0)
+        self._v = SIMD[.float64, 4](x, y, z, 0.0)
 
-    @always_inline
-    def __init__(out self, *, simd: SIMD[DType.float64, 4]):
+    @inline(.always)
+    def __init__(out self, *, simd: SIMD[.float64, 4]):
         """Makes the vector of the first three lanes of `simd` (the last is
         ignored).
 
@@ -154,7 +154,7 @@ struct Vector3(
         Returns:
             `(inf, inf, inf)`.
         """
-        var i = inf[DType.float64]()
+        var i = inf[.float64]()
         return Self(i, i, i)
 
     @staticmethod
@@ -165,14 +165,14 @@ struct Vector3(
         Returns:
             `(nan, nan, nan)`.
         """
-        var n = nan[DType.float64]()
+        var n = nan[.float64]()
         return Self(n, n, n)
 
     # ===------------------------------------------------------------------=== #
     # Operator dunders
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __getattr__(self, name: StringLiteral) -> Float64:
         """Returns a component: `v.x`, `v.y`, or `v.z` (one lane extract,
         once inlined).
@@ -189,7 +189,7 @@ struct Vector3(
             return self._v[1]
         return self._v[2]
 
-    @always_inline
+    @inline(.always)
     def __setattr__(mut self, name: StringLiteral, value: Float64):
         """Sets a component: `v.x = ...` (one blend, once inlined).
 
@@ -340,7 +340,7 @@ struct Vector3(
         Args:
             s: The divisor.
         """
-        self._v /= SIMD[DType.float64, 4](s, s, s, 1.0)
+        self._v /= SIMD[.float64, 4](s, s, s, 1.0)
 
     def __eq__(self, v: Self) -> Bool:
         """Returns whether every component is equal.
@@ -380,8 +380,8 @@ struct Vector3(
     # Methods
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
-    def simd(self) -> SIMD[DType.float64, 4]:
+    @inline(.always)
+    def simd(self) -> SIMD[.float64, 4]:
         """Returns the storage, `(x, y, z, w)` (`w` unspecified).
 
         Returns:
@@ -617,7 +617,7 @@ struct Vector3(
     # ===------------------------------------------------------------------=== #
 
     @staticmethod
-    @always_inline
-    def _sum3(p: SIMD[DType.float64, 4]) -> Float64:
+    @inline(.always)
+    def _sum3(p: SIMD[.float64, 4]) -> Float64:
         """Returns `p[0] + p[1] + p[2]`, added in that order."""
         return p[0] + p[1] + p[2]

@@ -102,7 +102,7 @@ comptime _MAX_ITERATIONS = 20000
 def _check_n_sym(n_sym: Int, name: StaticString) raises:
     """Raises if `n_sym` is below 1."""
     if n_sym < 1:
-        raise Error(String(name, ": n_sym must be at least 1, not ", n_sym))
+        raise Error(t"{name}: n_sym must be at least 1, not {n_sym}")
 
 
 def _vertex_energy(
@@ -179,6 +179,9 @@ def _mass_norm(x: RealArray, mass: CSRMatrix) raises -> Float64:
     var mx = mass @ x
     var s = 0.0
     for k in range(x.size):
+        # SAFETY: The product exists, so `mass` has `x.size` columns; it is
+        # square (the callers' mass matrices are), so `mx` has `x.size` entries
+        # too.
         s += x.unsafe_get(k) * mx.unsafe_get(k)
     return sqrt(abs(s))
 
@@ -186,6 +189,7 @@ def _mass_norm(x: RealArray, mass: CSRMatrix) raises -> Float64:
 def _divide(mut x: RealArray, s: Float64):
     """Divides `x` by `s` in place."""
     for k in range(x.size):
+        # SAFETY: `k` runs over the entries of `x`.
         x.unsafe_set(k, x.unsafe_get(k) / s)
 
 
@@ -195,6 +199,8 @@ def _phase_change(x: RealArray, y: RealArray, my: RealArray) -> Vector2:
     var re = 0.0
     var im = 0.0
     for i in range(x.size // 2):
+        # SAFETY: `2 i + 1 < x.size`, and `my` is as long as `x` (the caller
+        # multiplies a solution of the same system).
         var xr = x.unsafe_get(2 * i)
         var xi = x.unsafe_get(2 * i + 1)
         var yr = my.unsafe_get(2 * i)
@@ -238,6 +244,8 @@ def _smallest_eigenvector(
         var c = _phase_change(x, y, mass @ y)
         var z = real_vector(y.size)
         for i in range(y.size // 2):
+            # SAFETY: `x`, `y`, and `z` have an entry per row of `energy`, and
+            # `2 i + 1` is below that.
             var cx = c * Vector2(x.unsafe_get(2 * i), x.unsafe_get(2 * i + 1))
             z.unsafe_set(2 * i, y.unsafe_get(2 * i) - cx.x)
             z.unsafe_set(2 * i + 1, y.unsafe_get(2 * i + 1) - cx.y)
@@ -256,6 +264,8 @@ def _smallest_eigenvector(
 
 def _unit_at(x: RealArray, i: Int) -> Vector2:
     """Returns complex entry `i` of `x` as a unit vector."""
+    # SAFETY: The callers pass a dense element index, and a solution with two
+    # entries per element.
     return Vector2(x.unsafe_get(2 * i), x.unsafe_get(2 * i + 1)).unit()
 
 
@@ -283,6 +293,7 @@ def _dirichlet(
             kept.add(i, j, energy.values[k])
     var b_real = real_vector(2 * n)
     for i in range(n):
+        # SAFETY: `b_real` has `2 n` entries.
         b_real.unsafe_set(2 * i, b[i].x)
         b_real.unsafe_set(2 * i + 1, b[i].y)
     var lhs = kept.to_real(n, n)
@@ -293,9 +304,7 @@ def _check_curvature_n_sym(n_sym: Int, name: StaticString) raises:
     """Raises if `n_sym` is not 2 or 4."""
     if n_sym != 2 and n_sym != 4:
         raise Error(
-            String(
-                name, ": curvature alignment needs n_sym 2 or 4, not ", n_sym
-            )
+            t"{name}: curvature alignment needs n_sym 2 or 4, not {n_sym}"
         )
 
 
@@ -314,6 +323,7 @@ def _aligned(
     var n = len(target)
     var d = real_vector(2 * n)
     for i in range(n):
+        # SAFETY: `d` has `2 n` entries.
         d.unsafe_set(2 * i, target[i].x)
         d.unsafe_set(2 * i + 1, target[i].y)
     _divide(d, _mass_norm(d, mass))
@@ -403,9 +413,7 @@ def compute_smoothest_face_direction_field(
 def _check_boundary(mesh: ManifoldSurfaceMesh, name: StaticString) raises:
     """Raises if the mesh has no boundary."""
     if not mesh.has_boundary():
-        raise Error(
-            String(name, ": boundary alignment on a mesh without boundary")
-        )
+        raise Error(t"{name}: boundary alignment on a mesh without boundary")
 
 
 def compute_smoothest_boundary_aligned_vertex_direction_field(
@@ -672,8 +680,10 @@ def compute_face_index(
         the field's singularities.
 
     Raises:
-        Error: If `n_sym` is below 1, or a face is not a triangle.
+        Error: If `n_sym` is below 1, a face is not a triangle, or `field` does
+            not have a value per element of the mesh.
     """
+    field._check_size(geom.mesh(), "compute_face_index")
     _check_n_sym(n_sym, "compute_face_index")
     comptime Q = Quantity
     geom.require[Q.TRANSPORT_VECTORS_ALONG_HALFEDGE]()
@@ -720,8 +730,10 @@ def compute_vertex_index(
         geometry-central).
 
     Raises:
-        Error: If `n_sym` is below 1, or a face is not a triangle.
+        Error: If `n_sym` is below 1, a face is not a triangle, or `field` does
+            not have a value per element of the mesh.
     """
+    field._check_size(geom.mesh(), "compute_vertex_index")
     _check_n_sym(n_sym, "compute_vertex_index")
     comptime Q = Quantity
     geom.require[Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE]()

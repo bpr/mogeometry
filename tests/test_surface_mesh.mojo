@@ -16,9 +16,6 @@ from std.testing import (
 )
 
 from mogeometry import (
-    INVALID_IND,
-    MESH_CHECKS,
-    FaceSide,
     BoundaryLoop,
     BoundaryLoopData,
     Corner,
@@ -27,7 +24,10 @@ from mogeometry import (
     EdgeData,
     Face,
     FaceData,
+    FaceSide,
     Halfedge,
+    INVALID_IND,
+    MESH_CHECKS,
     ManifoldSurfaceMesh,
     MarkedDisjointSets,
     Quaternion,
@@ -63,7 +63,7 @@ struct MeshRecord(Copyable, Movable):
         self.arrays = Dict[String, List[Int]]()
 
     def array(self, name: String) raises -> List[Int]:
-        return List[Int](copy=self.arrays[name])
+        return self.arrays[name].copy()
 
 
 def _records() raises -> List[MeshRecord]:
@@ -77,7 +77,7 @@ def _records() raises -> List[MeshRecord]:
             if len(words) == 0:
                 continue
             if words[0] != "mesh" and words[0] != "invalid":
-                raise Error("unexpected line: " + String(lines[i - 1]))
+                raise Error(t"unexpected line: {lines[i - 1]}")
             var valid = words[0] == "mesh"
             var threw = (not valid) and atol(words[2]) == 1
             var rec = MeshRecord(String(words[1]), valid, threw)
@@ -100,7 +100,7 @@ def _records() raises -> List[MeshRecord]:
                 for k in range(2, len(w)):
                     xs.append(atol(w[k]))
                 if len(xs) != atol(w[1]):
-                    raise Error("bad array length: " + String(w[0]))
+                    raise Error(t"bad array length: {w[0]}")
                 rec.arrays[String(w[0])] = xs^
             out.append(rec^)
     return out^
@@ -110,9 +110,9 @@ def _meshes() raises -> List[MeshRecord]:
     var out = List[MeshRecord]()
     for r in _records():
         if r.valid:
-            out.append(MeshRecord(copy=r))
+            out.append(r.copy())
     if len(out) == 0:
-        raise Error("no meshes in " + REFERENCE)
+        raise Error(t"no meshes in {REFERENCE}")
     return out^
 
 
@@ -120,23 +120,13 @@ def _mesh(name: String) raises -> ManifoldSurfaceMesh:
     for r in _meshes():
         if r.name == name:
             return ManifoldSurfaceMesh(r.faces)
-    raise Error("no reference mesh named " + name)
+    raise Error(t"no reference mesh named {name}")
 
 
 def _expect(rec: MeshRecord, array: String, i: Int, got: Int, want: Int) raises:
     if got != want:
         raise Error(
-            String(
-                rec.name,
-                ": ",
-                array,
-                "[",
-                i,
-                "] is ",
-                got,
-                ", geometry-central's is ",
-                want,
-            )
+            t"{rec.name}: {array}[{i}] is {got}, geometry-central's is {want}"
         )
 
 
@@ -243,7 +233,7 @@ def test_invalid_input_raises() raises:
     for rec in _records():
         if rec.valid:
             continue
-        assert_true(rec.threw, "geometry-central accepted " + rec.name)
+        assert_true(rec.threw, String(t"geometry-central accepted {rec.name}"))
         with assert_raises():
             _ = ManifoldSurfaceMesh(rec.faces)
         n += 1
@@ -669,7 +659,7 @@ def test_container_sync() raises:
     var data = VertexData[Int](mesh, 7)
     data.sync(mesh)
     assert_equal(len(data), mesh.n_vertices())
-    var copy = ManifoldSurfaceMesh(copy=mesh)
+    var copy = mesh.copy()
     data.sync(copy)
     var other = _mesh("annulus")
     with assert_raises(contains="not the mesh"):
@@ -959,7 +949,7 @@ def test_owns() raises:
     else:
         assert_true(tet.owns(far))
     # a copy has the same elements, and the same tag
-    var copy = ManifoldSurfaceMesh(copy=tet)
+    var copy = tet.copy()
     assert_equal(copy.mesh_tag(), tet.mesh_tag())
     assert_true(copy.owns(tet.vertex(3)))
     assert_true(copy.next(tet.halfedge(5)) == tet.next(tet.halfedge(5)))
@@ -1071,7 +1061,7 @@ def test_twin_list_constructor() raises:
     assert_equal(l.euler_characteristic(), 2)
     l.validate_connectivity()
 
-    var bad = List[List[FaceSide]](copy=glue)
+    var bad = glue.copy()
     bad[0][0] = FaceSide(1, 1)
     with assert_raises(contains="glued elsewhere"):
         _ = ManifoldSurfaceMesh(pillow, bad)
@@ -1167,17 +1157,17 @@ def test_twin_list_constructor_large() raises:
     b.validate_connectivity()
 
     var late = len(faces) * 3 // 4
-    var bad = List[List[FaceSide]](copy=twins)
+    var bad = twins.copy()
     bad[late][1] = bad[late][0]
     with assert_raises(contains="glued elsewhere"):
         _ = ManifoldSurfaceMesh(faces, bad)
-    var negative = List[List[Int]](copy=faces)
+    var negative = faces.copy()
     negative[late][2] = -7
     with assert_raises(contains="negative vertex index -7"):
         _ = ManifoldSurfaceMesh(negative, twins)
     # two tori sharing one vertex: an hourglass
     var torus = _torus_triangles(120)
-    var pinched = List[List[Int]](copy=torus)
+    var pinched = torus.copy()
     var shift = 120 * 120 - 1  # the second torus's vertex 0 is the last
     for f in torus:
         var t = List[Int]()

@@ -13,18 +13,14 @@ from std.testing import (
 )
 
 from mogeometry import (
-    EdgeData,
-    ManifoldSurfaceMesh,
     CSIntersectionType,
     CommonSubdivision,
+    EdgeData,
     EdgeLengthGeometry,
-    Face,
     FaceData,
     IntegerCoordinatesIntrinsicTriangulation,
     Quantity,
     SignpostIntrinsicTriangulation,
-    SurfacePointType,
-    Vector3,
     VertexData,
     VertexPositionGeometry,
     read_manifold_surface_mesh,
@@ -70,16 +66,16 @@ def _check_geometry(
         ).norm()
         worst = max(worst, abs(d - from_a[e]))
         worst = max(worst, abs(from_a[e] - from_b[e]))
-    assert_true(worst < 1e-12, String("lengths differ by ", worst))
+    assert_true(worst < 1e-12, String(t"lengths differ by {worst}"))
     # areas: each face of A is the union of its subdivision faces
-    var sub = EdgeLengthGeometry(ManifoldSurfaceMesh(copy=mesh), from_a^)
+    var sub = EdgeLengthGeometry(mesh.copy(), from_a^)
     var area_a = List[Float64](length=cs.mesh_a.face_index_size(), fill=0.0)
     for f in mesh.faces():
         area_a[cs.source_face_a[f.index()].index()] += sub.face_area(f)
     worst = 0.0
     for f in cs.mesh_a.faces():
         worst = max(worst, abs(area_a[f.index()] - geom.face_area(f)))
-    assert_true(worst < 1e-13, String("areas of A differ by ", worst))
+    assert_true(worst < 1e-13, String(t"areas of A differ by {worst}"))
 
 
 def test_slice_face() raises:
@@ -101,7 +97,7 @@ def test_slice_face() raises:
 def test_integer_subdivision_geometry() raises:
     var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
     var tri = _refined_integer(geom)
-    var lengths_b = EdgeData[Float64](copy=tri.edge_lengths())
+    var lengths_b = tri.edge_lengths().copy()
     ref cs = tri.common_subdivision()
     cs.construct_mesh()
     assert_true(cs.mesh().n_vertices() > geom.mesh().n_vertices())
@@ -113,7 +109,7 @@ def test_signpost_subdivision_geometry() raises:
     var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
     var tri = SignpostIntrinsicTriangulation(geom)
     _ = tri.delaunay_refine()
-    var lengths_b = EdgeData[Float64](copy=tri.edge_lengths())
+    var lengths_b = tri.edge_lengths().copy()
     ref cs = tri.common_subdivision()
     cs.construct_mesh()
     # element counts against the mesh
@@ -190,7 +186,7 @@ def test_mass_matrices() raises:
     # the subdivision's Galerkin mass matrices sum to the surface's area
     var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
     var tri = _refined_integer(geom)
-    var lengths_b = EdgeData[Float64](copy=tri.edge_lengths())
+    var lengths_b = tri.edge_lengths().copy()
     ref cs = tri.common_subdivision()
     cs.construct_mesh()
     var area = 0.0

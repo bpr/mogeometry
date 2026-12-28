@@ -82,8 +82,9 @@ from mogeometry.utilities.arithmetic import (
     Xorable,
 )
 from mogeometry.utilities.element import (
-    MESH_CHECKS,
+    ElementKind,
     ElementMesh,
+    MESH_CHECKS,
     MeshElement,
     MeshTag,
 )
@@ -127,7 +128,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         self._data = List[Self.ValueType](
             length=mesh.element_capacity(Self.ElementType.KIND), fill=default
         )
-        self._default = Self.ValueType(copy=default)
+        self._default = default.copy()
         self._tag = mesh.mesh_tag()
         self._generation = mesh.mesh_generation()
 
@@ -149,13 +150,9 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         """
         var n = mesh.element_capacity(Self.ElementType.KIND)
         if len(values) != n:
-            raise Error(
-                String(
-                    "MeshData: ", len(values), " values for ", n, " elements"
-                )
-            )
+            raise Error(t"MeshData: {len(values)} values for {n} elements")
         self._data = values^
-        self._default = Self.ValueType(copy=default)
+        self._default = default.copy()
         self._tag = mesh.mesh_tag()
         self._generation = mesh.mesh_generation()
 
@@ -180,7 +177,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             "MeshData: expected one value per element index",
         )
         self._data = _filled^
-        self._default = Self.ValueType(copy=default)
+        self._default = default.copy()
         self._tag = mesh.mesh_tag()
         self._generation = mesh.mesh_generation()
 
@@ -199,7 +196,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
                 new one takes.
         """
         self._data = _values^
-        self._default = Self.ValueType(copy=_like._default)
+        self._default = _like._default.copy()
         self._tag = _like._tag
         self._generation = _like._generation
 
@@ -207,7 +204,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
     # Operator dunders
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __getitem__(
         ref self, e: Self.ElementType
     ) -> ref[
@@ -243,9 +240,11 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             "), found ",
             i,
         )
-        return self._data.unsafe_ptr()[unsafe_offset=i]
+        # SAFETY: `i` is in range: the precondition, checked above unless
+        # assertions are off.
+        return self._data.unsafe_ptr().unsafe_offset(i)[]
 
-    @always_inline
+    @inline(.always)
     def __getitem__(
         ref self, i: Int
     ) -> ref[
@@ -269,7 +268,9 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             "), found ",
             i,
         )
-        return self._data.unsafe_ptr()[unsafe_offset=i]
+        # SAFETY: `i` is in range: the precondition, checked above unless
+        # assertions are off.
+        return self._data.unsafe_ptr().unsafe_offset(i)[]
 
     # ===------------------------------------------------------------------=== #
     # Arithmetic
@@ -1332,7 +1333,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             value: The value.
         """
         for i in range(len(self._data)):
-            self._data[i] = Self.ValueType(copy=value)
+            self._data[i] = value.copy()
 
     def default(self) -> Self.ValueType:
         """Returns the value elements added to the mesh get.
@@ -1340,7 +1341,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         Returns:
             A copy of the default value.
         """
-        return Self.ValueType(copy=self._default)
+        return self._default.copy()
 
     def set_default(mut self, value: Self.ValueType):
         """Sets the value elements added to the mesh get.
@@ -1348,7 +1349,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         Args:
             value: The new default.
         """
-        self._default = Self.ValueType(copy=value)
+        self._default = value.copy()
 
     def mesh_tag(self) -> Int:
         """Returns the tag of the mesh the container matches.
@@ -1381,13 +1382,9 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         var target = mesh.mesh_generation()
         if target < self._generation:
             raise Error(
-                String(
-                    "MeshData.sync: the container is at generation ",
-                    self._generation,
-                    " but the mesh at ",
-                    target,
-                    " (a copy from before a compress?)",
-                )
+                t"MeshData.sync: the container is at generation"
+                t" {self._generation} but the mesh at {target} (a copy from"
+                t" before a compress?)"
             )
         while self._generation < target:
             var old_to = mesh.renumbering(
@@ -1396,29 +1393,42 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             var moved = List[Self.ValueType](capacity=len(old_to))
             for old in old_to:
                 if old < len(self._data):
-                    moved.append(Self.ValueType(copy=self._data[old]))
+                    moved.append(self._data[old].copy())
                 else:
-                    moved.append(Self.ValueType(copy=self._default))
+                    moved.append(self._default.copy())
             self._data = moved^
             self._generation += 1
         self._tag = mesh.mesh_tag()
         var n = mesh.element_capacity(Self.ElementType.KIND)
         if len(self._data) > n:
-            self._data.resize(n, Self.ValueType(copy=self._default))
+            self._data.resize(n, self._default.copy())
         while len(self._data) < n:
-            self._data.append(Self.ValueType(copy=self._default))
+            self._data.append(self._default.copy())
 
     # ===------------------------------------------------------------------=== #
     # Private helpers
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def _like(self, var values: List[Self.ValueType]) -> Self:
         """Returns a container on `self`'s mesh holding `values`, with
         `self`'s default."""
         return Self(_values=values^, _like=self)
 
-    @always_inline
+    def _check_size(self, mesh: Some[ElementMesh], caller: StaticString) raises:
+        """Raises unless the container has a value for each element slot of
+        `mesh` (in every build, unlike the preconditions of `[]`), naming the
+        function `caller`."""
+        var n = mesh.element_capacity(Self.ElementType.KIND)
+        if len(self._data) != n:
+            var kind = ElementKind.short_name(Self.ElementType.KIND)
+            raise Error(
+                t"{caller}: expected a container of {n} values (one per {kind}"
+                t" index), found one of {len(self._data)} (of another mesh, or"
+                t" not synced)"
+            )
+
+    @inline(.always)
     def _check_matches[
         OtherValue: Copyable & Deinitable
     ](self, other: MeshData[Self.ElementType, OtherValue]):

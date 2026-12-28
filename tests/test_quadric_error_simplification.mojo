@@ -9,15 +9,12 @@ from std.testing import (
     TestSuite,
     assert_almost_equal,
     assert_equal,
-    assert_false,
     assert_raises,
     assert_true,
 )
 
 from mogeometry import (
-    Edge,
     EdgeData,
-    Halfedge,
     ManifoldSurfaceMesh,
     MutationManager,
     MutationPolicy,
@@ -46,7 +43,7 @@ is a least-cost point, a solve with eigenvalues down to 1e-6 of the largest
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Result(Copyable, Movable):
@@ -88,50 +85,54 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                c.positions = _positions_of(String(lines[i - 1]))
-            elif x[0] == "result":
-                var r = Result(_bits(x[1]))
-                while True:
-                    var y = lines[i].split(" ")
-                    i += 1
-                    if y[0] == "done":
-                        break
-                    elif y[0] == "faces":
-                        for _ in range(atol(y[1])):
-                            var z = lines[i].split(" ")
-                            i += 1
-                            var face = List[Int]()
-                            for k in range(1, len(z)):
-                                face.append(atol(z[k]))
-                            r.faces.append(face^)
-                    elif y[0] == "edges":
-                        for k in range(atol(y[1])):
-                            r.edges.append(atol(y[2 + k]))
-                    elif y[0] == "positions":
-                        r.positions = _positions_of(String(lines[i - 1]))
-                    else:
-                        raise Error(String("unexpected line: ", y[0]))
-                c.results.append(r^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    c.positions = _positions_of(String(lines[i - 1]))
+                case "result":
+                    var r = Result(_bits(x[1]))
+                    while True:
+                        var y = lines[i].split(" ")
+                        i += 1
+                        match y[0]:
+                            case "done":
+                                break
+                            case "faces":
+                                for _ in range(atol(y[1])):
+                                    var z = lines[i].split(" ")
+                                    i += 1
+                                    var face = List[Int]()
+                                    for k in range(1, len(z)):
+                                        face.append(atol(z[k]))
+                                    r.faces.append(face^)
+                            case "edges":
+                                for k in range(atol(y[1])):
+                                    r.edges.append(atol(y[2 + k]))
+                            case "positions":
+                                r.positions = _positions_of(
+                                    String(lines[i - 1])
+                                )
+                            case _:
+                                raise Error(t"unexpected line: {y[0]}")
+                    c.results.append(r^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -337,7 +338,7 @@ def test_matches_geometry_central() raises:
             assert_equal(_edges(geom.mesh()), r.edges, label)
             var d = _worst(_positions(geom), r.positions)
             worst = max(worst, d)
-            assert_true(d <= TOLERANCE, String(label, ": ", d))
+            assert_true(d <= TOLERANCE, String(t"{label}: {d}"))
     print("worst position difference (roundoffs):", worst)
 
 
@@ -401,7 +402,7 @@ def test_flat_square_keeps_its_shape() raises:
             or abs(p.x - 4.0) < 1e-14
             or abs(p.y - 2.0) < 1e-14
             or abs(p.y - 3.0) < 1e-14,
-            String("off the boundary: ", p),
+            String(t"off the boundary: {p}"),
         )
         if (abs(p.x - 3.0) < 1e-14 or abs(p.x - 4.0) < 1e-14) and (
             abs(p.y - 2.0) < 1e-14 or abs(p.y - 3.0) < 1e-14
@@ -425,7 +426,7 @@ def test_cube_keeps_its_corners() raises:
             var x = [p.x, p.y, p.z][k]
             if abs(x) < 1e-13 or abs(x - 1.0) < 1e-13:
                 on += 1
-        assert_true(on >= 2, String("off the cube's edges: ", p))
+        assert_true(on >= 2, String(t"off the cube's edges: {p}"))
         if on == 3:
             corners += 1
     assert_equal(corners, 8)

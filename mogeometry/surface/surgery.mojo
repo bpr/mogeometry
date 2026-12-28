@@ -109,7 +109,7 @@ def cut_along_edges(
     Raises:
         Error: If the mesh would outgrow its index type.
     """
-    var out = ManifoldSurfaceMesh(copy=mesh)
+    var out = mesh.copy()
     var parents = HalfedgeData[Halfedge](out, Halfedge())
     for h in out.halfedges():
         parents[h] = h

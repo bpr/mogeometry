@@ -9,7 +9,6 @@ from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from mogeometry import (
     BFF,
-    EdgeData,
     EdgeLengthGeometry,
     ManifoldSurfaceMesh,
     Vector2,
@@ -35,7 +34,7 @@ comptime EPS = 2.220446049250313e-16
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Query(Copyable, Movable):
@@ -83,40 +82,41 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "query":
-                c.queries.append(Query(String(x[1])))
-            elif x[0] == "input":
-                c.queries[len(c.queries) - 1].input = _values(x)
-            elif x[0] == "uv" or x[0] == "out":
-                c.queries[len(c.queries) - 1].output = _values(x)
-            elif x[0] == "threw":
-                c.queries[len(c.queries) - 1].threw = True
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "query":
+                    c.queries.append(Query(String(x[1])))
+                case "input":
+                    c.queries[len(c.queries) - 1].input = _values(x)
+                case "uv" | "out":
+                    c.queries[len(c.queries) - 1].output = _values(x)
+                case "threw":
+                    c.queries[len(c.queries) - 1].threw = True
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -191,56 +191,61 @@ def test_matches_geometry_central() raises:
     var n = 0
     for c in _cases():
         var geom = make_manifold_surface_mesh_and_geometry(c.faces, c.positions)
-        var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+        var mesh = geom.mesh().copy()
         var bff = BFF(geom)
         for q in c.queries:
-            assert_true(not q.threw, String(c.name, " ", q.name))
+            assert_true(not q.threw, String(t"{c.name} {q.name}"))
             var got: List[Float64]
             var tolerance = TOLERANCE
-            if q.name == "flatten_as_is":
-                got = _uv_list(mesh, parameterize_bff(geom))
-                tolerance = SHIFT_TOLERANCE
-            elif q.name == "scale_factors_as_is":
-                # geometry-central's boundary is far from the port's
-                got = _uv_list(
-                    mesh,
-                    bff.flatten_from_scale_factors(
-                        geom, _on_boundary(mesh, q.input)
-                    ),
-                )
-                var far = 0.0
-                for i in range(len(got)):
-                    far = max(far, abs(got[i] - q.output[i]))
-                assert_true(far > 1e-2, String(c.name, ": ", far))
-                continue
-            elif q.name == "flatten":
-                got = _uv_list(mesh, bff.flatten(geom))
-            elif q.name == "scale_factors":
-                got = _uv_list(
-                    mesh,
-                    bff.flatten_from_scale_factors(
-                        geom, _on_boundary(mesh, q.input)
-                    ),
-                )
-            elif q.name == "circle" or q.name == "rectangle":
-                got = _uv_list(
-                    mesh,
-                    bff.flatten_from_exterior_angles(
-                        geom, _on_boundary(mesh, q.input)
-                    ),
-                )
-            elif q.name == "dirichlet_to_neumann":
-                got = _boundary_list(
-                    mesh,
-                    bff.dirichlet_to_neumann(geom, _on_boundary(mesh, q.input)),
-                )
-            elif q.name.startswith("neumann_to_dirichlet"):
-                got = _boundary_list(
-                    mesh,
-                    bff.neumann_to_dirichlet(geom, _on_boundary(mesh, q.input)),
-                )
-            else:
-                raise Error(String("unknown query ", q.name))
+            match q.name:
+                case "flatten_as_is":
+                    got = _uv_list(mesh, parameterize_bff(geom))
+                    tolerance = SHIFT_TOLERANCE
+                case "scale_factors_as_is":
+                    # geometry-central's boundary is far from the port's
+                    got = _uv_list(
+                        mesh,
+                        bff.flatten_from_scale_factors(
+                            geom, _on_boundary(mesh, q.input)
+                        ),
+                    )
+                    var far = 0.0
+                    for i in range(len(got)):
+                        far = max(far, abs(got[i] - q.output[i]))
+                    assert_true(far > 1e-2, String(t"{c.name}: {far}"))
+                    continue
+                case "flatten":
+                    got = _uv_list(mesh, bff.flatten(geom))
+                case "scale_factors":
+                    got = _uv_list(
+                        mesh,
+                        bff.flatten_from_scale_factors(
+                            geom, _on_boundary(mesh, q.input)
+                        ),
+                    )
+                case "circle" | "rectangle":
+                    got = _uv_list(
+                        mesh,
+                        bff.flatten_from_exterior_angles(
+                            geom, _on_boundary(mesh, q.input)
+                        ),
+                    )
+                case "dirichlet_to_neumann":
+                    got = _boundary_list(
+                        mesh,
+                        bff.dirichlet_to_neumann(
+                            geom, _on_boundary(mesh, q.input)
+                        ),
+                    )
+                case _ if q.name.startswith("neumann_to_dirichlet"):
+                    got = _boundary_list(
+                        mesh,
+                        bff.neumann_to_dirichlet(
+                            geom, _on_boundary(mesh, q.input)
+                        ),
+                    )
+                case _:
+                    raise Error(t"unknown query {q.name}")
             assert_equal(len(got), len(q.output))
             var scale = max(1.0, _max_abs(q.output))
             var err = 0.0
@@ -253,7 +258,7 @@ def test_matches_geometry_central() raises:
                 worst_what = String(c.name, " ", q.name)
             assert_true(
                 err <= tolerance,
-                String(c.name, " ", q.name, ": ", err, " roundoffs"),
+                String(t"{c.name} {q.name}: {err} roundoffs"),
             )
             n += 1
     print(
@@ -288,7 +293,7 @@ def _check_orientation(
     for f in range(mesh.n_faces()):
         assert_true(
             _signed_area(mesh, uv, f) > 0.0,
-            String(what, ": face ", f, " flipped"),
+            String(t"{what}: face {f} flipped"),
         )
 
 
@@ -340,7 +345,7 @@ def test_flat_disk_flattens_to_itself() raises:
     rigid motion: every distance between vertices is kept, and the faces
     keep their orientation."""
     var geom = _polar_disk(6, 13, 0.0, 0.3)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var uv = parameterize_bff(geom)
     _check_orientation(mesh, uv, "flat")
     var worst = 0.0
@@ -357,10 +362,10 @@ def test_flat_disk_from_edge_lengths() raises:
     """The same from edge lengths alone (an `EdgeLengthGeometry`): every
     edge keeps its length."""
     var g = _polar_disk(5, 12, 0.0, 0.2)
-    var mesh = ManifoldSurfaceMesh(copy=g.mesh())
+    var mesh = g.mesh().copy()
     g.require[Quantity.EDGE_LENGTHS]()
-    var lengths = EdgeData[Float64](copy=g.edge_lengths())
-    var copy = EdgeData[Float64](copy=lengths)
+    var lengths = g.edge_lengths().copy()
+    var copy = lengths.copy()
     var geom = EdgeLengthGeometry(mesh^, lengths^)
     var uv = parameterize_bff(geom)
     ref m = geom.mesh()
@@ -368,7 +373,7 @@ def test_flat_disk_from_edge_lengths() raises:
     for e in m.edges():
         var h = m.halfedge(e)
         var d = (uv[m.vertex(h)] - uv[m.tip_vertex(h)]).norm()
-        assert_true(abs(d - copy[e]) <= 1e-14, String(e, ": ", d, " ", copy[e]))
+        assert_true(abs(d - copy[e]) <= 1e-14, String(t"{e}: {d} {copy[e]}"))
 
 
 def test_rectangle() raises:
@@ -376,7 +381,7 @@ def test_rectangle() raises:
     elsewhere give a rectangle: its sides are straight and meet at
     right angles; on a saddle the faces keep their orientation."""
     var geom = _polar_disk(5, 16, 0.5, 0.2)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var k = VertexData[Float64](mesh, 0.0)
     var loop = List[Vertex]()
     for h in mesh.adjacent_halfedges(mesh.boundary_loop(0)):
@@ -396,7 +401,7 @@ def test_rectangle() raises:
         var dir = (q - p) / (q - p).norm()
         for j in range(a, b):
             var off = dir.cross(uv[loop[j]] - p)
-            assert_true(abs(off) <= 1e-14, String(c, " ", j, ": ", off))
+            assert_true(abs(off) <= 1e-14, String(t"{c} {j}: {off}"))
     # the corners are right angles
     for c in range(4):
         var a = uv[loop[(c * nb) // 4]]
@@ -414,7 +419,7 @@ def test_maps_are_inverse() raises:
     both is flattening from either."""
     for height in [0.0, 0.6, -0.4]:
         var geom = _polar_disk(5, 12, height, 0.2)
-        var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+        var mesh = geom.mesh().copy()
         var bff = BFF(geom)
         var u = VertexData[Float64](mesh, 0.0)
         for v in mesh.vertices():
@@ -437,7 +442,7 @@ def test_maps_are_inverse() raises:
             if mesh.is_boundary(v):
                 assert_true(
                     abs(back[v] - (u[v] - mean)) <= 1e-13,
-                    String(height, " ", v, ": ", back[v], " ", u[v] - mean),
+                    String(t"{height} {v}: {back[v]} {u[v] - mean}"),
                 )
             else:
                 assert_equal(back[v], 0.0)
@@ -451,7 +456,7 @@ def test_maps_are_inverse() raises:
             # the flattening up to a scaling about the first vertex
             var s = libm_exp(mean)
             assert_true(
-                (c[v] * s - a[v]).norm() <= 1e-12, String(height, " ", v)
+                (c[v] * s - a[v]).norm() <= 1e-12, String(t"{height} {v}")
             )
         # the boundary curve is the flattening's boundary
         var curve = bff.boundary_positions(geom, u, k)
@@ -464,14 +469,14 @@ def test_scale_factors_scale_the_boundary() raises:
     """A constant scale factor `u` scales the whole flattening by
     `exp(u)`."""
     var geom = _polar_disk(4, 10, 0.5, 0.2)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var zero = parameterize_bff(geom)
     var u = VertexData[Float64](mesh, 0.7)
     var scaled = parameterize_bff_from_scale_factors(geom, u)
     var s = libm_exp(0.7)
     for v in mesh.vertices():
         var err = (scaled[v] - zero[v] * s).norm()
-        assert_true(err <= 1e-13, String(v, ": ", err))
+        assert_true(err <= 1e-13, String(t"{v}: {err}"))
 
 
 def test_circle() raises:
@@ -479,7 +484,7 @@ def test_circle() raises:
     a regular polar disk (equal boundary edges by symmetry), a regular
     polygon."""
     var geom = _polar_disk(4, 12, 0.0, 0.0)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var k = VertexData[Float64](mesh, 0.0)
     var nb = 0
     for v in mesh.vertices():
@@ -501,7 +506,7 @@ def test_circle() raises:
             var r = (uv[v] - center).norm()
             if r0 < 0.0:
                 r0 = r
-            assert_true(abs(r - r0) <= 1e-14, String(v, ": ", r, " ", r0))
+            assert_true(abs(r - r0) <= 1e-14, String(t"{v}: {r} {r0}"))
     # the polar disk's boundary is already a regular 12-gon
     assert_true(abs(r0 - 1.0) <= 1e-14, String(r0))
 
@@ -559,8 +564,8 @@ def test_errors() raises:
                     (3.0 + cos(w)) * cos(u), (3.0 + cos(w)) * sin(u), sin(w)
                 )
             )
-    var both_faces = List[List[Int]](copy=torus_faces)
-    var both_ps = List[Vector3](copy=tps)
+    var both_faces = torus_faces.copy()
+    var both_ps = tps.copy()
     var off = len(tps)
     both_faces.append([off, off + 1, off + 2])
     both_ps.append(Vector3(10, 0, 0))

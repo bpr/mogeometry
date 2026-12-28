@@ -83,42 +83,44 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    c.faces.append(_ints(lines[i], 1))
-                    i += 1
-            elif x[0] == "cut":
-                var cut = Cut()
-                cut.edges = _ints(lines[i - 1], 2)
-                while True:
-                    var y = lines[i].split(" ")
-                    i += 1
-                    if y[0] == "done":
-                        break
-                    elif y[0] == "faces":
-                        for _ in range(atol(y[1])):
-                            cut.faces.append(_ints(lines[i], 1))
-                            i += 1
-                    elif y[0] == "edges":
-                        cut.mesh_edges = _ints(lines[i - 1], 2)
-                    elif y[0] == "loops":
-                        cut.loops = atol(y[1])
-                    elif y[0] == "parents":
-                        cut.parents = _ints(lines[i - 1], 2)
-                    else:
-                        raise Error(String("unexpected line: ", y[0]))
-                c.cuts.append(cut^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        c.faces.append(_ints(lines[i], 1))
+                        i += 1
+                case "cut":
+                    var cut = Cut()
+                    cut.edges = _ints(lines[i - 1], 2)
+                    while True:
+                        var y = lines[i].split(" ")
+                        i += 1
+                        match y[0]:
+                            case "done":
+                                break
+                            case "faces":
+                                for _ in range(atol(y[1])):
+                                    cut.faces.append(_ints(lines[i], 1))
+                                    i += 1
+                            case "edges":
+                                cut.mesh_edges = _ints(lines[i - 1], 2)
+                            case "loops":
+                                cut.loops = atol(y[1])
+                            case "parents":
+                                cut.parents = _ints(lines[i - 1], 2)
+                            case _:
+                                raise Error(t"unexpected line: {y[0]}")
+                    c.cuts.append(cut^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -279,7 +281,7 @@ def test_cut_graph_opens_a_torus() raises:
         ps[r.mesh.tail_vertex(h)] = geom.vertex_positions()[
             mesh.tail_vertex(r.parent_halfedges[h])
         ]
-    var cut_geom = VertexPositionGeometry(ManifoldSurfaceMesh(copy=r.mesh), ps^)
+    var cut_geom = VertexPositionGeometry(r.mesh.copy(), ps^)
     var a = 0.0
     var b = 0.0
     for f in mesh.faces():

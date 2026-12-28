@@ -62,6 +62,7 @@ from mogeometry.surface.vector_heat_method import (
     LogMapStrategy,
     VectorHeatMethodSolver,
 )
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.vector2 import Vector2
 
 comptime _MAX_ITERATIONS = 100
@@ -201,7 +202,7 @@ def find_center(
     ```
     """
     if p != 1 and p != 2:
-        raise Error(String("find_center: p must be 1 or 2, not ", p))
+        raise Error(t"find_center: p must be 1 or 2, not {p}")
     ref mesh0 = geom.mesh()
     var support = List[Vertex]()
     var weights = List[Float64]()
@@ -211,7 +212,7 @@ def find_center(
     for v in mesh0.vertices():
         var w = distribution[v]
         if not isfinite(w) or w < 0.0:
-            raise Error(String("find_center: the weight at ", v, " is ", w))
+            raise Error(t"find_center: the weight at {v} is {w}")
         if w == 0.0:
             continue
         support.append(v)
@@ -280,10 +281,12 @@ def find_center(
 
 def _counts(
     mut geom: Some[IntrinsicGeometry], points: List[Vertex]
-) -> VertexData[Float64]:
-    """Returns how many times each vertex appears in `points`."""
+) raises -> VertexData[Float64]:
+    """Returns how many times each vertex appears in `points`; raises for
+    one that is not a vertex of the mesh."""
     var counts = VertexData[Float64](geom.mesh(), 0.0)
     for v in points:
+        _check_element(geom.mesh(), v, "find_center")
         counts[v] += 1.0
     return counts^
 
@@ -311,7 +314,8 @@ def find_center(
         The center, as a point in a face.
 
     Raises:
-        Error: If `points` is empty or `p` is not 1 or 2.
+        Error: If `points` is empty, `p` is not 1 or 2, or one of `points` is
+            not a vertex of the mesh (out of range or deleted).
 
     Examples:
 
@@ -344,8 +348,9 @@ def find_center(
         The center, as a point in a face.
 
     Raises:
-        Error: If the mesh is not triangular, `points` is empty, or `p` is
-            not 1 or 2.
+        Error: If the mesh is not triangular, `points` is empty, `p` is not 1
+            or 2, or one of `points` is not a vertex of the mesh (out of range or
+            deleted).
 
     Examples:
 

@@ -12,10 +12,10 @@ vertices within a radius, by unfolding.
 Every straight line from the center through a strip of unfolded faces is
 followed until it leaves the radius, and new lines start at each saddle
 or boundary vertex reached (where shortest paths can bend). Only the
-faces within the radius are touched, so `vertex_geodesic_distance_within_radius()`
-suits small queries on large meshes; but the number of strips grows
-exponentially with the radius, while MMP's work does not
-(`GeodesicAlgorithmExact` in `exact_geodesics`). Keep the radius to a
+faces within the radius are touched, so
+`vertex_geodesic_distance_within_radius()` suits small queries on large meshes;
+but the number of strips grows exponentially with the radius, while MMP's work
+does not (`GeodesicAlgorithmExact` in `exact_geodesics`). Keep the radius to a
 few edge lengths.
 
 *Differences from geometry-central:* the result is a
@@ -57,6 +57,7 @@ from mogeometry.surface.halfedge_element_types import (
 )
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.elementary_geometry import (
     layout_triangle_vertex,
     point_line_segment_distance,
@@ -179,9 +180,9 @@ struct _Search:
     ) raises:
         """Records `d` if it is the shortest distance to `v` yet; then a
         saddle or boundary vertex within the radius queues new lines."""
-        var old = self.distance.get(v)
-        if old and old.value() <= d:
-            return
+        if case .some(old) = self.distance.get(v):
+            if old <= d:
+                return
         self.distance[v] = d
         if d < self.radius and (
             mesh.is_boundary(v) or angle_sums[v] > 2.0 * pi
@@ -239,7 +240,7 @@ struct _Search:
                 continue
             if self.next_edge == len(self.edges):
                 break
-            var edge = _UnfoldingEdge(copy=self.edges[self.next_edge])
+            var edge = self.edges[self.next_edge].copy()
             self.next_edge += 1
             if self.next_edge == len(self.edges):
                 # the queue is drained: reuse its storage
@@ -309,7 +310,8 @@ def vertex_geodesic_distance_within_radius(
         its distance, in the order they were first reached.
 
     Raises:
-        Error: If a face is not a triangle.
+        Error: If a face is not a triangle, or `center` is not a vertex of the
+            mesh (out of range or deleted).
 
     Examples:
 
@@ -323,6 +325,9 @@ def vertex_geodesic_distance_within_radius(
             "vertex_geodesic_distance_within_radius: the mesh must be"
             " triangular"
         )
+    _check_element(
+        geom.mesh(), center, "vertex_geodesic_distance_within_radius"
+    )
     geom.require[Quantity.EDGE_LENGTHS]()
     geom.require[Quantity.VERTEX_ANGLE_SUMS]()
     var search = _Search(radius)

@@ -4,7 +4,7 @@
 # answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import cos, inf, sin, sqrt
+from std.math import cos, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -16,7 +16,6 @@ from std.testing import (
 )
 
 from mogeometry import (
-    AngleCircumradiusPredicate,
     CSIntersectionType,
     Edge,
     EdgeData,
@@ -25,11 +24,9 @@ from mogeometry import (
     Halfedge,
     ManifoldSurfaceMesh,
     Quantity,
-    RefinementPredicate,
     SignpostIntrinsicTriangulation,
     SurfacePoint,
     SurfacePointType,
-    Vector2,
     Vector3,
     Vertex,
     VertexData,
@@ -38,7 +35,6 @@ from mogeometry import (
     compute_face_areas,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
-    trace_geodesic,
 )
 
 comptime REFERENCE = "tests/data/signpost_intrinsic_triangulation/reference.txt"
@@ -66,7 +62,7 @@ points, of 1 (observed 8147, the cap's refinement)."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Lines(Movable):
@@ -188,39 +184,32 @@ def _check_point(
     assert_equal(
         actual.type,
         expected.type,
-        String(label, ": ", actual_in, " vs ", expected_in),
+        String(t"{label}: {actual_in} vs {expected_in}"),
     )
     var d = 0.0
-    if expected.type == SurfacePointType.VERTEX:
-        assert_equal(actual.vertex.index(), expected.vertex.index(), label)
-    elif expected.type == SurfacePointType.EDGE:
-        assert_equal(
-            actual.edge.index(),
-            expected.edge.index(),
-            String(label, ": ", actual_in, " vs ", expected_in),
-        )
-        d = abs(actual.t_edge - expected.t_edge)
-    else:
-        assert_equal(
-            actual.face.index(),
-            expected.face.index(),
-            String(label, ": ", actual_in, " vs ", expected_in),
-        )
-        for c in range(3):
-            d = max(d, abs(actual.face_coords[c] - expected.face_coords[c]))
+    match expected.type:
+        case .VERTEX:
+            assert_equal(actual.vertex.index(), expected.vertex.index(), label)
+        case .EDGE:
+            assert_equal(
+                actual.edge.index(),
+                expected.edge.index(),
+                String(t"{label}: {actual_in} vs {expected_in}"),
+            )
+            d = abs(actual.t_edge - expected.t_edge)
+        case _:
+            assert_equal(
+                actual.face.index(),
+                expected.face.index(),
+                String(t"{label}: {actual_in} vs {expected_in}"),
+            )
+            for c in range(3):
+                d = max(d, abs(actual.face_coords[c] - expected.face_coords[c]))
     var r = d / EPS
     worst.point = max(worst.point, r)
     if r > POINT_TOLERANCE:
         raise Error(
-            String(
-                label,
-                ": point off by ",
-                r,
-                " roundoffs: ",
-                actual,
-                " vs ",
-                expected,
-            )
+            t"{label}: point off by {r} roundoffs: {actual} vs {expected}"
         )
 
 
@@ -234,7 +223,7 @@ def _check_path(
     var w = lines.next()
     assert_equal(w[0], "path", label)
     var n = atol(w[1])
-    assert_equal(len(actual), n, String(label, ": path length"))
+    assert_equal(len(actual), n, String(t"{label}: path length"))
     var k = 2
     for i in range(n):
         _check_point(
@@ -252,9 +241,9 @@ def _check_state(
     ref mesh = tri.mesh()
     var w = lines.next()
     assert_equal(w[0], "state", label)
-    assert_equal(mesh.n_vertices(), atol(w[1]), String(label, ": vertices"))
-    assert_equal(mesh.n_edges(), atol(w[2]), String(label, ": edges"))
-    assert_equal(mesh.n_faces(), atol(w[3]), String(label, ": faces"))
+    assert_equal(mesh.n_vertices(), atol(w[1]), String(t"{label}: vertices"))
+    assert_equal(mesh.n_edges(), atol(w[2]), String(t"{label}: edges"))
+    assert_equal(mesh.n_faces(), atol(w[3]), String(t"{label}: faces"))
     var n_halfedges = atol(w[4])
     ref lengths = tri.edge_lengths()
     for _ in range(mesh.n_vertices()):
@@ -280,7 +269,7 @@ def _check_state(
         var r = abs(lengths[e] - _bits(x[4])) / (EPS * scale)
         worst.length = max(worst.length, r)
         if r > LENGTH_TOLERANCE:
-            raise Error(String(el, ": length off by ", r, " roundoffs"))
+            raise Error(t"{el}: length off by {r} roundoffs")
         assert_equal(tri.check_edge_original(e), atol(x[5]) == 1, el)
     for _ in range(mesh.n_faces()):
         var x = lines.next()
@@ -303,9 +292,7 @@ def _check_state(
         var r = d / (EPS * 2 * PI)
         worst.angle = max(worst.angle, r)
         if r > ANGLE_TOLERANCE:
-            raise Error(
-                String(label, " halfedge ", h.index(), ": signpost off by ", r)
-            )
+            raise Error(t"{label} halfedge {h.index()}: signpost off by {r}")
 
 
 def _check_summary(
@@ -318,10 +305,10 @@ def _check_summary(
     assert_equal(w[0], "min_angle", label)
     var r = abs(tri.min_angle_degrees() - _bits(w[1])) / (EPS * 360)
     worst.angle = max(worst.angle, r)
-    assert_true(r <= ANGLE_TOLERANCE, String(label, ": min angle"))
+    assert_true(r <= ANGLE_TOLERANCE, String(t"{label}: min angle"))
     w = lines.next()
     assert_equal(
-        tri.is_delaunay(), atol(w[1]) == 1, String(label, ": delaunay")
+        tri.is_delaunay(), atol(w[1]) == 1, String(t"{label}: delaunay")
     )
 
 
@@ -360,13 +347,13 @@ def _check_subdivision(
     var w = lines.next()
     if w[0] == "counts":
         var c = cs.element_counts()
-        assert_equal(c[0], atol(w[1]), String(label, ": subdivision vertices"))
-        assert_equal(c[1], atol(w[2]), String(label, ": subdivision edges"))
-        assert_equal(c[2], atol(w[3]), String(label, ": subdivision faces"))
+        assert_equal(c[0], atol(w[1]), String(t"{label}: subdivision vertices"))
+        assert_equal(c[1], atol(w[2]), String(t"{label}: subdivision edges"))
+        assert_equal(c[2], atol(w[3]), String(t"{label}: subdivision faces"))
         return
     assert_equal(w[0], "cs", label)
     var n = atol(w[1])
-    assert_equal(len(cs.points), n, String(label, ": subdivision points"))
+    assert_equal(len(cs.points), n, String(t"{label}: subdivision points"))
     for i in range(n):
         var x = lines.next()
         var pl = String(label, " subdivision point ", i)
@@ -387,13 +374,13 @@ def _check_subdivision(
             assert_equal(
                 cs.points_along_a[cs.mesh_a.edge(atol(x[1]))],
                 ids,
-                String(label, ": points along input edge ", x[1]),
+                String(t"{label}: points along input edge {x[1]}"),
             )
         else:
             assert_equal(
                 cs.points_along_b[cs.mesh_b.edge(atol(x[1]))],
                 ids,
-                String(label, ": points along edge ", x[1]),
+                String(t"{label}: points along edge {x[1]}"),
             )
     w = lines.next()
     assert_equal(w[0], "counts", label)
@@ -407,9 +394,9 @@ def _check_subdivision(
     cs.construct_mesh()
     ref m = cs.mesh()
     assert_equal(
-        m.n_vertices(), atol(w[1]), String(label, ": subdivision mesh")
+        m.n_vertices(), atol(w[1]), String(t"{label}: subdivision mesh")
     )
-    assert_equal(m.n_faces(), atol(w[2]), String(label, ": subdivision mesh"))
+    assert_equal(m.n_faces(), atol(w[2]), String(t"{label}: subdivision mesh"))
     for v in m.vertices():
         var x = lines.next()
         assert_equal(v.index(), atol(x[1]), label)
@@ -505,38 +492,41 @@ def _query_insert(
     while lines.peek() == "op":
         var w = lines.next()
         var ol = String(label, " op ", w[1])
-        if w[1] == "barycenter":
-            var v = tri.insert_barycenter(tri.mesh().face(atol(w[2])))
-            assert_equal(v.index(), atol(w[3]), ol)
-        elif w[1] == "face":
-            var b = Vector3(_bits(w[3]), _bits(w[4]), _bits(w[5]))
-            var v = tri.insert_vertex(
-                SurfacePoint(tri.mesh().face(atol(w[2])), b)
-            )
-            assert_equal(v.index(), atol(w[6]), ol)
-        elif w[1] == "split":
-            var e = tri.mesh().edge(atol(w[2]))
-            var h = tri.split_edge(tri.mesh().halfedge(e), _bits(w[3]))
-            assert_equal(h.index(), atol(w[4]), ol)
-        elif w[1] == "circumcenter":
-            var v = tri.insert_circumcenter(tri.mesh().face(atol(w[2])))
-            assert_equal(v.index(), atol(w[3]), ol)
-        elif w[1] == "edge":
-            var v = tri.insert_vertex(
-                SurfacePoint(tri.mesh().edge(atol(w[2])), _bits(w[3]))
-            )
-            assert_equal(v.index(), atol(w[4]), ol)
-        elif w[1] == "delaunay":
-            _ = tri.flip_to_delaunay()
-        elif w[1] == "remove":
-            var f = tri.remove_inserted_vertex(tri.mesh().vertex(atol(w[2])))
-            var expected = atol(w[3])
-            if expected < 0:
-                assert_true(f == Face(), ol)
-            else:
-                assert_equal(f.index(), expected, ol)
-        else:
-            raise Error(String("unknown op ", w[1]))
+        match w[1]:
+            case "barycenter":
+                var v = tri.insert_barycenter(tri.mesh().face(atol(w[2])))
+                assert_equal(v.index(), atol(w[3]), ol)
+            case "face":
+                var b = Vector3(_bits(w[3]), _bits(w[4]), _bits(w[5]))
+                var v = tri.insert_vertex(
+                    SurfacePoint(tri.mesh().face(atol(w[2])), b)
+                )
+                assert_equal(v.index(), atol(w[6]), ol)
+            case "split":
+                var e = tri.mesh().edge(atol(w[2]))
+                var h = tri.split_edge(tri.mesh().halfedge(e), _bits(w[3]))
+                assert_equal(h.index(), atol(w[4]), ol)
+            case "circumcenter":
+                var v = tri.insert_circumcenter(tri.mesh().face(atol(w[2])))
+                assert_equal(v.index(), atol(w[3]), ol)
+            case "edge":
+                var v = tri.insert_vertex(
+                    SurfacePoint(tri.mesh().edge(atol(w[2])), _bits(w[3]))
+                )
+                assert_equal(v.index(), atol(w[4]), ol)
+            case "delaunay":
+                _ = tri.flip_to_delaunay()
+            case "remove":
+                var f = tri.remove_inserted_vertex(
+                    tri.mesh().vertex(atol(w[2]))
+                )
+                var expected = atol(w[3])
+                if expected < 0:
+                    assert_true(f == Face(), ol)
+                else:
+                    assert_equal(f.index(), expected, ol)
+            case _:
+                raise Error(t"unknown op {w[1]}")
     _check_state(tri, lines, scale, worst, label)
     _check_summary(tri, lines, worst, label)
     _check_intrinsic_traces(tri, lines, worst, label)
@@ -573,10 +563,10 @@ def _query_refine(
         var expected = atol(w[k])
         k += 1
         if expected < 0:
-            assert_true(p == Face(), String(label, " parent of ", f.index()))
+            assert_true(p == Face(), String(t"{label} parent of {f.index()}"))
         else:
             assert_equal(
-                p.index(), expected, String(label, " parent of ", f.index())
+                p.index(), expected, String(t"{label} parent of {f.index()}")
             )
     if lines.peek() == "marked":
         w = lines.next()
@@ -588,7 +578,7 @@ def _query_refine(
         var expected = List[Int]()
         for k2 in range(1, len(w)):
             expected.append(atol(w[k2]))
-        assert_equal(got, expected, String(label, ": marked edges"))
+        assert_equal(got, expected, String(t"{label}: marked edges"))
 
 
 # ===----------------------------------------------------------------------=== #
@@ -653,15 +643,16 @@ def test_matches_geometry_central() raises:
                 break
             assert_equal(w[0], "query")
             var label = String(name, " ", w[1])
-            if w[1] == "init":
-                var tri = SignpostIntrinsicTriangulation(input)
-                _check_state(tri, lines, scale, worst, label)
-            elif w[1] == "delaunay":
-                _query_delaunay(input, lines, scale, worst, label)
-            elif w[1] == "insert":
-                _query_insert(input, lines, scale, worst, label)
-            else:
-                _query_refine(input, lines, scale, worst, label)
+            match w[1]:
+                case "init":
+                    var tri = SignpostIntrinsicTriangulation(input)
+                    _check_state(tri, lines, scale, worst, label)
+                case "delaunay":
+                    _query_delaunay(input, lines, scale, worst, label)
+                case "insert":
+                    _query_insert(input, lines, scale, worst, label)
+                case _:
+                    _query_refine(input, lines, scale, worst, label)
             assert_equal(lines.next()[0], "done", label)
             n_queries += 1
     print(
@@ -724,7 +715,7 @@ def test_flat_mesh_stays_flat() raises:
                     p.interpolate(geom.mesh(), geom.vertex_positions()), a, b
                 ),
             )
-    assert_true(worst < 1e-13, String("flat mesh off by ", worst))
+    assert_true(worst < 1e-13, String(t"flat mesh off by {worst}"))
 
 
 def test_vertices_on_input_edges_lie_on_them() raises:
@@ -833,9 +824,9 @@ def test_equivalent_points_round_trip() raises:
         # case (4e-9 on bob)
         assert_true(
             worst_inside < 1e-13,
-            String(name, " round trip off by ", worst_inside),
+            String(t"{name} round trip off by {worst_inside}"),
         )
-        assert_true(worst < 1e-7, String(name, " round trip off by ", worst))
+        assert_true(worst < 1e-7, String(t"{name} round trip off by {worst}"))
 
 
 def test_delaunay_refinement_on_spot() raises:
@@ -895,9 +886,9 @@ def test_scaling_by_powers_of_two_is_exact() raises:
     var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
     var a = SignpostIntrinsicTriangulation(geom)
     _ = a.delaunay_refine(28.0)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     geom.require[Quantity.EDGE_LENGTHS]()
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var lengths = geom.edge_lengths().copy()
     for e in mesh.edges():
         lengths[e] *= 1024.0
     var scaled = EdgeLengthGeometry(mesh^, lengths^)
@@ -1032,7 +1023,7 @@ def test_other_queries() raises:
         rtol=0,
     )
     # a manual flip with the values an automatic one computes is the same
-    var copy = SignpostIntrinsicTriangulation(copy=tri)
+    var copy = tri.copy()
     var e = Edge()
     for c in tri.mesh().edges():
         if copy.flip_edge_if_possible(c):
@@ -1079,13 +1070,31 @@ def test_errors() raises:
     with assert_raises(contains="triangle mesh"):
         _ = SignpostIntrinsicTriangulation(quad)
     # not compressed
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     _ = mesh.insert_vertex(mesh.face(0))
     _ = mesh.remove_vertex(mesh.vertex(16))
     var lengths = EdgeData[Float64](mesh, 1.0)
     var holes = EdgeLengthGeometry(mesh^, lengths^)
     with assert_raises(contains="compressed"):
         _ = SignpostIntrinsicTriangulation(holes)
+
+
+def test_keeps_the_quantities_it_maintains() raises:
+    """`unrequire()` raises for a requirement that is the triangulation's own,
+    so `purge_quantities()` cannot drop what its mutations write."""
+    var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
+    var tri = SignpostIntrinsicTriangulation(geom)
+    tri.require[Quantity.EDGE_LENGTHS]()
+    tri.unrequire[Quantity.EDGE_LENGTHS]()
+    with assert_raises(contains="unrequired more often"):
+        tri.unrequire[Quantity.EDGE_LENGTHS]()
+    with assert_raises(contains="unrequired more often"):
+        tri.unrequire[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
+    tri.purge()
+    var flips = tri.flip_to_delaunay()
+    assert_true(flips > 0)
+    for e in tri.mesh().edges():
+        assert_true(tri.edge_lengths()[e] > 0.0)
 
 
 def main() raises:

@@ -4,15 +4,17 @@
 # (tests/data/vector_heat/) and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import atan2, cos, isfinite, isnan, pi, sin, sqrt
+from std.math import cos, isnan, sin
 from std.memory import bitcast
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
-from molina import CSRMatrix, real_vector
+from molina import real_vector
 
 from mogeometry import (
+    Edge,
     EdgeData,
     EdgeLengthGeometry,
+    Face,
     Halfedge,
     IntrinsicGeometry,
     LogMapStrategy,
@@ -40,7 +42,7 @@ comptime EPS = 2.220446049250313e-16
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -118,68 +120,69 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
+                        )
+                case "delaunay":
+                    c.delaunay = atol(x[1]) == 1
+                case _:
+                    var q = Query(String(x[0]), _bits(x[1]))
+                    var k = 3
+                    if q.kind == "logmap":
+                        q.strategy = String(x[2])
+                        q.sources.append(_source(x, k))
+                    else:
+                        for _ in range(atol(x[2])):
+                            q.sources.append(_source(x, k))
+                            if q.kind == "scalar":
+                                q.values.append(_bits(x[k]))
+                                k += 1
+                            else:
+                                q.vectors.append(
+                                    Vector2(_bits(x[k]), _bits(x[k + 1]))
+                                )
+                                k += 2
                     var y = lines[i].split(" ")
                     i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
-                        )
-                    )
-            elif x[0] == "delaunay":
-                c.delaunay = atol(x[1]) == 1
-            else:
-                var q = Query(String(x[0]), _bits(x[1]))
-                var k = 3
-                if q.kind == "logmap":
-                    q.strategy = String(x[2])
-                    q.sources.append(_source(x, k))
-                else:
-                    for _ in range(atol(x[2])):
-                        q.sources.append(_source(x, k))
-                        if q.kind == "scalar":
-                            q.values.append(_bits(x[k]))
-                            k += 1
-                        else:
-                            q.vectors.append(
-                                Vector2(_bits(x[k]), _bits(x[k + 1]))
-                            )
-                            k += 2
-                var y = lines[i].split(" ")
-                i += 1
-                if y[0] == "threw":
-                    q.threw = True
-                else:
-                    q.stride = atol(y[1])
-                    var n = atol(y[2])
-                    for j in range(n):
-                        if y[0] == "vals":
-                            q.vals.append(_bits(y[3 + j]))
-                        else:
-                            q.vecs.append(
-                                Vector2(
-                                    _bits(y[3 + 2 * j]), _bits(y[4 + 2 * j])
+                    if y[0] == "threw":
+                        q.threw = True
+                    else:
+                        q.stride = atol(y[1])
+                        var n = atol(y[2])
+                        for j in range(n):
+                            if y[0] == "vals":
+                                q.vals.append(_bits(y[3 + j]))
+                            else:
+                                q.vecs.append(
+                                    Vector2(
+                                        _bits(y[3 + 2 * j]), _bits(y[4 + 2 * j])
+                                    )
                                 )
-                            )
-                c.queries.append(q^)
+                    c.queries.append(q^)
         out.append(c^)
     return out^
 
@@ -246,15 +249,16 @@ def _amplification(
     edge or in a face blends its vertices' maps, so the worst of them."""
     ref mesh = geom.mesh()
     var corners = List[Vertex]()
-    if source.type == SurfacePointType.VERTEX:
-        corners.append(source.vertex)
-    elif source.type == SurfacePointType.EDGE:
-        var he = mesh.halfedge(source.edge)
-        corners.append(mesh.vertex(he))
-        corners.append(mesh.tip_vertex(he))
-    else:
-        for he in mesh.adjacent_halfedges(source.face):
+    match source.type:
+        case .VERTEX:
+            corners.append(source.vertex)
+        case .EDGE:
+            var he = mesh.halfedge(source.edge)
             corners.append(mesh.vertex(he))
+            corners.append(mesh.tip_vertex(he))
+        case _:
+            for he in mesh.adjacent_halfedges(source.face):
+                corners.append(mesh.vertex(he))
     var out = VertexData[Float64](geom.mesh(), 1.0)
     for c in corners:
         var delta = VertexData[Float64](geom.mesh(), 0.0)
@@ -314,7 +318,7 @@ def test_vector_heat_matches_geometry_central() raises:
                 assert_equal(j, len(q.vals), label)
                 assert_true(
                     worst <= SCALAR_TOLERANCE,
-                    String(label, worst, " roundoffs"),
+                    String(t"{label}{worst} roundoffs"),
                 )
                 continue
             var got: VertexData[Vector2]
@@ -338,8 +342,8 @@ def test_vector_heat_matches_geometry_central() raises:
                     var d = (got[v] - q.vecs[j]).norm() / (EPS * scale)
                     assert_true(
                         d <= tolerance * allowed[v],
-                        String(label, d, " roundoffs at vertex ", k)
-                        + String(" (allowed ", tolerance * allowed[v], ")"),
+                        String(t"{label}{d} roundoffs at vertex {k}")
+                        + String(t" (allowed {tolerance * allowed[v]})"),
                     )
                     j += 1
                 k += 1
@@ -496,12 +500,12 @@ def test_log_map_on_flat_torus() raises:
     ]:
         var e = _torus_log_map_error(strategy, 24)
         # observed 8.3e-5 (mean 1.2e-5)
-        assert_true(e[0] < 2e-4, String(strategy, ": ", e[0]))
+        assert_true(e[0] < 2e-4, String(t"{strategy}: {e[0]}"))
     var coarse = _torus_log_map_error(LogMapStrategy.VECTOR_HEAT, 12)
     var fine = _torus_log_map_error(LogMapStrategy.VECTOR_HEAT, 24)
     # observed: worst 0.24 and 0.22, mean 0.21 and 0.14
     assert_true(fine[0] < 0.3, String(fine[0]))
-    assert_true(fine[1] < 0.75 * coarse[1], String(coarse[1], " ", fine[1]))
+    assert_true(fine[1] < 0.75 * coarse[1], String(t"{coarse[1]} {fine[1]}"))
 
 
 def test_extend_scalar() raises:
@@ -609,9 +613,9 @@ def test_low_level_solves() raises:
     geom.require[Quantity.COTAN_LAPLACIAN]()
     geom.require[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
     geom.require[Quantity.VERTEX_CONNECTION_LAPLACIAN]()
-    var l = CSRMatrix(copy=geom.cotan_laplacian())
-    var m = CSRMatrix(copy=geom.vertex_lumped_mass_matrix())
-    var lc = CSRMatrix(copy=geom.vertex_connection_laplacian())
+    var l = geom.cotan_laplacian().copy()
+    var m = geom.vertex_lumped_mass_matrix().copy()
+    var lc = geom.vertex_connection_laplacian().copy()
     geom.unrequire[Quantity.COTAN_LAPLACIAN]()
     geom.unrequire[Quantity.VERTEX_LUMPED_MASS_MATRIX]()
     geom.unrequire[Quantity.VERTEX_CONNECTION_LAPLACIAN]()
@@ -622,6 +626,8 @@ def test_low_level_solves() raises:
     var xa = real_vector(n)
     var ba = real_vector(n)
     for v in geom.mesh().vertices():
+        # SAFETY: the mesh is compressed, so indices are below `n`, the length
+        # of the vectors here and of their products with the `n x n` matrices.
         xa.unsafe_set(v.index(), x[v])
         ba.unsafe_set(v.index(), b[v])
     var r = m @ xa
@@ -638,6 +644,7 @@ def test_low_level_solves() raises:
     var y = solver.vector_diffuse(geom, z)
     var ya = real_vector(2 * n)
     for v in geom.mesh().vertices():
+        # SAFETY: `ya`, and so `lcy`, has two entries per vertex.
         ya.unsafe_set(2 * v.index(), y[v].x)
         ya.unsafe_set(2 * v.index() + 1, y[v].y)
     var lcy = lc @ ya
@@ -653,6 +660,7 @@ def test_low_level_solves() raises:
     var pa = real_vector(n)
     var mean = 0.0
     for v in geom.mesh().vertices():
+        # SAFETY: `pa`, and so `lp`, has an entry per vertex.
         pa.unsafe_set(v.index(), phi[v])
         mean += b[v]
     mean /= Float64(n)
@@ -687,6 +695,7 @@ def test_poisson_on_two_components() raises:
     geom.require[Quantity.COTAN_LAPLACIAN]()
     var pa = real_vector(8)
     for v in geom.mesh().vertices():
+        # SAFETY: `pa`, and so `lp`, has an entry for each of the 8 vertices.
         pa.unsafe_set(v.index(), phi[v])
     var lp = geom.cotan_laplacian() @ pa
     geom.unrequire[Quantity.COTAN_LAPLACIAN]()
@@ -726,6 +735,47 @@ def test_solver_errors() raises:
         _ = solver.extend_scalar(other, [other.mesh().vertex(0)], [1.0])
     with assert_raises(contains="built on 25 vertices"):
         _ = solver.poisson_solve(other, VertexData[Float64](other.mesh(), 0.0))
+
+
+def test_rejects_sources_off_the_mesh() raises:
+    """A source out of range, or deleted, raises (the dense index of a
+    deleted vertex is -1)."""
+    var geom = _flat_grid(7, 0.25)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    var solver = VectorHeatMethodSolver(geom)
+    var v = geom.mesh().vertex(0)
+    for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = solver.extend_scalar(geom, [v, bad], [1.0, 2.0])
+        with assert_raises(contains="there is no element"):
+            _ = solver.transport_tangent_vectors(
+                geom, [v, bad], [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
+            )
+        for strategy in [
+            LogMapStrategy.VECTOR_HEAT,
+            LogMapStrategy.AFFINE_LOCAL,
+            LogMapStrategy.AFFINE_ADAPTIVE,
+        ]:
+            with assert_raises(contains="there is no element"):
+                _ = solver.compute_log_map(geom, bad, strategy)
+    for bad in [
+        SurfacePoint(dead),
+        SurfacePoint(Edge(1_000_000), 0.5),
+        SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
+    ]:
+        with assert_raises(contains="there is no element"):
+            _ = solver.extend_scalar(geom, [bad], [1.0])
+        with assert_raises(contains="there is no element"):
+            _ = solver.transport_tangent_vectors(geom, [bad], [Vector2(1, 0)])
+        with assert_raises(contains="there is no element"):
+            _ = solver.compute_log_map(geom, bad)
 
 
 def main() raises:

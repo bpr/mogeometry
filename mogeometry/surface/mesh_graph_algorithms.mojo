@@ -43,7 +43,6 @@ var tree = minimal_spanning_tree(geom)  # True on the tree's edges
 
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
-    Edge,
     EdgeData,
     Halfedge,
     Vertex,
@@ -51,6 +50,7 @@ from mogeometry.surface.halfedge_element_types import (
 )
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.utilities.disjoint_sets import DisjointSets
+from mogeometry.utilities.element import _check_element
 
 
 @fieldwise_init
@@ -174,7 +174,8 @@ def shortest_edge_path(
         `start` is `end` or `end` cannot be reached.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths.
+        Error: If the geometry cannot compute its edge lengths, or `start` or
+            `end` is not a vertex of the mesh (out of range or deleted).
 
     Examples:
 
@@ -183,6 +184,8 @@ def shortest_edge_path(
     print(geom.mesh().tip_vertex(path[len(path) - 1]) == end)  # True
     ```
     """
+    _check_element(geom.mesh(), start, "shortest_edge_path")
+    _check_element(geom.mesh(), end, "shortest_edge_path")
     if start == end:
         return List[Halfedge]()
     geom.require[Quantity.EDGE_LENGTHS]()
@@ -240,7 +243,8 @@ def vertex_dijkstra_distance_within_radius(
         settled.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths.
+        Error: If the geometry cannot compute its edge lengths, or `start` is
+            not a vertex of the mesh (out of range or deleted).
 
     Examples:
 
@@ -249,6 +253,7 @@ def vertex_dijkstra_distance_within_radius(
     print(near[start])  # 0.0
     ```
     """
+    _check_element(geom.mesh(), start, "vertex_dijkstra_distance_within_radius")
     geom.require[Quantity.EDGE_LENGTHS]()
     ref mesh = geom.mesh()
     ref lengths = geom.edge_lengths()
@@ -349,7 +354,8 @@ def spanning_tree_between_vertices(
         True on each edge of the tree.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths.
+        Error: If the geometry cannot compute its edge lengths, or one of
+            `required` is not a vertex of the mesh (out of range or deleted).
 
     Examples:
 
@@ -360,6 +366,8 @@ def spanning_tree_between_vertices(
     ref mesh0 = geom.mesh()
     if len(required) == 0:
         return EdgeData[Bool](mesh0, False)
+    for v in required:
+        _check_element(mesh0, v, "spanning_tree_between_vertices")
     var tree = minimal_spanning_tree(geom)
     ref mesh = geom.mesh()
     var needed = VertexData[Bool](mesh, False)

@@ -23,11 +23,10 @@ from mogeometry.utilities.parallel_utilities import mut_ptr
 from mogeometry.utilities.scan import read_file_bytes
 
 from mogeometry import (
-    EdgeData,
     EdgeLengthGeometry,
     ElementOrder,
+    Face,
     LevelSetConstraint,
-    ManifoldSurfaceMesh,
     NearestNeighborFinder,
     Point,
     PointCloud,
@@ -46,10 +45,10 @@ from mogeometry import (
     TuftedCover,
     Vector2,
     Vector3,
-    VertexPositionGeometry,
     best_fit_normal,
     build_intrinsic_tufted_cover,
     build_intrinsic_tufted_cover_flat,
+    build_local_triangulations,
     build_tufted_laplacian,
     flip_to_delaunay,
     make_manifold_surface_mesh_and_geometry,
@@ -81,7 +80,7 @@ comptime POISSON_TOLERANCE = 1024.0
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Record(Copyable, Movable):
@@ -98,9 +97,7 @@ struct Record(Copyable, Movable):
         for ref l in self.lines:
             if l[0] == key:
                 return l.copy()
-        raise Error(
-            String("no line ", key, " in ", self.head[0], " ", self.head[1])
-        )
+        raise Error(t"no line {key} in {self.head[0]} {self.head[1]}")
 
 
 def _records(kind: String) raises -> List[Record]:
@@ -129,7 +126,7 @@ def _records(kind: String) raises -> List[Record]:
         if current >= 0:
             out[current].lines.append(words^)
     if len(out) == 0:
-        raise Error(String("no reference records ", kind))
+        raise Error(t"no reference records {kind}")
     return out^
 
 
@@ -204,7 +201,7 @@ struct _Worst:
         print("   ", self.label, "worst:", self.worst, "roundoffs")
         assert_true(
             self.worst <= tolerance,
-            String(self.label, ": ", self.worst, " roundoffs"),
+            String(t"{self.label}: {self.worst} roundoffs"),
         )
 
 
@@ -264,14 +261,14 @@ def _compare_matrix(
     for i in range(len(coo.rows)):
         if want_rows[coo.rows[i]]:
             n_got += 1
-    assert_equal(n_got, len(rows), String(w.label, ": entries in the rows"))
+    assert_equal(n_got, len(rows), String(t"{w.label}: entries in the rows"))
     for i in range(len(rows)):
         var g = got[rows[i], cols[i]]
         var point = rows[i] // row_block
         if len(twins) > 0 and twins[point]:
             assert_true(
                 abs(g - vals[i]) <= TWIN_RELATIVE_TOLERANCE * abs(vals[i]),
-                String(w.label, ": twin entry ", rows[i], " ", cols[i]),
+                String(t"{w.label}: twin entry {rows[i]} {cols[i]}"),
             )
             continue
         w.see(g, vals[i], scale)
@@ -371,7 +368,7 @@ def test_local_triangulations_match_geometry_central() raises:
                 var count = atol(l[j])
                 j += 1
                 assert_equal(
-                    len(tris[i]), count, String(r.head[1], " point ", i)
+                    len(tris[i]), count, String(t"{r.head[1]} point {i}")
                 )
                 for t in tris[i]:
                     assert_equal(t.a.index(), atol(l[j]))
@@ -397,14 +394,15 @@ def test_operators_match_geometry_central() raises:
             if l[0] != "m" and l[0] != "c":
                 continue
             var w = _Worst(String(r.head[1], " ", l[1]))
-            if l[1] == "laplacian":
-                _compare_matrix(geom.laplacian(), l, False, w, twins, 1)
-            elif l[1] == "connection_laplacian":
-                _compare_matrix(
-                    geom.connection_laplacian(), l, False, w, twins, 2
-                )
-            else:
-                _compare_matrix(geom.gradient(), l, True, w)
+            match l[1]:
+                case "laplacian":
+                    _compare_matrix(geom.laplacian(), l, False, w, twins, 1)
+                case "connection_laplacian":
+                    _compare_matrix(
+                        geom.connection_laplacian(), l, False, w, twins, 2
+                    )
+                case _:
+                    _compare_matrix(geom.gradient(), l, True, w)
             w.check(MATRIX_TOLERANCE)
 
 
@@ -427,42 +425,43 @@ def test_heat_solver_matches_geometry_central() raises:
             var res = _after_arrow(l)
             if kind == "distance" or kind == "extend" or kind == "signed":
                 var got: PointData[Float64]
-                if kind == "distance":
-                    var src = List[Point]()
-                    for i in range(atol(l[1])):
-                        src.append(Point(atol(l[2 + i])))
-                    got = solver.compute_distance(geom, src)
-                elif kind == "extend":
-                    var src = List[Point]()
-                    var vals = List[Float64]()
-                    for i in range(atol(l[1])):
-                        src.append(Point(atol(l[2 + 2 * i])))
-                        vals.append(_bits(l[3 + 2 * i]))
-                    got = solver.extend_scalars(geom, src, vals)
-                else:
-                    var code = atol(l[1])
-                    var c = LevelSetConstraint.ZERO_SET
-                    if code == 0:
-                        c = LevelSetConstraint.NONE
-                    elif code == 2:
-                        c = LevelSetConstraint.MULTIPLE
-                    var options = SignedHeatOptions(
-                        preserve_source_normals=l[3] == "1",
-                        level_set_constraint=c,
-                        soft_level_set_weight=_bits(l[2]),
-                    )
-                    var curves = List[List[Point]]()
-                    var j = 5
-                    for _ in range(atol(l[4])):
-                        var curve = List[Point]()
-                        var len_c = atol(l[j])
-                        for m in range(len_c):
-                            curve.append(Point(atol(l[j + 1 + m])))
-                        j += 1 + len_c
-                        curves.append(curve^)
-                    got = solver.compute_signed_distance(
-                        geom, curves, normals, options
-                    )
+                match kind:
+                    case "distance":
+                        var src = List[Point]()
+                        for i in range(atol(l[1])):
+                            src.append(Point(atol(l[2 + i])))
+                        got = solver.compute_distance(geom, src)
+                    case "extend":
+                        var src = List[Point]()
+                        var vals = List[Float64]()
+                        for i in range(atol(l[1])):
+                            src.append(Point(atol(l[2 + 2 * i])))
+                            vals.append(_bits(l[3 + 2 * i]))
+                        got = solver.extend_scalars(geom, src, vals)
+                    case _:
+                        var code = atol(l[1])
+                        var c = LevelSetConstraint.ZERO_SET
+                        if code == 0:
+                            c = LevelSetConstraint.NONE
+                        elif code == 2:
+                            c = LevelSetConstraint.MULTIPLE
+                        var options = SignedHeatOptions(
+                            preserve_source_normals=l[3] == "1",
+                            level_set_constraint=c,
+                            soft_level_set_weight=_bits(l[2]),
+                        )
+                        var curves = List[List[Point]]()
+                        var j = 5
+                        for _ in range(atol(l[4])):
+                            var curve = List[Point]()
+                            var len_c = atol(l[j])
+                            for m in range(len_c):
+                                curve.append(Point(atol(l[j + 1 + m])))
+                            j += 1 + len_c
+                            curves.append(curve^)
+                        got = solver.compute_signed_distance(
+                            geom, curves, normals, options
+                        )
                 var scale = 0.0
                 for i in range(n):
                     scale = max(scale, abs(_bits(l[res + i])))
@@ -620,7 +619,7 @@ def _random_cloud(n: Int, seed: UInt32) raises -> PointPositionGeometry:
 
 
 def _bits(x: Float64) -> UInt64:
-    return bitcast[DType.uint64](x)
+    return bitcast[.uint64](x)
 
 
 def _assert_same_vectors(a: Span[Vector2, _], b: Span[Vector2, _]) raises:
@@ -897,6 +896,8 @@ def test_geometry_quantities() raises:
     var ones = real_vector(n)
     var ones2 = real_vector(2 * n)
     for i in range(n):
+        # SAFETY: `i < n`; `ones` and `lo` have `n` entries, `ones2` and `go`
+        # `2 * n`.
         ones.unsafe_set(i, 1.0)
         ones2.unsafe_set(2 * i, 1.0)
     var lo = l @ ones
@@ -989,6 +990,8 @@ def test_plane_normals_and_gradient_are_exact() raises:
     var f = real_vector(2 * m * m)
     for p in geom.cloud().points():
         var x = geom.positions()[p]
+        # SAFETY: `f`, and so `g`, has two entries for each of the `m * m`
+        # points.
         f.unsafe_set(2 * p.index(), 3.0 * x.x - 2.0 * x.y + 1.0)
     var g = geom.gradient() @ f
     for p in geom.cloud().points():
@@ -1001,7 +1004,7 @@ def test_plane_normals_and_gradient_are_exact() raises:
         var got = Vector2(
             g.unsafe_get(2 * p.index()), g.unsafe_get(2 * p.index() + 1)
         )
-        assert_true((got - want).norm() < 1e-11, String(p, " ", got, " ", want))
+        assert_true((got - want).norm() < 1e-11, String(t"{p} {got} {want}"))
 
 
 def test_plane_transport_is_parallel() raises:
@@ -1162,7 +1165,7 @@ def test_tufted_laplacian_of_closed_manifold_is_intrinsic_delaunay() raises:
     its mass the lumped mass."""
     var geom = read_manifold_surface_mesh("tests/meshes/spot.ply")
     var lap = build_tufted_laplacian(geom)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = geom.edge_lengths().copy()
     _ = flip_to_delaunay(mesh, lengths)
@@ -1416,9 +1419,8 @@ def test_point_cloud_streams_match_geometry_central() raises:
                 " (https://github.com/nmwsharp/happly)\n",
             )
             var theirs = String(from_utf8_lossy=Span(data))
-            var found = theirs.find(comment)
-            assert_true(Bool(found))
-            var at = found.value()
+            guard case .some(at) = theirs.find(comment) else:
+                raise Error(t"{path}: no comment by happly")
             assert_true(at > 0)
             var expected = List[Byte](capacity=len(data))
             for i in range(len(data)):
@@ -1688,7 +1690,7 @@ def test_parallel_tree_build_matches_serial() raises:
     var order = List[Int](capacity=len(pts))
     for i in range(len(pts)):
         order.append(i)
-    var tree_points = List[Vector3](copy=pts)
+    var tree_points = pts.copy()
     var nodes = List[_Node]()
     var depth = _build_subtree(
         mut_ptr(tree_points), mut_ptr(order), 0, len(pts), 1, nodes
@@ -1809,6 +1811,7 @@ def test_coincident_points() raises:
     assert_true((l - l.transpose()).max_abs() < 1e-12 * l.max_abs())
     var ones = real_vector(m)
     for i in range(m):
+        # SAFETY: `i < m`, the length of `ones` and `lo`.
         ones.unsafe_set(i, 1.0)
     var lo = l @ ones
     for i in range(m):
@@ -1819,6 +1822,143 @@ def test_coincident_points() raises:
         assert_true(isfinite(d[i]))
     for i in range(8):
         assert_true(abs(d[n + i] - d[20 * i + 3]) < 1e-3, String(i))
+
+
+def test_heat_solver_rejects_points_off_the_cloud() raises:
+    """A source or curve point out of range, and normals of another cloud,
+    raise."""
+    var geom = _random_cloud(64, 42)
+    var solver = PointCloudHeatSolver(geom)
+    var p = geom.cloud().point(7)
+    var normals = PointData[Vector3](geom.cloud(), Vector3(0, 0, 1))
+    comptime NONE = "there is no element"
+    for bad in [Point(-1), Point(1_000_000)]:
+        with assert_raises(contains=NONE):
+            _ = solver.compute_distance(geom, [p, bad])
+        with assert_raises(contains=NONE):
+            _ = solver.extend_scalars(geom, [p, bad], [1.0, 2.0])
+        with assert_raises(contains=NONE):
+            _ = solver.transport_tangent_vectors(
+                geom, [p, bad], [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
+            )
+        with assert_raises(contains=NONE):
+            _ = solver.compute_log_map(geom, bad)
+        with assert_raises(contains=NONE):
+            _ = solver.compute_signed_distance(geom, [[p, bad]], normals)
+    var other = PointCloud(8)
+    with assert_raises(contains="expected a container"):
+        _ = solver.compute_signed_distance(
+            geom,
+            [[p, geom.cloud().point(8)]],
+            PointData[Vector3](other, Vector3(0, 0, 1)),
+        )
+
+
+def test_poisson_disk_rejects_points_off_the_mesh() raises:
+    """A point to avoid that is not on the mesh raises."""
+    var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
+    var options = PoissonDiskOptions()
+    options.points_to_avoid = [
+        SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5))
+    ]
+    var sampler = PoissonDiskSampler(geom)
+    var rng = RandomGenerator(1)
+    with assert_raises(contains="there is no element"):
+        _ = sampler.sample(geom, rng, options)
+
+
+def test_changing_the_neighborhood_size() raises:
+    """After `k_neighbor_size` changes, `require()` recomputes what is
+    required, as a geometry built with that size has it; a size below 1
+    raises."""
+    var geom = _random_cloud(80, 42)
+    geom.require[PointQuantity.LAPLACIAN]()
+    geom.k_neighbor_size = 12
+    geom.require[PointQuantity.GRADIENT]()
+    var want = PointPositionGeometry(
+        geom.cloud().copy(), geom.positions().copy(), 12
+    )
+    want.require[PointQuantity.LAPLACIAN]()
+    want.require[PointQuantity.GRADIENT]()
+    for p in geom.cloud().points():
+        assert_equal(len(geom.neighbors().neighbors[p]), 12)
+    _assert_same_matrices(geom.laplacian(), want.laplacian())
+    geom.k_neighbor_size = -1
+    with assert_raises(contains="must be positive"):
+        geom.refresh_quantities()
+
+
+def test_failed_point_require_is_not_counted() raises:
+    """A `require()` that raises keeps no count, so a refresh does not try
+    the quantity again."""
+    var small = _random_cloud(10, 3)
+    with assert_raises(contains="k+1 is greater"):
+        small.require[PointQuantity.NEIGHBORS]()
+    small.refresh_quantities()
+
+
+def test_replaced_positions_and_frames() raises:
+    """Positions replaced through `positions_mut()`, or frames, of a cloud of
+    another size raise."""
+    var geom = _random_cloud(80, 42)
+    geom.require[PointQuantity.NORMALS]()
+    var other = PointCloud(8)
+    geom.positions_mut() = PointData[Vector3](other, Vector3.zero())
+    with assert_raises():
+        geom.refresh_quantities()
+    var g = _random_cloud(80, 42)
+    with assert_raises(contains="expected a container"):
+        _ = PointPositionGeometry.with_frames(
+            g.cloud().copy(),
+            g.positions().copy(),
+            PointData[List[Vector3]](other, List[Vector3]()),
+        )
+
+
+def test_local_triangulations_check_their_input() raises:
+    """Neighbors of another cloud, and coordinates with other runs, raise."""
+    var geom = _random_cloud(80, 42)
+    geom.require[PointQuantity.TANGENT_COORDINATES]()
+    var fewer = _random_cloud(80, 42)
+    fewer.k_neighbor_size = 9
+    fewer.require[PointQuantity.TANGENT_COORDINATES]()
+    with assert_raises(contains="for a cloud of 8"):
+        _ = build_local_triangulations(
+            PointCloud(8), geom.neighbors(), geom.tangent_coordinates()
+        )
+    with assert_raises(contains="differ in number"):
+        _ = build_local_triangulations(
+            geom.cloud(), geom.neighbors(), fewer.tangent_coordinates()
+        )
+
+
+def test_nearest_neighbor_counts() raises:
+    """Negative counts, and ones for which `k + 1` overflows, raise."""
+    var finder = NearestNeighborFinder(
+        [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(2, 0, 0)]
+    )
+    for k in [-1, -5, Int.min]:
+        with assert_raises(contains="is negative"):
+            _ = finder.k_nearest(Vector3.zero(), k)
+        with assert_raises(contains="is negative"):
+            _ = finder.k_nearest_neighbors(0, k)
+        with assert_raises():
+            _ = finder.all_k_nearest_neighbors(k)
+    with assert_raises(contains="k+1 is greater"):
+        _ = finder.k_nearest_neighbors(0, Int.max)
+    with assert_raises(contains="k+1 is greater"):
+        _ = finder.all_k_nearest_neighbors(Int.max)
+
+
+def test_tufted_cover_of_the_largest_index() raises:
+    """The largest index, whose vertex count overflows, raises."""
+    var pos: List[Vector3] = [
+        Vector3(0, 0, 0),
+        Vector3(1, 0, 0),
+        Vector3(0, 1, 0),
+    ]
+    with assert_raises(contains="positions for"):
+        _ = build_intrinsic_tufted_cover_flat([0, 1, Int.max], pos)
 
 
 def main() raises:

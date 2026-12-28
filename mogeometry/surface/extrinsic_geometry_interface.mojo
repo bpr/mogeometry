@@ -22,7 +22,7 @@ from std.math import sqrt
 from mogeometry.surface.base_geometry_interface import (
     Quantity,
     depends,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.halfedge_element_types import (
     EdgeData,
@@ -282,7 +282,11 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             A reference to the angles.
         """
         self._check[Quantity.EDGE_DIHEDRAL_ANGLES]()
-        return widen[origin](self._cache().edge_dihedral_angles.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
+            self._cache().edge_dihedral_angles.unsafe_value()
+        )
 
     def vertex_mean_curvatures[
         origin: ImmOrigin
@@ -297,7 +301,9 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             A reference to the curvatures.
         """
         self._check[Quantity.VERTEX_MEAN_CURVATURES]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().vertex_mean_curvatures.unsafe_value()
         )
 
@@ -314,7 +320,9 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             A reference to the curvatures.
         """
         self._check[Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().vertex_min_principal_curvatures.unsafe_value()
         )
 
@@ -331,7 +339,9 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             A reference to the curvatures.
         """
         self._check[Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().vertex_max_principal_curvatures.unsafe_value()
         )
 
@@ -349,7 +359,9 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             A reference to the directions.
         """
         self._check[Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().vertex_principal_curvature_directions.unsafe_value()
         )
 
@@ -366,7 +378,9 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             A reference to the directions.
         """
         self._check[Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().face_principal_curvature_directions.unsafe_value()
         )
 
@@ -384,46 +398,50 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
             Error: If a face is not a triangle, or the quantity is the
                 dihedral angles (which a realization computes).
         """
-        comptime if quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
-            raise Error("dihedral angles are computed by the realization")
-        elif quantity == Quantity.VERTEX_MEAN_CURVATURES:
-            var r = compute_vertex_mean_curvatures(
-                self.mesh(),
-                self._cache().edge_lengths.unsafe_value(),
-                self._cache().edge_dihedral_angles.unsafe_value(),
-            )
-            self._cache().vertex_mean_curvatures = r^
-        elif quantity == Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
-            var r = compute_vertex_min_principal_curvatures(
-                self.mesh(),
-                self._cache().vertex_gaussian_curvatures.unsafe_value(),
-                self._cache().vertex_mean_curvatures.unsafe_value(),
-                self._cache().vertex_dual_areas.unsafe_value(),
-            )
-            self._cache().vertex_min_principal_curvatures = r^
-        elif quantity == Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
-            var r = compute_vertex_max_principal_curvatures(
-                self.mesh(),
-                self._cache().vertex_gaussian_curvatures.unsafe_value(),
-                self._cache().vertex_mean_curvatures.unsafe_value(),
-                self._cache().vertex_dual_areas.unsafe_value(),
-            )
-            self._cache().vertex_max_principal_curvatures = r^
-        elif quantity == Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
-            var r = compute_vertex_principal_curvature_directions(
-                self.mesh(),
-                self._cache().edge_lengths.unsafe_value(),
-                self._cache().halfedge_vectors_in_vertex.unsafe_value(),
-                self._cache().edge_dihedral_angles.unsafe_value(),
-            )
-            self._cache().vertex_principal_curvature_directions = r^
-        elif quantity == Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
-            var r = compute_face_principal_curvature_directions(
-                self.mesh(),
-                self._cache().edge_lengths.unsafe_value(),
-                self._cache().halfedge_vectors_in_face.unsafe_value(),
-                self._cache().edge_dihedral_angles.unsafe_value(),
-            )
-            self._cache().face_principal_curvature_directions = r^
-        else:
-            self._compute_intrinsic[quantity]()
+        # SAFETY: `_ensure()` stores every quantity `_dependencies()` names
+        # before it calls `_compute()`, and each case below reads only those
+        # `extrinsic_dependencies()` names for it, so no `Optional` is empty.
+        comptime match quantity:
+            case Quantity.EDGE_DIHEDRAL_ANGLES:
+                raise Error("dihedral angles are computed by the realization")
+            case Quantity.VERTEX_MEAN_CURVATURES:
+                var r = compute_vertex_mean_curvatures(
+                    self.mesh(),
+                    self._cache().edge_lengths.unsafe_value(),
+                    self._cache().edge_dihedral_angles.unsafe_value(),
+                )
+                self._cache().vertex_mean_curvatures = r^
+            case Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
+                var r = compute_vertex_min_principal_curvatures(
+                    self.mesh(),
+                    self._cache().vertex_gaussian_curvatures.unsafe_value(),
+                    self._cache().vertex_mean_curvatures.unsafe_value(),
+                    self._cache().vertex_dual_areas.unsafe_value(),
+                )
+                self._cache().vertex_min_principal_curvatures = r^
+            case Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
+                var r = compute_vertex_max_principal_curvatures(
+                    self.mesh(),
+                    self._cache().vertex_gaussian_curvatures.unsafe_value(),
+                    self._cache().vertex_mean_curvatures.unsafe_value(),
+                    self._cache().vertex_dual_areas.unsafe_value(),
+                )
+                self._cache().vertex_max_principal_curvatures = r^
+            case Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
+                var r = compute_vertex_principal_curvature_directions(
+                    self.mesh(),
+                    self._cache().edge_lengths.unsafe_value(),
+                    self._cache().halfedge_vectors_in_vertex.unsafe_value(),
+                    self._cache().edge_dihedral_angles.unsafe_value(),
+                )
+                self._cache().vertex_principal_curvature_directions = r^
+            case Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
+                var r = compute_face_principal_curvature_directions(
+                    self.mesh(),
+                    self._cache().edge_lengths.unsafe_value(),
+                    self._cache().halfedge_vectors_in_face.unsafe_value(),
+                    self._cache().edge_dihedral_angles.unsafe_value(),
+                )
+                self._cache().face_principal_curvature_directions = r^
+            case _:
+                self._compute_intrinsic[quantity]()

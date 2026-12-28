@@ -7,12 +7,10 @@ from std.math import cos, sin
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from mogeometry import (
-    PI,
     BarycentricVector,
     BarycentricVectorType,
-    Edge,
     Face,
-    ManifoldSurfaceMesh,
+    PI,
     Quantity,
     SurfacePoint,
     Vector2,

@@ -16,8 +16,8 @@ becomes a `ManifoldSurfaceMesh` (merging duplicate vertices, dropping
 unused vertices and bad or duplicate faces, triangulating, orienting
 faces consistently), and two methods not in geometry-central:
 `strip_repeated_faces`, which drops repeated faces keeping the others'
-order, and `reorder`, which renumbers its elements for memory locality. `meshio` builds meshes from
-it.
+order, and `reorder`, which renumbers its elements for memory locality. `meshio`
+builds meshes from it.
 
 The readers produce what geometry-central's do: the same faces, the
 same vertex order, and the same doubles (decimals are parsed correctly
@@ -58,8 +58,8 @@ rounded, as C++'s `>> double` does).
   through the wall (every run of geometry-central's turned an outward
   pipe inward). And it builds its ray tracer from the polygons as they
   are, so it raises for any mesh that is not all triangles. The port traces each
-  polygon's triangles (as `triangulate` makes them), and casts rays from at most 256 faces of a
-  patch (geometry-central from all of them).
+  polygon's triangles (as `triangulate` makes them), and casts rays from at most
+  256 faces of a patch (geometry-central from all of them).
 - `read_mesh_from_file` returns the file type it used
   (geometry-central's overload with an output argument).
 - Not ported: reading from a C++ stream (use `from_bytes`).
@@ -97,7 +97,7 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
     extension gives."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime DETECT = MeshFileType(0)
@@ -158,7 +158,7 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
             return Self.STL
         if lower == "off":
             return Self.OFF
-        raise Error(String("mesh file type ", name, " is not supported"))
+        raise Error(t"mesh file type {name} is not supported")
 
     @staticmethod
     def from_extension(filename: String) raises -> Self:
@@ -174,27 +174,18 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
         Raises:
             Error: If the name has no extension, or not a supported one.
         """
-        var found = filename.rfind(".")
-        if not found:
+        guard case .some(dot) = filename.rfind(".") else:
             raise Error(
-                String(
-                    "could not auto-detect the file type of ",
-                    filename,
-                    " (no extension)",
-                )
+                t"could not auto-detect the file type of {filename} (no"
+                t" extension)"
             )
-        var extension = String(filename[byte = found.value() + 1 :])
+        var extension = String(filename[byte = dot + 1 :])
         try:
             return Self.from_name(extension)
         except:
             raise Error(
-                String(
-                    "detected file type ",
-                    extension,
-                    " for ",
-                    filename,
-                    ", which is not a supported mesh file type",
-                )
+                t"detected file type {extension} for {filename}, which is not a"
+                t" supported mesh file type"
             )
 
     @staticmethod
@@ -241,16 +232,17 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self == Self.OBJ:
-            writer.write("obj")
-        elif self == Self.PLY:
-            writer.write("ply")
-        elif self == Self.STL:
-            writer.write("stl")
-        elif self == Self.OFF:
-            writer.write("off")
-        else:
-            writer.write("detect")
+        match self:
+            case Self.OBJ:
+                writer.write("obj")
+            case Self.PLY:
+                writer.write("ply")
+            case Self.STL:
+                writer.write("stl")
+            case Self.OFF:
+                writer.write("off")
+            case _:
+                writer.write("detect")
 
 
 struct SimplePolygonMesh(Copyable, Movable):
@@ -403,9 +395,8 @@ struct SimplePolygonMesh(Copyable, Movable):
                 merged.append(p)
                 continue
             var key = _PositionKey(p)
-            var found = first.get(key)
-            if found:
-                new_index.append(found.value())
+            if case .some(index) = first.get(key):
+                new_index.append(index)
             else:
                 first[key^] = len(merged)
                 new_index.append(len(merged))
@@ -432,15 +423,11 @@ struct SimplePolygonMesh(Copyable, Movable):
         for ref face in self.polygons:
             for i in face:
                 if i < 0 or i >= n:
-                    raise Error(
-                        String(
-                            "polygon list has index ",
-                            i,
-                            " >= num vertices ",
-                            n,
-                        ) if i
-                        >= 0 else String("polygon list has negative index ", i)
-                    )
+                    if i >= 0:
+                        raise Error(
+                            t"polygon list has index {i} >= num vertices {n}"
+                        )
+                    raise Error(t"polygon list has negative index {i}")
                 used[i] = True
         var new_index = List[Int](length=n, fill=INVALID_IND)
         var kept = List[Vector3]()
@@ -519,20 +506,18 @@ struct SimplePolygonMesh(Copyable, Movable):
         """
         var keys = List[List[Int]](capacity=len(self.polygons))
         for ref face in self.polygons:
-            var k = List[Int](copy=face)
+            var k = face.copy()
             sort(k)
             keys.append(k^)
-        var order = _stable_order(
-            len(keys), _LexicographicLess(List[List[Int]](copy=keys))
-        )
+        var order = _stable_order(len(keys), _LexicographicLess(keys.copy()))
         var faces = List[List[Int]]()
         var params = List[List[Vector2]]()
         var i = 0
         while i < len(order):
             var keep = order[i]
-            faces.append(List[Int](copy=self.polygons[keep]))
+            faces.append(self.polygons[keep].copy())
             if self.has_parameterization():
-                params.append(List[Vector2](copy=self.param_coordinates[keep]))
+                params.append(self.param_coordinates[keep].copy())
             var start = i
             i += 1
             while i < len(order) and keys[order[start]] == keys[order[i]]:
@@ -573,7 +558,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             start[b + 1] += 1
         for b in range(n_buckets):
             start[b + 1] += start[b]
-        var fill = List[Int](copy=start)
+        var fill = start.copy()
         var order = List[Int](length=nf, fill=0)
         for f in range(nf):
             order[fill[bucket[f]]] = f
@@ -614,9 +599,9 @@ struct SimplePolygonMesh(Copyable, Movable):
             if len(poly) <= 2:
                 raise Error("SimplePolygonMesh has degree < 3 polygon")
             if len(poly) == 3:
-                faces.append(List[Int](copy=poly))
+                faces.append(poly.copy())
                 if self.has_parameterization():
-                    params.append(List[Vector2](copy=self.param_coordinates[f]))
+                    params.append(self.param_coordinates[f].copy())
                 continue
             var corners = triangulate_polygon(self.vertex_coordinates, poly)
             for t in range(0, len(corners), 3):
@@ -673,9 +658,7 @@ struct SimplePolygonMesh(Copyable, Movable):
                 side_face.append(f)
                 side_local.append(j)
                 canonical.append(a < b)
-        var order = _stable_order(
-            len(lo), _PairLess(List[Int](copy=lo), List[Int](copy=hi))
-        )
+        var order = _stable_order(len(lo), _PairLess(lo.copy(), hi.copy()))
         # each face side's neighbor across a manifold edge (or -1), and
         # whether the two faces agree there as they are
         var start_of = List[Int](capacity=len(self.polygons) + 1)
@@ -767,7 +750,7 @@ struct SimplePolygonMesh(Copyable, Movable):
         try:
             data = read_file_bytes(filename)
         except e:
-            raise Error(String("couldn't open file ", filename, ": ", e))
+            raise Error(t"couldn't open file {filename}: {e}")
         self._read(data^, t, String(" in ", filename))
         return t
 
@@ -810,7 +793,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             with open(filename, "w") as f:
                 f.write(text)
         except e:
-            raise Error(String("couldn't open output file ", filename, ": ", e))
+            raise Error(t"couldn't open output file {filename}: {e}")
 
     def write_mesh_to(self, mut out: Some[Writer], type: MeshFileType) raises:
         """Writes the mesh as the text of a file.
@@ -823,7 +806,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             Error: If the type is not OBJ.
         """
         if type != MeshFileType.OBJ:
-            raise Error(String("write mesh file type ", type, " not supported"))
+            raise Error(t"write mesh file type {type} not supported")
         out.write("# Mesh exported from mogeometry\n")
         out.write("#  vertices: ", len(self.vertex_coordinates), "\n")
         out.write("#     faces: ", len(self.polygons), "\n\n")
@@ -905,21 +888,22 @@ struct SimplePolygonMesh(Copyable, Movable):
     ) raises:
         """Replaces this mesh with the one in a file's contents, `suffix`
         added to error messages."""
-        if type == MeshFileType.OBJ:
-            self = _read_obj(ByteReader(data^, "read_obj", suffix))
-        elif type == MeshFileType.PLY:
-            var ply = read_ply(data^, suffix)
-            var faces = List[List[Int]]()
-            var positions = List[Vector3]()
-            swap(faces, ply.faces)
-            swap(positions, ply.positions)
-            self = Self(faces^, positions^)
-        elif type == MeshFileType.STL:
-            self = _read_stl(ByteReader(data^, "read_stl", suffix))
-        elif type == MeshFileType.OFF:
-            self = _read_off(ByteReader(data^, "read_off", suffix))
-        else:
-            raise Error(String("did not recognize mesh file type ", type))
+        match type:
+            case MeshFileType.OBJ:
+                self = _read_obj(ByteReader(data^, "read_obj", suffix))
+            case MeshFileType.PLY:
+                var ply = read_ply(data^, suffix)
+                var faces = List[List[Int]]()
+                var positions = List[Vector3]()
+                swap(faces, ply.faces)
+                swap(positions, ply.positions)
+                self = Self(faces^, positions^)
+            case MeshFileType.STL:
+                self = _read_stl(ByteReader(data^, "read_stl", suffix))
+            case MeshFileType.OFF:
+                self = _read_off(ByteReader(data^, "read_off", suffix))
+            case _:
+                raise Error(t"did not recognize mesh file type {type}")
 
 
 def union_meshes(meshes: List[SimplePolygonMesh]) -> SimplePolygonMesh:
@@ -950,7 +934,7 @@ def union_meshes(meshes: List[SimplePolygonMesh]) -> SimplePolygonMesh:
             out.polygons.append(f^)
         if keep_coords:
             for ref c in m.param_coordinates:
-                out.param_coordinates.append(List[Vector2](copy=c))
+                out.param_coordinates.append(c.copy())
     return out^
 
 
@@ -1002,11 +986,8 @@ def _read_obj(var r: ByteReader) raises -> SimplePolygonMesh:
                 if i >= len(coords):
                     raise r.err(
                         String(
-                            "texture coordinate index ",
-                            i + 1,
-                            " out of range (",
-                            len(coords),
-                            " coordinates)",
+                            t"texture coordinate index {i + 1} out of range"
+                            t" ({len(coords)} coordinates)"
                         )
                     )
                 uv.append(coords[i])
@@ -1022,19 +1003,22 @@ def _obj_corner(r: ByteReader, start: Int, end: Int) raises -> Tuple[Int, Int]:
     var s = start
     var p = r.data.unsafe_ptr()
     for i in range(start, end + 1):
-        if i == end or p[unsafe_offset=i] == Byte(ord("/")):
+        # SAFETY: `i` is read only below `end`, and the callers pass the offsets
+        # of a token, which are in the data.
+        if i == end or p.unsafe_offset(i)[] == Byte(ord("/")):
             if i == s:
                 parts.append(0)  # empty: absent
             else:
-                var v = r.digits(s, i)
-                if not v or v.value() == 0:
-                    raise r.err(
-                        String("bad face index [", r._text(start, end), "]")
-                    )
-                parts.append(v.value())
+                match r.digits(s, i):
+                    case .some(v) if v != 0:
+                        parts.append(v)
+                    case _:
+                        raise r.err(
+                            String(t"bad face index [{r._text(start, end)}]")
+                        )
             s = i + 1
     if len(parts) > 3 or parts[0] == 0:
-        raise r.err(String("bad face index [", r._text(start, end), "]"))
+        raise r.err(String(t"bad face index [{r._text(start, end)}]"))
     return (parts[0], parts[1] if len(parts) > 1 else 0)
 
 
@@ -1049,9 +1033,8 @@ def _obj_index(
     if i < 0:
         raise r.err(
             String(
-                "relative face index [",
-                r._text(token[0], token[1]),
-                "] before the start",
+                t"relative face index [{r._text(token[0], token[1])}] before"
+                t" the start"
             )
         )
     return i
@@ -1065,11 +1048,13 @@ def _read_off(var r: ByteReader) raises -> SimplePolygonMesh:
         raise r.err("ran out of lines while parsing off file")
     var h = r.token_span()
     var p = r.data.unsafe_ptr()
+    # SAFETY: the token's offsets are in the data, and it has at least three
+    # bytes where they are read.
     if not (
         h[1] - h[0] >= 3
-        and p[unsafe_offset=h[0]] == Byte(ord("O"))
-        and p[unsafe_offset=h[0] + 1] == Byte(ord("F"))
-        and p[unsafe_offset=h[0] + 2] == Byte(ord("F"))
+        and p.unsafe_offset(h[0])[] == Byte(ord("O"))
+        and p.unsafe_offset(h[0] + 1)[] == Byte(ord("F"))
+        and p.unsafe_offset(h[0] + 2)[] == Byte(ord("F"))
     ):
         raise r.err("does not seem to be valid OFF file")
     if not r.more():
@@ -1164,11 +1149,8 @@ def _expect(r: ByteReader, token: Tuple[Int, Int], word: StringLiteral) raises:
     if not r.is_text(token[0], token[1], word):
         raise r.err(
             String(
-                'failed to parse ASCII stl file: expected "',
-                word,
-                '" but found "',
-                r._text(token[0], token[1]),
-                '"',
+                t'failed to parse ASCII stl file: expected "{word}" but found'
+                t' "{r._text(token[0], token[1])}"'
             )
         )
 
@@ -1178,7 +1160,7 @@ def _read_binary_stl(var r: ByteReader) raises -> SimplePolygonMesh:
     var mesh = SimplePolygonMesh()
     r.skip(80)  # the header
     r.big_endian = False
-    var n = Int(r.binary[DType.uint32]())
+    var n = Int(r.binary[.uint32]())
     r.require_items(n, 50)
     mesh.vertex_coordinates.reserve(3 * n)
     mesh.polygons.reserve(n)
@@ -1196,9 +1178,9 @@ def _read_binary_stl(var r: ByteReader) raises -> SimplePolygonMesh:
 
 def _binary_vector(mut r: ByteReader) raises -> Vector3:
     """Reads three little-endian `float32`s as a vector."""
-    var x = Float64(r.binary[DType.float32]())
-    var y = Float64(r.binary[DType.float32]())
-    var z = Float64(r.binary[DType.float32]())
+    var x = Float64(r.binary[.float32]())
+    var y = Float64(r.binary[.float32]())
+    var z = Float64(r.binary[.float32]())
     return Vector3(x, y, z)
 
 
@@ -1218,9 +1200,9 @@ def _outward_votes(
     points on its faces (`consistently_orient_faces`).
 
     The points are a low-discrepancy sequence (Roberts' R2) over each face's
-    triangles (by ear clipping, as `triangulate` makes them), so the result is deterministic; the rays go along the
-    polygon's area vector. A point whose rays cross a triangle exactly on
-    an edge or vertex does not vote.
+    triangles (by ear clipping, as `triangulate` makes them), so the result is
+    deterministic; the rays go along the polygon's area vector. A point whose
+    rays cross a triangle exactly on an edge or vertex does not vote.
     """
     ref polygons = mesh.polygons
     ref coords = mesh.vertex_coordinates
@@ -1240,7 +1222,7 @@ def _outward_votes(
                     vertices.append(poly[triangles[k]])
                 faces.append(f)
         first_triangle.append(len(corners) // 3)
-    var tracer = MeshRayTracer(List[Vector3](copy=coords), vertices^, faces^)
+    var tracer = MeshRayTracer(coords.copy(), vertices^, faces^)
     var votes = List[Int](length=n_patches, fill=0)
     var size = List[Int](length=n_patches, fill=0)
     for f in range(len(polygons)):
@@ -1322,9 +1304,9 @@ struct _PositionKey(Copyable, Equatable, Hashable):
     def __init__(out self, p: Vector3):
         """Makes the key of a position."""
         # adding 0.0 turns -0.0 into 0.0 and changes nothing else
-        self.x = bitcast[DType.uint64](p.x + 0.0)
-        self.y = bitcast[DType.uint64](p.y + 0.0)
-        self.z = bitcast[DType.uint64](p.z + 0.0)
+        self.x = bitcast[.uint64](p.x + 0.0)
+        self.y = bitcast[.uint64](p.y + 0.0)
+        self.z = bitcast[.uint64](p.z + 0.0)
 
     def __eq__(self, other: Self) -> Bool:
         """Returns whether the keys' bits are equal."""
@@ -1355,8 +1337,8 @@ def _same_vertices(a: List[Int], b: List[Int]) -> Bool:
             if in_a != in_b:
                 return False
         return True
-    var sa = List[Int](copy=a)
-    var sb = List[Int](copy=b)
+    var sa = a.copy()
+    var sb = b.copy()
     sort(sa)
     sort(sb)
     return sa == sb
@@ -1371,7 +1353,7 @@ def _has_repeat(face: List[Int]) -> Bool:
                 if face[i] == face[j]:
                     return True
         return False
-    var sorted = List[Int](copy=face)
+    var sorted = face.copy()
     sort(sorted)
     for i in range(1, d):
         if sorted[i] == sorted[i - 1]:

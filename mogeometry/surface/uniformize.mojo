@@ -30,9 +30,9 @@ is: the result is a new `EdgeLengthGeometry` on a copy of the mesh
 (flipped, if flips are on), where geometry-central flips the input mesh
 in place and returns lengths on it. The iteration count is a keyword
 argument (`max_iterations`, 50 as in geometry-central), and the result
-is checked: it raises if an interior angle defect is still above 1e-10. Nothing is printed (geometry-central
-prints each step's largest change). A mesh that is not triangular, not
-connected, or has no boundary raises.
+is checked: it raises if an interior angle defect is still above 1e-10. Nothing
+is printed (geometry-central prints each step's largest change). A mesh that is
+not triangular, not connected, or has no boundary raises.
 
 *Where geometry-central is wrong:*
 
@@ -54,7 +54,6 @@ flat.require[Quantity.VERTEX_ANGLE_SUMS]()  # 2 pi at interior vertices
 ```
 """
 
-from std.math import pi
 
 from molina import SparseCholesky, real_vector
 
@@ -82,17 +81,8 @@ def _check_triangles(
         var c = lengths[mesh.edge(mesh.next(mesh.next(h)))]
         if not (a < b + c and b < c + a and c < a + b):
             raise Error(
-                String(
-                    "uniformize_disk: face ",
-                    f,
-                    " breaks the triangle inequality (lengths ",
-                    a,
-                    ", ",
-                    b,
-                    ", ",
-                    c,
-                    "); try with_edge_flips=True",
-                )
+                t"uniformize_disk: face {f} breaks the triangle inequality"
+                t" (lengths {a}, {b}, {c}); try with_edge_flips=True"
             )
 
 
@@ -111,14 +101,18 @@ def _step(
     for v in mesh.vertices():
         var b = block[index[v]]
         if b >= 0:
+            # SAFETY: `block` holds, for each interior vertex, its position in
+            # `interior`, below `n`, and -1 for the others (`uniformize_disk()`
+            # builds both).
             rhs.unsafe_set(b, -geom.vertex_gaussian_curvatures()[v])
     var u = List[Float64](length=mesh.n_vertices(), fill=0.0)
     if n > 0:
         var lii = geom.cotan_laplacian().select(interior, interior)
         var x = SparseCholesky(lii).solve(rhs)
         for b in range(n):
+            # SAFETY: The solution has as many entries as `rhs`: `n`.
             u[interior[b]] = 0.5 * x.unsafe_get(b)
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var lengths = geom.edge_lengths().copy()
     for e in mesh.edges():
         var h = mesh.halfedge(e)
         var s = libm_exp(
@@ -167,8 +161,8 @@ def uniformize_disk(
         )
     geom.require[Quantity.EDGE_LENGTHS]()
     geom.require[Quantity.VERTEX_INDICES]()
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var mesh = geom.mesh().copy()
+    var lengths = geom.edge_lengths().copy()
 
     # the interior vertices' block of the Laplacian, in index order
     ref index = geom.vertex_indices()
@@ -207,12 +201,7 @@ def uniformize_disk(
     flat.unrequire[Quantity.VERTEX_GAUSSIAN_CURVATURES]()
     if worst > _CONVERGED_DEFECT:
         raise Error(
-            String(
-                "uniformize_disk: not flat after ",
-                max_iterations,
-                " steps (an angle defect of ",
-                worst,
-                ")",
-            )
+            t"uniformize_disk: not flat after {max_iterations} steps (an angle"
+            t" defect of {worst})"
         )
     return flat^

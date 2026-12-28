@@ -11,7 +11,7 @@
 # same way. The other tests cover what geometry-central does differently
 # or not at all.
 
-from std.collections import Dict, Set
+from std.collections import Dict
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -22,22 +22,20 @@ from std.testing import (
 )
 
 from mogeometry import (
-    DEFAULT_RENUMBERING_HISTORY,
-    MESH_CHECKS,
-    BoundaryLoop,
     BoundaryLoopData,
     CornerData,
+    DEFAULT_RENUMBERING_HISTORY,
     Edge,
     EdgeData,
     Face,
     FaceData,
     Halfedge,
     HalfedgeData,
+    MESH_CHECKS,
     ManifoldSurfaceMesh,
     MutationManager,
     MutationPolicy,
     MutationPolicyPair,
-    NoMutationPolicy,
     Vector3,
     Vertex,
     VertexData,
@@ -104,7 +102,7 @@ def _scripts() raises -> List[Script]:
         if len(words) == 0:
             continue
         if words[0] != "script":
-            raise Error("unexpected line: " + String(lines[i - 1]))
+            raise Error(t"unexpected line: {lines[i - 1]}")
         var s = Script(String(words[1]))
         var n_faces = atol(lines[i].split()[1])
         i += 1
@@ -148,12 +146,12 @@ def _scripts() raises -> List[Script]:
                 for k in range(2, len(a)):
                     xs.append(atol(a[k]))
                 if len(xs) != atol(a[1]):
-                    raise Error("bad array length: " + String(a[0]))
+                    raise Error(t"bad array length: {a[0]}")
                 step.arrays[String(a[0])] = xs^
             s.steps.append(step^)
         out.append(s^)
     if len(out) == 0:
-        raise Error("no scripts in " + REFERENCE)
+        raise Error(t"no scripts in {REFERENCE}")
     return out^
 
 
@@ -168,39 +166,40 @@ def _run(mut mesh: ManifoldSurfaceMesh, step: Step) raises -> List[Int]:
     var out = List[Int]()
     ref a = step.args
     var op = step.name
-    if op == "flip":
-        out.append(Int(mesh.flip(Edge(a[0]))))
-    elif op == "insert_along":
-        out.append(mesh.insert_vertex_along_edge(Edge(a[0])).index())
-    elif op == "split":
-        out.append(mesh.split_edge_triangular(Edge(a[0])).index())
-    elif op == "connect":
-        out.append(
-            mesh.connect_vertices(Halfedge(a[0]), Halfedge(a[1])).index()
-        )
-    elif op == "insert_vertex":
-        out.append(mesh.insert_vertex(Face(a[0])).index())
-    elif op == "collapse":
-        out.append(mesh.collapse_edge_triangular(Edge(a[0])).index())
-    elif op == "remove_vertex":
-        out.append(mesh.remove_vertex(Vertex(a[0])).index())
-    elif op == "remove_edge":
-        out.append(mesh.remove_edge(Edge(a[0])).index())
-    elif op == "remove_face":
-        out.append(Int(mesh.remove_face_along_boundary(Face(a[0]))))
-    elif op == "triangulate":
-        for f in mesh.triangulate(Face(a[0])):
-            out.append(f.index())
-    elif op == "switch":
-        out.append(mesh.switch_halfedge_sides(Edge(a[0])).index())
-    elif op == "separate":
-        var r = mesh.separate_edge(Edge(a[0]))
-        out.append(r.halfedge.index())
-        out.append(r.twin.index())
-    elif op == "compress":
-        mesh.compress()
-    else:
-        raise Error("unknown operation " + op)
+    match op:
+        case "flip":
+            out.append(Int(mesh.flip(Edge(a[0]))))
+        case "insert_along":
+            out.append(mesh.insert_vertex_along_edge(Edge(a[0])).index())
+        case "split":
+            out.append(mesh.split_edge_triangular(Edge(a[0])).index())
+        case "connect":
+            out.append(
+                mesh.connect_vertices(Halfedge(a[0]), Halfedge(a[1])).index()
+            )
+        case "insert_vertex":
+            out.append(mesh.insert_vertex(Face(a[0])).index())
+        case "collapse":
+            out.append(mesh.collapse_edge_triangular(Edge(a[0])).index())
+        case "remove_vertex":
+            out.append(mesh.remove_vertex(Vertex(a[0])).index())
+        case "remove_edge":
+            out.append(mesh.remove_edge(Edge(a[0])).index())
+        case "remove_face":
+            out.append(Int(mesh.remove_face_along_boundary(Face(a[0]))))
+        case "triangulate":
+            for f in mesh.triangulate(Face(a[0])):
+                out.append(f.index())
+        case "switch":
+            out.append(mesh.switch_halfedge_sides(Edge(a[0])).index())
+        case "separate":
+            var r = mesh.separate_edge(Edge(a[0]))
+            out.append(r.halfedge.index())
+            out.append(r.twin.index())
+        case "compress":
+            mesh.compress()
+        case _:
+            raise Error(t"unknown operation {op}")
     return out^
 
 
@@ -209,30 +208,14 @@ def _same(
 ) raises:
     if len(got) != len(want):
         raise Error(
-            String(
-                context,
-                ": ",
-                name,
-                " has ",
-                len(got),
-                " entries, geometry-central's ",
-                len(want),
-            )
+            t"{context}: {name} has {len(got)} entries, geometry-central's"
+            t" {len(want)}"
         )
     for i in range(len(got)):
         if got[i] != want[i]:
             raise Error(
-                String(
-                    context,
-                    ": ",
-                    name,
-                    "[",
-                    i,
-                    "] is ",
-                    got[i],
-                    ", geometry-central's is ",
-                    want[i],
-                )
+                t"{context}: {name}[{i}] is {got[i]}, geometry-central's is"
+                t" {want[i]}"
             )
 
 
@@ -398,13 +381,13 @@ def test_scripts_match_geometry_central() raises:
                     and mesh.is_boundary(mesh.second_vertex(e)),
                     context,
                 )
-                var trial = ManifoldSurfaceMesh(copy=mesh)
+                var trial = mesh.copy()
                 var nv = trial.n_vertices()
                 try:
                     _ = trial.separate_edge(e)
                     trial.validate_connectivity()
                 except err:
-                    raise Error(String(context, ": ", err))
+                    raise Error(t"{context}: {err}")
                 assert_equal(trial.n_vertices(), nv + 2, context)
                 n_between += 1
             else:
@@ -416,9 +399,9 @@ def test_scripts_match_geometry_central() raises:
                 except err:
                     threw = True
                     if not step.threw:
-                        raise Error(String(context, ": raised ", err))
+                        raise Error(t"{context}: raised {err}")
                 if step.threw and not threw:
-                    raise Error(context + ": geometry-central threw")
+                    raise Error(t"{context}: geometry-central threw")
                 if not threw:
                     _same(context, "results", got, step.results)
     print(
@@ -651,7 +634,7 @@ def test_renumbering_history() raises:
 
 def test_sync_rejects_old_copies_and_other_meshes() raises:
     var mesh = _grid(5, 5, True)
-    var before = ManifoldSurfaceMesh(copy=mesh)
+    var before = mesh.copy()
     _ = mesh.collapse_edge_triangular(mesh.edge(10))
     mesh.compress()
     var data = VertexData[Int](mesh, 0)
@@ -1038,16 +1021,12 @@ struct Recorder(MutationPolicy):
     def before_face_split(
         mut self, mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
     ) raises:
-        self.events.append(
-            Event("before_face_split", [f.index()], List[Float64](copy=bary))
-        )
+        self.events.append(Event("before_face_split", [f.index()], bary.copy()))
 
     def after_face_split(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, bary: List[Float64]
     ) raises:
-        self.events.append(
-            Event("after_face_split", [v.index()], List[Float64](copy=bary))
-        )
+        self.events.append(Event("after_face_split", [v.index()], bary.copy()))
 
 
 struct ManagerOp(Copyable, Movable):
@@ -1086,7 +1065,7 @@ struct ManagerScript(Copyable, Movable):
 
 
 def _float(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 def _event(words: List[StringSpan[_]]) raises -> Event:
@@ -1117,7 +1096,7 @@ def _manager_scripts() raises -> List[ManagerScript]:
         if len(words) == 0:
             continue
         if words[0] != "script":
-            raise Error("unexpected line: " + String(lines[i - 1]))
+            raise Error(t"unexpected line: {lines[i - 1]}")
         var s = ManagerScript(String(words[1]), words[2] == "geometry")
         var n_faces = atol(lines[i].split()[1])
         i += 1
@@ -1134,46 +1113,47 @@ def _manager_scripts() raises -> List[ManagerScript]:
             i += 1
             if w[0] == "end":
                 break
-            if w[0] == "positions":
-                for k in range(2, len(w), 3):
-                    s.positions.append(
-                        Vector3(
-                            _float(w[k]), _float(w[k + 1]), _float(w[k + 2])
+            match w[0]:
+                case "positions":
+                    for k in range(2, len(w), 3):
+                        s.positions.append(
+                            Vector3(
+                                _float(w[k]), _float(w[k + 1]), _float(w[k + 2])
+                            )
                         )
-                    )
-            elif w[0] == "ev":
-                pending.append(_event(w))
-            elif w[0] == "op":
-                var op = ManagerOp(_event(w), pending^)
-                pending = List[Event]()
-                if w[len(w) - 1] == "threw":
-                    op.threw = True
-                else:
-                    op.result = atol(w[len(w) - 1])
-                s.ops.append(op^)
-            elif w[0] == "state":
-                while True:
-                    var a = lines[i].split()
-                    i += 1
-                    if a[0] == "endstate":
-                        break
+                case "ev":
+                    pending.append(_event(w))
+                case "op":
+                    var op = ManagerOp(_event(w), pending^)
+                    pending = List[Event]()
+                    if w[len(w) - 1] == "threw":
+                        op.threw = True
+                    else:
+                        op.result = atol(w[len(w) - 1])
+                    s.ops.append(op^)
+                case "state":
+                    while True:
+                        var a = lines[i].split()
+                        i += 1
+                        if a[0] == "endstate":
+                            break
+                        var xs = List[Int]()
+                        for k in range(2, len(a)):
+                            xs.append(atol(a[k]))
+                        s.state.arrays[String(a[0])] = xs^
+                case "moved":
+                    for k in range(2, len(w)):
+                        s.moved.append(atol(w[k]))
+                case "constraint":
                     var xs = List[Int]()
-                    for k in range(2, len(a)):
-                        xs.append(atol(a[k]))
-                    s.state.arrays[String(a[0])] = xs^
-            elif w[0] == "moved":
-                for k in range(2, len(w)):
-                    s.moved.append(atol(w[k]))
-            elif w[0] == "constraint":
-                var xs = List[Int]()
-                for k in range(3, len(w)):
-                    xs.append(atol(w[k]))
-                s.constraints[String(w[1])] = xs^
-            else:
-                raise Error("unexpected line: " + String(lines[i - 1]))
+                    for k in range(3, len(w)):
+                        xs.append(atol(w[k]))
+                    s.constraints[String(w[1])] = xs^
+                case _:
+                    raise Error(t"unexpected line: {lines[i - 1]}")
         out.append(s^)
     if len(out) == 0:
-        raise Error("no scripts in " + MANAGER_REFERENCE)
+        raise Error(t"no scripts in {MANAGER_REFERENCE}")
     return out^
 
 
@@ -1241,7 +1221,7 @@ def _run_manager_op(
         return Int(
             mm.reposition_vertex(geom, geom.mesh().vertex(i), _vec(d, 0))
         )
-    raise Error("unknown op " + op.name)
+    raise Error(t"unknown op {op.name}")
 
 
 def _run_manager_op(
@@ -1259,7 +1239,7 @@ def _run_manager_op(
         return _index(mm.collapse_edge(mesh, mesh.edge(i), d[0]))
     if op.name == "split_face":
         return _index(mm.split_face(mesh, mesh.face(i), d))
-    raise Error("unknown op " + op.name)
+    raise Error(t"unknown op {op.name}")
 
 
 def _close(got: Float64, want: Float64) -> Bool:
@@ -1275,13 +1255,7 @@ def _same_events(
 ) raises:
     if len(got) != len(want):
         raise Error(
-            String(
-                context,
-                ": ",
-                len(got),
-                " callbacks, geometry-central's ",
-                len(want),
-            )
+            t"{context}: {len(got)} callbacks, geometry-central's {len(want)}"
         )
     for k in range(len(got)):
         ref g = got[k]
@@ -1302,7 +1276,7 @@ def _same_events(
                 continue
             assert_true(
                 _close(g.doubles[j], w.doubles[j]),
-                String(at, ": ", g.doubles[j], " vs ", w.doubles[j]),
+                String(t"{at}: {g.doubles[j]} vs {w.doubles[j]}"),
             )
 
 
@@ -1365,10 +1339,11 @@ def test_manager_scripts_match_geometry_central() raises:
         var geom = Optional[VertexPositionGeometry]()
         var mesh = ManifoldSurfaceMesh(script.faces)
         if script.geometry:
-            geom = make_manifold_surface_mesh_and_geometry(
+            var built = make_manifold_surface_mesh_and_geometry(
                 script.faces, script.positions
             )
-            _set_constraints(mm, geom.value().mesh())
+            _set_constraints(mm, built.mesh())
+            geom = built^
         else:
             _set_constraints(mm, mesh)
         for k in range(len(script.ops)):
@@ -1378,16 +1353,16 @@ def test_manager_scripts_match_geometry_central() raises:
             var got = 0
             var threw = False
             try:
-                if script.geometry:
-                    got = _run_manager_op(mm, geom.value(), op.op)
+                if case .some(ref g) = geom:
+                    got = _run_manager_op(mm, g, op.op)
                 else:
                     got = _run_manager_op(mm, mesh, op.op)
             except err:
                 threw = True
                 if not op.threw:
-                    raise Error(String(context, ": raised ", err))
+                    raise Error(t"{context}: raised {err}")
             if op.threw and not threw:
-                raise Error(context + ": geometry-central threw")
+                raise Error(t"{context}: geometry-central threw")
             if not threw:
                 assert_equal(got, op.result, context)
             _same_events(context, mm.policy.events, op.events)
@@ -1395,30 +1370,22 @@ def test_manager_scripts_match_geometry_central() raises:
                 n_collapse_p += 1
             n_ops += 1
 
-        if script.geometry:
-            _check_manager_end(mm, geom.value().mesh(), script)
+        if case .some(ref g) = geom:
+            _check_manager_end(mm, g.mesh(), script)
         else:
             _check_manager_end(mm, mesh, script)
-        if script.geometry:
-            ref g = geom.value()
+        if case .some(ref g) = geom:
             var k = 0
             for v in g.mesh().vertices():
                 assert_equal(v.index(), script.moved[k], script.name)
                 var p = g.vertex_positions()[v]
                 for j in range(3):
-                    var want = bitcast[DType.float64](
-                        Int64(script.moved[k + 1 + j])
-                    )
+                    var want = bitcast[.float64](Int64(script.moved[k + 1 + j]))
                     assert_true(
                         _close(p[j], want),
                         String(
-                            script.name,
-                            " vertex ",
-                            v.index(),
-                            ": ",
-                            p,
-                            " coordinate ",
-                            j,
+                            t"{script.name} vertex {v.index()}: {p} coordinate"
+                            t" {j}"
                         ),
                     )
                 k += 4
@@ -1626,7 +1593,7 @@ def test_manager_flip_labels_as_geometry_central() raises:
     ends between the same vertices as after one flip, but with its
     halfedge reversed, so the meshes are labeled differently."""
     var mesh = _grid(4, 4, True)
-    var once = ManifoldSurfaceMesh(copy=mesh)
+    var once = mesh.copy()
     var mm = MutationManager()
     var e = mesh.edge(7)
     assert_true(once.flip(e))

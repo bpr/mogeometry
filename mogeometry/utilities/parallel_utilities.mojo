@@ -20,7 +20,7 @@ var counts = List[Int](length=num_chunks(n, 1000), fill=0)
 var cp = mut_ptr(counts)
 
 def count(chunk: Int, lo: Int, hi: Int) {cp}:
-    ...  # cp[unsafe_offset=chunk] = how many in lo..hi
+    ...  # cp.unsafe_offset(chunk)[] = how many in lo..hi
 
 parallel_ranges(n, 1000, count)
 var total = exclusive_scan(counts)  # counts[c]: chunk c's first offset
@@ -28,10 +28,10 @@ var total = exclusive_scan(counts)  # counts[c]: chunk c's first offset
 """
 
 
-@always_inline
+@inline(.always)
 def imm_ptr[
     T: Copyable & Deinitable
-](list: List[T]) -> Pointer[T, ImmUntrackedOrigin]:
+](list: List[T]) -> Pointer[T, ImmUnsafeUntrackedOrigin]:
     """Returns a list's storage, for parallel loops to read.
 
     Parameters:
@@ -43,13 +43,15 @@ def imm_ptr[
     Returns:
         A pointer to its first element.
     """
-    return list.unsafe_ptr().unsafe_origin_cast[ImmUntrackedOrigin]()
+    # SAFETY: the untracked origin does not keep the list alive or stop it from
+    # growing: the caller must, as the doc string says.
+    return list.unsafe_ptr().unsafe_origin_cast[ImmUnsafeUntrackedOrigin]()
 
 
-@always_inline
+@inline(.always)
 def mut_ptr[
     T: Copyable & Deinitable
-](mut list: List[T]) -> Pointer[T, MutUntrackedOrigin]:
+](mut list: List[T]) -> Pointer[T, MutUnsafeUntrackedOrigin]:
     """Returns a list's storage, for parallel loops to write (each chunk
     its own entries).
 
@@ -62,11 +64,13 @@ def mut_ptr[
     Returns:
         A pointer to its first element.
     """
-    return list.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+    # SAFETY: the untracked origin does not keep the list alive or stop it from
+    # growing: the caller must, as the doc string says.
+    return list.unsafe_ptr().unsafe_origin_cast[MutUnsafeUntrackedOrigin]()
 
 
-@always_inline
-def imm_ptr_to[T: AnyType](value: T) -> Pointer[T, ImmUntrackedOrigin]:
+@inline(.always)
+def imm_ptr_to[T: AnyType](value: T) -> Pointer[T, ImmUnsafeUntrackedOrigin]:
     """Returns a pointer to a value (a mesh, a container), for parallel
     loops to read.
 
@@ -80,7 +84,9 @@ def imm_ptr_to[T: AnyType](value: T) -> Pointer[T, ImmUntrackedOrigin]:
     Returns:
         A pointer to it.
     """
-    return Pointer(to=value).unsafe_origin_cast[ImmUntrackedOrigin]()
+    # SAFETY: the untracked origin does not keep the value alive or unchanged:
+    # the caller must, as the doc string says.
+    return Pointer(to=value).unsafe_origin_cast[ImmUnsafeUntrackedOrigin]()
 
 
 def any_true(flags: List[Bool]) -> Bool:

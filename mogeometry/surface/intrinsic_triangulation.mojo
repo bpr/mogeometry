@@ -79,7 +79,7 @@ _ = tri.delaunay_refine(25.0)  # no angle under 25 degrees
 ```
 """
 
-from std.math import acos, inf, isfinite, sqrt
+from std.math import acos, inf, sqrt
 from std.memory import bitcast
 
 from mogeometry.surface.barycentric_coordinate_helpers import (
@@ -90,7 +90,7 @@ from mogeometry.surface.base_geometry_interface import (
     GeometryLevel,
     Quantity,
     depends,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.common_subdivision import CommonSubdivision
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
@@ -318,8 +318,8 @@ def _key(x: Float64) -> Float64:
     order as equal (40 bits were too fine: after a hundred dependent
     insertions two codes' areas differ by 1.4e-12, and the halves of a
     split face fell in different buckets)."""
-    var b = bitcast[DType.uint64](x)
-    return bitcast[DType.float64](b & ~UInt64(0xFFFFF))
+    var b = bitcast[.uint64](x)
+    return bitcast[.float64](b & ~UInt64(0xFFFFF))
 
 
 def _pops_before(a: _Entry, b: _Entry) -> Bool:
@@ -718,7 +718,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Returns:
             A reference to it.
         """
-        return widen[origin](self._core().input)
+        return unsafe_widen[origin](self._core().input)
 
     def input_mesh[
         origin: ImmOrigin
@@ -731,7 +731,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Returns:
             A reference to it.
         """
-        return widen[origin](self._core().input.mesh())
+        return unsafe_widen[origin](self._core().input.mesh())
 
     def vertex_locations[
         origin: ImmOrigin
@@ -744,7 +744,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Returns:
             A reference to the locations.
         """
-        return widen[origin](self._core().vertex_locations)
+        return unsafe_widen[origin](self._core().vertex_locations)
 
     def triangle_test_eps(self) -> Float64:
         """Returns the tolerance of the Delaunay test (on cotan weights) and
@@ -777,7 +777,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Raises:
             Error: If `marked` belongs to another mesh.
         """
-        var m = EdgeData[Bool](copy=marked)
+        var m = marked.copy()
         m.sync(self.mesh())
         m.set_default(False)
         self._core().marked_edges = m^
@@ -803,8 +803,8 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Raises:
             Error: If `MeshData.sync()` does.
         """
-        if self._core().marked_edges:
-            return EdgeData[Bool](copy=self._core().marked_edges.value())
+        if case .some(ref marked) = self._core().marked_edges:
+            return marked.copy()
         return EdgeData[Bool](self.mesh(), False)
 
     def is_fixed(self, e: Edge) -> Bool:
@@ -818,8 +818,8 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         """
         if self.mesh().is_boundary(e):
             return True
-        if self._core().marked_edges and self._core().marked_edges.value()[e]:
-            return True
+        if case .some(ref marked) = self._core().marked_edges:
+            return marked[e]
         return False
 
     def is_on_fixed_edge(self, v: Vertex) -> Bool:
@@ -985,7 +985,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         Returns:
             The angle, in degrees.
         """
-        var smallest = inf[DType.float64]()
+        var smallest = inf[.float64]()
         for c in self.mesh().corners():
             smallest = min(smallest, self.corner_angle(c))
         return smallest * 180.0 / PI
@@ -1259,7 +1259,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
     def delaunay_refine(
         mut self,
         angle_thresh_degrees: Float64 = 25.0,
-        circumradius_thresh: Float64 = inf[DType.float64](),
+        circumradius_thresh: Float64 = inf[.float64](),
         max_insertions: Int = -1,
     ) raises -> Int:
         """Inserts circumcenters and flips until the triangulation is
@@ -1456,28 +1456,39 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def _length(self, h: Halfedge) -> Float64:
         """Returns the length of a halfedge's edge."""
+        # SAFETY: The constructors store the edge lengths, the input, and
+        # nothing drops them.
         return self._cache().edge_lengths.unsafe_value()[self.mesh().edge(h)]
 
     def _lengths(ref self) -> ref[self] EdgeData[Float64]:
         """Returns the edge lengths, to set."""
+        # SAFETY: The constructors store the edge lengths, the input, and
+        # nothing drops them. The cache is part of `self`, so the reference may
+        # have its origin.
         return Pointer(
             to=self._cache().edge_lengths.unsafe_value()
         ).unsafe_origin_cast[origin_of(self)]()[]
 
     def _angle_sums(ref self) -> ref[self] VertexData[Float64]:
         """Returns the maintained vertex angle sums, to set."""
+        # SAFETY: The constructors require this quantity, which `unrequire()`
+        # does not undo (`_held()`), so `purge()` keeps it, and so do mutations
+        # (`_mark_fresh()` drops only the others). The cache is part of `self`,
+        # so the reference may have its origin.
         return Pointer(
             to=self._cache().vertex_angle_sums.unsafe_value()
         ).unsafe_origin_cast[origin_of(self)]()[]
 
     def _vectors_in_face(ref self) -> ref[self] HalfedgeData[Vector2]:
         """Returns the maintained halfedge vectors in faces, to set."""
+        # SAFETY: As in `_angle_sums()`: required, and part of `self`.
         return Pointer(
             to=self._cache().halfedge_vectors_in_face.unsafe_value()
         ).unsafe_origin_cast[origin_of(self)]()[]
 
     def _vectors_in_vertex(ref self) -> ref[self] HalfedgeData[Vector2]:
         """Returns the maintained halfedge vectors in vertices, to set."""
+        # SAFETY: As in `_angle_sums()`: required, and part of `self`.
         return Pointer(
             to=self._cache().halfedge_vectors_in_vertex.unsafe_value()
         ).unsafe_origin_cast[origin_of(self)]()[]
@@ -1558,6 +1569,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
     def _vertex_coordinates_in_triangle(self, f: Face) -> _Corners:
         """Returns a face's vertices laid out in its tangent space (its
         first vertex at the origin)."""
+        # SAFETY: As in `_angle_sums()`: the constructors require the quantity.
         ref in_face = self._cache().halfedge_vectors_in_face.unsafe_value()
         var h = self.mesh().halfedge(f)
         return _Corners(
@@ -1654,7 +1666,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         var weight = area
         for e in self.mesh().adjacent_edges(f):
             if self.is_fixed(e):
-                weight = inf[DType.float64]()
+                weight = inf[.float64]()
         return _Entry(_key(weight), _key(area), f.index(), area)
 
     def _queue_neighbor_edges(self, e: Edge, mut q: _RefineQueues) raises:
@@ -1684,17 +1696,17 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             self.mesh().edge(he_tn),
             self.mesh().edge(self.mesh().next(he_tn)),
         ]
-        self._core().events.value().append(
-            _Event(False, faces^, edges^, Halfedge(), Halfedge(), e)
-        )
+        if case .some(ref events) = self._core().events:
+            events.append(
+                _Event(False, faces^, edges^, Halfedge(), Halfedge(), e)
+            )
 
     def _record_split(mut self, e: Edge, front: Halfedge, back: Halfedge):
         """Logs a split, if refinement is logging."""
-        if not self._core().events:
-            return
-        self._core().events.value().append(
-            _Event(True, List[Face](), List[Edge](), front, back, e)
-        )
+        if case .some(ref events) = self._core().events:
+            events.append(
+                _Event(True, List[Face](), List[Edge](), front, back, e)
+            )
 
     def _take_events(mut self) -> List[_Event]:
         """Returns the logged mutations, emptying the log."""

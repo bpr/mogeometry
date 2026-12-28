@@ -21,7 +21,6 @@ from std.testing import (
 from molina import CSRMatrix, SparseCholesky, real_vector
 
 from mogeometry import (
-    PI,
     BoundaryLoop,
     ComplexTriplets,
     Corner,
@@ -32,6 +31,7 @@ from mogeometry import (
     Halfedge,
     IntrinsicGeometry,
     ManifoldSurfaceMesh,
+    PI,
     Quantity,
     RandomGenerator,
     TangentBasis,
@@ -41,6 +41,7 @@ from mogeometry import (
     VertexData,
     VertexPositionGeometry,
     complex_to_real,
+    compute_corner_angles,
     compute_edge_cotan_weights,
     compute_edge_cotan_weights_from_positions,
     compute_edge_lengths_from_positions,
@@ -50,6 +51,7 @@ from mogeometry import (
     compute_halfedge_cotan_weights_from_positions,
     compute_halfedge_vectors_in_face,
     compute_vertex_dual_areas,
+    compute_vertex_lumped_mass_matrix,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
     real_to_complex,
@@ -123,7 +125,7 @@ struct Case(Copyable, Movable):
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 def _complex_record(x: List[StringSpan[_]]) raises -> MatrixRecord:
@@ -175,69 +177,70 @@ def _cases() raises -> List[Case]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = Case(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
+                        )
+                case "split":
+                    c.ops.append(
+                        Op(
+                            "split",
+                            atol(x[1]),
+                            Vector3(_bits(x[2]), _bits(x[3]), _bits(x[4])),
                         )
                     )
-            elif x[0] == "split":
-                c.ops.append(
-                    Op(
-                        "split",
-                        atol(x[1]),
-                        Vector3(_bits(x[2]), _bits(x[3]), _bits(x[4])),
+                case "flip" | "collapse":
+                    c.ops.append(Op(String(x[0]), atol(x[1]), Vector3.zero()))
+                case "q":
+                    var values = List[Float64]()
+                    for k in range(atol(x[3])):
+                        values.append(_bits(x[4 + k]))
+                    c.records.append(Record(String(x[1]), atol(x[2]), values^))
+                case "m":
+                    var rows = List[Int]()
+                    var cols = List[Int]()
+                    var values = List[Float64]()
+                    for k in range(atol(x[5])):
+                        rows.append(atol(x[6 + 3 * k]))
+                        cols.append(atol(x[7 + 3 * k]))
+                        values.append(_bits(x[8 + 3 * k]))
+                    c.matrices.append(
+                        MatrixRecord(
+                            String(x[1]),
+                            atol(x[2]),
+                            1,
+                            atol(x[3]),
+                            atol(x[4]),
+                            rows^,
+                            cols^,
+                            values^,
+                        )
                     )
-                )
-            elif x[0] == "flip" or x[0] == "collapse":
-                c.ops.append(Op(String(x[0]), atol(x[1]), Vector3.zero()))
-            elif x[0] == "q":
-                var values = List[Float64]()
-                for k in range(atol(x[3])):
-                    values.append(_bits(x[4 + k]))
-                c.records.append(Record(String(x[1]), atol(x[2]), values^))
-            elif x[0] == "m":
-                var rows = List[Int]()
-                var cols = List[Int]()
-                var values = List[Float64]()
-                for k in range(atol(x[5])):
-                    rows.append(atol(x[6 + 3 * k]))
-                    cols.append(atol(x[7 + 3 * k]))
-                    values.append(_bits(x[8 + 3 * k]))
-                c.matrices.append(
-                    MatrixRecord(
-                        String(x[1]),
-                        atol(x[2]),
-                        1,
-                        atol(x[3]),
-                        atol(x[4]),
-                        rows^,
-                        cols^,
-                        values^,
-                    )
-                )
-            elif x[0] == "c":
-                c.matrices.append(_complex_record(x))
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "c":
+                    c.matrices.append(_complex_record(x))
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -249,15 +252,16 @@ def _geometry(c: Case) raises -> VertexPositionGeometry:
 def _replay(mut geom: VertexPositionGeometry, ops: List[Op]) raises:
     for op in ops:
         var e = geom.mesh().edge(op.edge)
-        if op.kind == "split":
-            var h = geom.mesh_mut().split_edge_triangular(e)
-            var v = geom.mesh().vertex(h)
-            geom.vertex_positions_mut()[v] = op.position
-        elif op.kind == "flip":
-            assert_true(geom.mesh_mut().flip(e), String("flip ", op.edge))
-        else:
-            var v = geom.mesh_mut().collapse_edge_triangular(e)
-            assert_true(v != Vertex(), String("collapse ", op.edge))
+        match op.kind:
+            case "split":
+                var h = geom.mesh_mut().split_edge_triangular(e)
+                var v = geom.mesh().vertex(h)
+                geom.vertex_positions_mut()[v] = op.position
+            case "flip":
+                assert_true(geom.mesh_mut().flip(e), String(t"flip {op.edge}"))
+            case _:
+                var v = geom.mesh_mut().collapse_edge_triangular(e)
+                assert_true(v != Vertex(), String(t"collapse {op.edge}"))
     geom.mesh().validate_connectivity()
 
 
@@ -346,98 +350,99 @@ def _intrinsic(
     sampled elements."""
     comptime Q = Quantity
     var o = List[Float64]()
-    if name == "vertex_indices":
-        g.require[Q.VERTEX_INDICES]()
-        for x in s.v:
-            _put(o, g.vertex_indices()[x])
-    elif name == "interior_vertex_indices":
-        g.require[Q.INTERIOR_VERTEX_INDICES]()
-        for x in s.v:
-            _put(o, g.interior_vertex_indices()[x])
-    elif name == "edge_indices":
-        g.require[Q.EDGE_INDICES]()
-        for x in s.e:
-            _put(o, g.edge_indices()[x])
-    elif name == "halfedge_indices":
-        g.require[Q.HALFEDGE_INDICES]()
-        for x in s.h:
-            _put(o, g.halfedge_indices()[x])
-    elif name == "corner_indices":
-        g.require[Q.CORNER_INDICES]()
-        for x in s.c:
-            _put(o, g.corner_indices()[x])
-    elif name == "face_indices":
-        g.require[Q.FACE_INDICES]()
-        for x in s.f:
-            _put(o, g.face_indices()[x])
-    elif name == "boundary_loop_indices":
-        g.require[Q.BOUNDARY_LOOP_INDICES]()
-        for x in s.b:
-            _put(o, g.boundary_loop_indices()[x])
-    elif name == "edge_lengths":
-        g.require[Q.EDGE_LENGTHS]()
-        for x in s.e:
-            _put(o, g.edge_lengths()[x])
-    elif name == "face_areas":
-        g.require[Q.FACE_AREAS]()
-        for x in s.f:
-            _put(o, g.face_areas()[x])
-    elif name == "vertex_dual_areas":
-        g.require[Q.VERTEX_DUAL_AREAS]()
-        for x in s.v:
-            _put(o, g.vertex_dual_areas()[x])
-    elif name == "corner_angles":
-        g.require[Q.CORNER_ANGLES]()
-        for x in s.c:
-            _put(o, g.corner_angles()[x])
-    elif name == "vertex_angle_sums":
-        g.require[Q.VERTEX_ANGLE_SUMS]()
-        for x in s.v:
-            _put(o, g.vertex_angle_sums()[x])
-    elif name == "corner_scaled_angles":
-        g.require[Q.CORNER_SCALED_ANGLES]()
-        for x in s.c:
-            _put(o, g.corner_scaled_angles()[x])
-    elif name == "vertex_gaussian_curvatures":
-        g.require[Q.VERTEX_GAUSSIAN_CURVATURES]()
-        for x in s.v:
-            _put(o, g.vertex_gaussian_curvatures()[x])
-    elif name == "face_gaussian_curvatures":
-        g.require[Q.FACE_GAUSSIAN_CURVATURES]()
-        for x in s.f:
-            _put(o, g.face_gaussian_curvatures()[x])
-    elif name == "halfedge_cotan_weights":
-        g.require[Q.HALFEDGE_COTAN_WEIGHTS]()
-        for x in s.h:
-            _put(o, g.halfedge_cotan_weights()[x])
-    elif name == "edge_cotan_weights":
-        g.require[Q.EDGE_COTAN_WEIGHTS]()
-        for x in s.e:
-            _put(o, g.edge_cotan_weights()[x])
-    elif name == "shape_length_scale":
-        g.require[Q.SHAPE_LENGTH_SCALE]()
-        _put(o, g.shape_length_scale())
-    elif name == "mesh_length_scale":
-        g.require[Q.MESH_LENGTH_SCALE]()
-        _put(o, g.mesh_length_scale())
-    elif name == "halfedge_vectors_in_face":
-        g.require[Q.HALFEDGE_VECTORS_IN_FACE]()
-        for x in s.h:
-            _put(o, g.halfedge_vectors_in_face()[x])
-    elif name == "transport_vectors_across_halfedge":
-        g.require[Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE]()
-        for x in s.h:
-            _put(o, g.transport_vectors_across_halfedge()[x])
-    elif name == "halfedge_vectors_in_vertex":
-        g.require[Q.HALFEDGE_VECTORS_IN_VERTEX]()
-        for x in s.h:
-            _put(o, g.halfedge_vectors_in_vertex()[x])
-    elif name == "transport_vectors_along_halfedge":
-        g.require[Q.TRANSPORT_VECTORS_ALONG_HALFEDGE]()
-        for x in s.h:
-            _put(o, g.transport_vectors_along_halfedge()[x])
-    else:
-        raise Error(String("not an intrinsic quantity: ", name))
+    match name:
+        case "vertex_indices":
+            g.require[Q.VERTEX_INDICES]()
+            for x in s.v:
+                _put(o, g.vertex_indices()[x])
+        case "interior_vertex_indices":
+            g.require[Q.INTERIOR_VERTEX_INDICES]()
+            for x in s.v:
+                _put(o, g.interior_vertex_indices()[x])
+        case "edge_indices":
+            g.require[Q.EDGE_INDICES]()
+            for x in s.e:
+                _put(o, g.edge_indices()[x])
+        case "halfedge_indices":
+            g.require[Q.HALFEDGE_INDICES]()
+            for x in s.h:
+                _put(o, g.halfedge_indices()[x])
+        case "corner_indices":
+            g.require[Q.CORNER_INDICES]()
+            for x in s.c:
+                _put(o, g.corner_indices()[x])
+        case "face_indices":
+            g.require[Q.FACE_INDICES]()
+            for x in s.f:
+                _put(o, g.face_indices()[x])
+        case "boundary_loop_indices":
+            g.require[Q.BOUNDARY_LOOP_INDICES]()
+            for x in s.b:
+                _put(o, g.boundary_loop_indices()[x])
+        case "edge_lengths":
+            g.require[Q.EDGE_LENGTHS]()
+            for x in s.e:
+                _put(o, g.edge_lengths()[x])
+        case "face_areas":
+            g.require[Q.FACE_AREAS]()
+            for x in s.f:
+                _put(o, g.face_areas()[x])
+        case "vertex_dual_areas":
+            g.require[Q.VERTEX_DUAL_AREAS]()
+            for x in s.v:
+                _put(o, g.vertex_dual_areas()[x])
+        case "corner_angles":
+            g.require[Q.CORNER_ANGLES]()
+            for x in s.c:
+                _put(o, g.corner_angles()[x])
+        case "vertex_angle_sums":
+            g.require[Q.VERTEX_ANGLE_SUMS]()
+            for x in s.v:
+                _put(o, g.vertex_angle_sums()[x])
+        case "corner_scaled_angles":
+            g.require[Q.CORNER_SCALED_ANGLES]()
+            for x in s.c:
+                _put(o, g.corner_scaled_angles()[x])
+        case "vertex_gaussian_curvatures":
+            g.require[Q.VERTEX_GAUSSIAN_CURVATURES]()
+            for x in s.v:
+                _put(o, g.vertex_gaussian_curvatures()[x])
+        case "face_gaussian_curvatures":
+            g.require[Q.FACE_GAUSSIAN_CURVATURES]()
+            for x in s.f:
+                _put(o, g.face_gaussian_curvatures()[x])
+        case "halfedge_cotan_weights":
+            g.require[Q.HALFEDGE_COTAN_WEIGHTS]()
+            for x in s.h:
+                _put(o, g.halfedge_cotan_weights()[x])
+        case "edge_cotan_weights":
+            g.require[Q.EDGE_COTAN_WEIGHTS]()
+            for x in s.e:
+                _put(o, g.edge_cotan_weights()[x])
+        case "shape_length_scale":
+            g.require[Q.SHAPE_LENGTH_SCALE]()
+            _put(o, g.shape_length_scale())
+        case "mesh_length_scale":
+            g.require[Q.MESH_LENGTH_SCALE]()
+            _put(o, g.mesh_length_scale())
+        case "halfedge_vectors_in_face":
+            g.require[Q.HALFEDGE_VECTORS_IN_FACE]()
+            for x in s.h:
+                _put(o, g.halfedge_vectors_in_face()[x])
+        case "transport_vectors_across_halfedge":
+            g.require[Q.TRANSPORT_VECTORS_ACROSS_HALFEDGE]()
+            for x in s.h:
+                _put(o, g.transport_vectors_across_halfedge()[x])
+        case "halfedge_vectors_in_vertex":
+            g.require[Q.HALFEDGE_VECTORS_IN_VERTEX]()
+            for x in s.h:
+                _put(o, g.halfedge_vectors_in_vertex()[x])
+        case "transport_vectors_along_halfedge":
+            g.require[Q.TRANSPORT_VECTORS_ALONG_HALFEDGE]()
+            for x in s.h:
+                _put(o, g.transport_vectors_along_halfedge()[x])
+        case _:
+            raise Error(t"not an intrinsic quantity: {name}")
     return o^
 
 
@@ -448,68 +453,69 @@ def _embedded(
     it on the sampled elements."""
     comptime Q = Quantity
     var o = List[Float64]()
-    if name == "edge_dihedral_angles":
-        g.require[Q.EDGE_DIHEDRAL_ANGLES]()
-        for x in s.e:
-            _put(o, g.edge_dihedral_angles()[x])
-    elif name == "vertex_mean_curvatures":
-        g.require[Q.VERTEX_MEAN_CURVATURES]()
-        for x in s.v:
-            _put(o, g.vertex_mean_curvatures()[x])
-    elif name == "vertex_min_principal_curvatures":
-        g.require[Q.VERTEX_MIN_PRINCIPAL_CURVATURES]()
-        for x in s.v:
-            _put(o, g.vertex_min_principal_curvatures()[x])
-    elif name == "vertex_max_principal_curvatures":
-        g.require[Q.VERTEX_MAX_PRINCIPAL_CURVATURES]()
-        for x in s.v:
-            _put(o, g.vertex_max_principal_curvatures()[x])
-    elif name == "vertex_principal_curvature_directions":
-        g.require[Q.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS]()
-        for x in s.v:
-            _put(o, g.vertex_principal_curvature_directions()[x])
-    elif name == "face_principal_curvature_directions":
-        g.require[Q.FACE_PRINCIPAL_CURVATURE_DIRECTIONS]()
-        for x in s.f:
-            _put(o, g.face_principal_curvature_directions()[x])
-    elif name == "vertex_positions":
-        g.require[Q.VERTEX_POSITIONS]()
-        for x in s.v:
-            _put(o, g.vertex_positions()[x])
-    elif name == "face_centroids":
-        g.require[Q.FACE_CENTROIDS]()
-        for x in s.f:
-            _put(o, g.face_centroids()[x])
-    elif name == "face_normals":
-        g.require[Q.FACE_NORMALS]()
-        for x in s.f:
-            _put(o, g.face_normals()[x])
-    elif name == "vertex_normals":
-        g.require[Q.VERTEX_NORMALS]()
-        for x in s.v:
-            _put(o, g.vertex_normals()[x])
-    elif name == "face_tangent_basis":
-        g.require[Q.FACE_TANGENT_BASIS]()
-        for x in s.f:
-            _put(o, g.face_tangent_basis()[x])
-    elif name == "vertex_tangent_basis":
-        g.require[Q.VERTEX_TANGENT_BASIS]()
-        for x in s.v:
-            _put(o, g.vertex_tangent_basis()[x])
-    elif name == "vertex_dual_mean_curvature_normals":
-        g.require[Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
-        for x in s.v:
-            _put(o, g.vertex_dual_mean_curvature_normals()[x])
-    elif name == "virtual_refinement_area_weights":
-        g.require[Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
-        for x in s.h:
-            _put(o, g.virtual_refinement_area_weights()[x])
-    elif name == "virtual_refinement_area_points":
-        g.require[Q.VIRTUAL_REFINEMENT_AREA_POINTS]()
-        for x in s.f:
-            _put(o, g.virtual_refinement_area_points()[x])
-    else:
-        return _intrinsic(g, name, s)
+    match name:
+        case "edge_dihedral_angles":
+            g.require[Q.EDGE_DIHEDRAL_ANGLES]()
+            for x in s.e:
+                _put(o, g.edge_dihedral_angles()[x])
+        case "vertex_mean_curvatures":
+            g.require[Q.VERTEX_MEAN_CURVATURES]()
+            for x in s.v:
+                _put(o, g.vertex_mean_curvatures()[x])
+        case "vertex_min_principal_curvatures":
+            g.require[Q.VERTEX_MIN_PRINCIPAL_CURVATURES]()
+            for x in s.v:
+                _put(o, g.vertex_min_principal_curvatures()[x])
+        case "vertex_max_principal_curvatures":
+            g.require[Q.VERTEX_MAX_PRINCIPAL_CURVATURES]()
+            for x in s.v:
+                _put(o, g.vertex_max_principal_curvatures()[x])
+        case "vertex_principal_curvature_directions":
+            g.require[Q.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS]()
+            for x in s.v:
+                _put(o, g.vertex_principal_curvature_directions()[x])
+        case "face_principal_curvature_directions":
+            g.require[Q.FACE_PRINCIPAL_CURVATURE_DIRECTIONS]()
+            for x in s.f:
+                _put(o, g.face_principal_curvature_directions()[x])
+        case "vertex_positions":
+            g.require[Q.VERTEX_POSITIONS]()
+            for x in s.v:
+                _put(o, g.vertex_positions()[x])
+        case "face_centroids":
+            g.require[Q.FACE_CENTROIDS]()
+            for x in s.f:
+                _put(o, g.face_centroids()[x])
+        case "face_normals":
+            g.require[Q.FACE_NORMALS]()
+            for x in s.f:
+                _put(o, g.face_normals()[x])
+        case "vertex_normals":
+            g.require[Q.VERTEX_NORMALS]()
+            for x in s.v:
+                _put(o, g.vertex_normals()[x])
+        case "face_tangent_basis":
+            g.require[Q.FACE_TANGENT_BASIS]()
+            for x in s.f:
+                _put(o, g.face_tangent_basis()[x])
+        case "vertex_tangent_basis":
+            g.require[Q.VERTEX_TANGENT_BASIS]()
+            for x in s.v:
+                _put(o, g.vertex_tangent_basis()[x])
+        case "vertex_dual_mean_curvature_normals":
+            g.require[Q.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
+            for x in s.v:
+                _put(o, g.vertex_dual_mean_curvature_normals()[x])
+        case "virtual_refinement_area_weights":
+            g.require[Q.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
+            for x in s.h:
+                _put(o, g.virtual_refinement_area_weights()[x])
+        case "virtual_refinement_area_points":
+            g.require[Q.VIRTUAL_REFINEMENT_AREA_POINTS]()
+            for x in s.f:
+                _put(o, g.virtual_refinement_area_points()[x])
+        case _:
+            return _intrinsic(g, name, s)
     return o^
 
 
@@ -518,51 +524,51 @@ def _operator(mut g: Some[IntrinsicGeometry], name: String) raises -> CSRMatrix:
     comptime Q = Quantity
     if name == "cotan_laplacian":
         g.require[Q.COTAN_LAPLACIAN]()
-        return CSRMatrix(copy=g.cotan_laplacian())
+        return g.cotan_laplacian().copy()
     if name == "vertex_lumped_mass_matrix":
         g.require[Q.VERTEX_LUMPED_MASS_MATRIX]()
-        return CSRMatrix(copy=g.vertex_lumped_mass_matrix())
+        return g.vertex_lumped_mass_matrix().copy()
     if name == "vertex_galerkin_mass_matrix":
         g.require[Q.VERTEX_GALERKIN_MASS_MATRIX]()
-        return CSRMatrix(copy=g.vertex_galerkin_mass_matrix())
+        return g.vertex_galerkin_mass_matrix().copy()
     if name == "face_galerkin_mass_matrix":
         g.require[Q.FACE_GALERKIN_MASS_MATRIX]()
-        return CSRMatrix(copy=g.face_galerkin_mass_matrix())
+        return g.face_galerkin_mass_matrix().copy()
     if name == "vertex_connection_laplacian":
         g.require[Q.VERTEX_CONNECTION_LAPLACIAN]()
-        return CSRMatrix(copy=g.vertex_connection_laplacian())
+        return g.vertex_connection_laplacian().copy()
     if name == "face_connection_laplacian":
         g.require[Q.FACE_CONNECTION_LAPLACIAN]()
-        return CSRMatrix(copy=g.face_connection_laplacian())
+        return g.face_connection_laplacian().copy()
     if name == "crouzeix_raviart_laplacian":
         g.require[Q.CROUZEIX_RAVIART_LAPLACIAN]()
-        return CSRMatrix(copy=g.crouzeix_raviart_laplacian())
+        return g.crouzeix_raviart_laplacian().copy()
     if name == "crouzeix_raviart_mass_matrix":
         g.require[Q.CROUZEIX_RAVIART_MASS_MATRIX]()
-        return CSRMatrix(copy=g.crouzeix_raviart_mass_matrix())
+        return g.crouzeix_raviart_mass_matrix().copy()
     if name == "crouzeix_raviart_connection_laplacian":
         g.require[Q.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN]()
-        return CSRMatrix(copy=g.crouzeix_raviart_connection_laplacian())
+        return g.crouzeix_raviart_connection_laplacian().copy()
     if name.startswith("hodge") or name == "d0" or name == "d1":
         g.require[Q.DEC_OPERATORS]()
         ref d = g.dec_operators()
         if name == "hodge0":
-            return CSRMatrix(copy=d.hodge0)
+            return d.hodge0.copy()
         if name == "hodge0_inverse":
-            return CSRMatrix(copy=d.hodge0_inverse)
+            return d.hodge0_inverse.copy()
         if name == "hodge1":
-            return CSRMatrix(copy=d.hodge1)
+            return d.hodge1.copy()
         if name == "hodge1_inverse":
-            return CSRMatrix(copy=d.hodge1_inverse)
+            return d.hodge1_inverse.copy()
         if name == "hodge2":
-            return CSRMatrix(copy=d.hodge2)
+            return d.hodge2.copy()
         if name == "hodge2_inverse":
-            return CSRMatrix(copy=d.hodge2_inverse)
+            return d.hodge2_inverse.copy()
         if name == "d0":
-            return CSRMatrix(copy=d.d0)
+            return d.d0.copy()
         if name == "d1":
-            return CSRMatrix(copy=d.d1)
-    raise Error(String("not an operator: ", name))
+            return d.d1.copy()
+    raise Error(t"not an operator: {name}")
 
 
 def _embedded_operator(
@@ -573,25 +579,25 @@ def _embedded_operator(
     comptime Q = Quantity
     if name == "simple_polygon_laplacian":
         g.require[Q.SIMPLE_POLYGON_LAPLACIAN]()
-        return CSRMatrix(copy=g.simple_polygon_laplacian())
+        return g.simple_polygon_laplacian().copy()
     if name == "simple_polygon_vertex_galerkin_mass_matrix":
         g.require[Q.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
-        return CSRMatrix(copy=g.simple_polygon_vertex_galerkin_mass_matrix())
+        return g.simple_polygon_vertex_galerkin_mass_matrix().copy()
     if name == "simple_polygon_vertex_lumped_mass_matrix":
         g.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
-        return CSRMatrix(copy=g.simple_polygon_vertex_lumped_mass_matrix())
+        return g.simple_polygon_vertex_lumped_mass_matrix().copy()
     if name == "simple_polygon_prolongation_matrix":
         g.require[Q.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
-        return CSRMatrix(copy=g.simple_polygon_prolongation_matrix())
+        return g.simple_polygon_prolongation_matrix().copy()
     if name == "simple_polygon_gradient_matrix":
         g.require[Q.SIMPLE_POLYGON_GRADIENT_MATRIX]()
-        return CSRMatrix(copy=g.simple_polygon_gradient_matrix())
+        return g.simple_polygon_gradient_matrix().copy()
     if name == "simple_polygon_divergence_matrix":
         g.require[Q.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
-        return CSRMatrix(copy=g.simple_polygon_divergence_matrix())
+        return g.simple_polygon_divergence_matrix().copy()
     if name == "simple_polygon_vertex_connection_laplacian":
         g.require[Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
-        return CSRMatrix(copy=g.simple_polygon_vertex_connection_laplacian())
+        return g.simple_polygon_vertex_connection_laplacian().copy()
     return _operator(g, name)
 
 
@@ -615,7 +621,7 @@ def _compare_matrix(
             got.append(a.data[p])
             k += 1
     assert_equal(k, len(rec.rows), what)
-    var want = List[Float64](copy=rec.values)
+    var want = rec.values.copy()
     if rec.name.endswith("_inverse"):
         # An inverse star is one over the star's entry in both codes, and
         # a cotan weight that is zero in exact arithmetic (a right angle)
@@ -630,10 +636,10 @@ def _compare_matrix(
 def test_complex_record() raises:
     """A `c` record expands to the real form's 2x2 blocks."""
     var line = String("c vpg.x 1 2 2 2 0 1 ")
-    line += String(Int(bitcast[DType.int64](Float64(3))), " ")
-    line += String(Int(bitcast[DType.int64](Float64(4))), " 1 0 ")
-    line += String(Int(bitcast[DType.int64](Float64(5))), " ")
-    line += String(Int(bitcast[DType.int64](Float64(-6))))
+    line += String(Int(bitcast[.int64](Float64(3))), " ")
+    line += String(Int(bitcast[.int64](Float64(4))), " 1 0 ")
+    line += String(Int(bitcast[.int64](Float64(5))), " ")
+    line += String(Int(bitcast[.int64](Float64(-6))))
     var rec = _complex_record(line.split(" "))
     assert_equal(rec.nrows, 4)
     assert_equal(rec.block, 2)
@@ -739,7 +745,7 @@ struct Worst(Movable):
 def _compare(
     mut worst: Worst, case_name: String, rec: Record, got: List[Float64]
 ) raises:
-    assert_equal(len(got), len(rec.values), String(case_name, " ", rec.name))
+    assert_equal(len(got), len(rec.values), String(t"{case_name} {rec.name}"))
     var w = 0.0
     var at = 0
     for i in range(len(got)):
@@ -751,20 +757,8 @@ def _compare(
     worst.note(rec.name, w, String(case_name, "[", at, "]"))
     if w > _tolerance(bare):
         raise Error(
-            String(
-                case_name,
-                " ",
-                rec.name,
-                "[",
-                at,
-                "]: ",
-                got[at],
-                " vs geometry-central's ",
-                rec.values[at],
-                " (",
-                w,
-                " roundoffs)",
-            )
+            t"{case_name} {rec.name}[{at}]: {got[at]} vs geometry-central's"
+            t" {rec.values[at]} ({w} roundoffs)"
         )
 
 
@@ -802,10 +796,12 @@ def test_quantities_match_geometry_central() raises:
                 if not elg:
                     geom.require[Quantity.EDGE_LENGTHS]()
                     elg = EdgeLengthGeometry(
-                        ManifoldSurfaceMesh(copy=geom.mesh()),
-                        EdgeData[Float64](copy=geom.edge_lengths()),
+                        geom.mesh().copy(),
+                        geom.edge_lengths().copy(),
                     )
-                _compare(worst, c.name, rec, _intrinsic(elg.value(), name, s))
+                guard case .some(ref intrinsic) = elg else:
+                    raise Error("the edge length geometry was just built")
+                _compare(worst, c.name, rec, _intrinsic(intrinsic, name, s))
             n += 1
         for rec in c.matrices:
             var parts = rec.name.split(".")
@@ -815,9 +811,9 @@ def test_quantities_match_geometry_central() raises:
                     worst, c.name, rec, _embedded_operator(geom, name)
                 )
             else:
-                _compare_matrix(
-                    worst, c.name, rec, _operator(elg.value(), name)
-                )
+                guard case .some(ref intrinsic) = elg else:
+                    raise Error(t"{c.name}: no intrinsic records before {name}")
+                _compare_matrix(worst, c.name, rec, _operator(intrinsic, name))
             n += 1
     assert_true(n > 370)
     print("    worst difference in roundoffs, per quantity:")
@@ -867,24 +863,25 @@ def _dec_cases() raises -> List[DecCase]:
         while lines[i] != "end":
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "edges":
-                for k in range(2 * atol(x[1])):
-                    c.edges.append(atol(x[2 + k]))
-            elif x[0] == "faces":
-                for k in range(4 * atol(x[1])):
-                    c.faces.append(atol(x[2 + k]))
-            elif x[0].startswith("star"):
-                var vals = List[Float64]()
-                for k in range(atol(x[1])):
-                    vals.append(_bits(x[2 + k]))
-                c.stars.append(vals^)
-            else:
-                var m = Dict[Int, Float64]()
-                for k in range(atol(x[1])):
-                    m[_key(atol(x[2 + 3 * k]), atol(x[3 + 3 * k]))] = _bits(
-                        x[4 + 3 * k]
-                    )
-                c.matrices[String(x[0])] = m^
+            match x[0]:
+                case "edges":
+                    for k in range(2 * atol(x[1])):
+                        c.edges.append(atol(x[2 + k]))
+                case "faces":
+                    for k in range(4 * atol(x[1])):
+                        c.faces.append(atol(x[2 + k]))
+                case _ if x[0].startswith("star"):
+                    var vals = List[Float64]()
+                    for k in range(atol(x[1])):
+                        vals.append(_bits(x[2 + k]))
+                    c.stars.append(vals^)
+                case _:
+                    var m = Dict[Int, Float64]()
+                    for k in range(atol(x[1])):
+                        m[_key(atol(x[2 + 3 * k]), atol(x[3 + 3 * k]))] = _bits(
+                            x[4 + 3 * k]
+                        )
+                    c.matrices[String(x[0])] = m^
         i += 1
         out.append(c^)
     return out^
@@ -916,7 +913,7 @@ def test_dec_operators_match_mojodec() raises:
         var c = Case("")
         for x in meshes:
             if x.name == dc.name:
-                c = Case(copy=x)
+                c = x.copy()
         var geom = _geometry(c)
         geom.require[Quantity.DEC_OPERATORS]()
         geom.require[Quantity.COTAN_LAPLACIAN]()
@@ -982,7 +979,7 @@ def test_dec_operators_match_mojodec() raises:
             bary += x
         for x in dc.stars[0]:
             circ += x
-        assert_true(_near(bary, circ, 1e-12 * bary), String(bary, " ", circ))
+        assert_true(_near(bary, circ, 1e-12 * bary), String(t"{bary} {circ}"))
         # the Laplacian, entry for entry
         assert_equal(len(lap), len(dc.matrices["laplacian"]))
         for item in dc.matrices["laplacian"].items():
@@ -1009,7 +1006,7 @@ def test_polygon_meshes() raises:
     var c = Case("")
     for x in _cases():
         if x.name == "wavy_quads":
-            c = Case(copy=x)
+            c = x.copy()
     var geom = _geometry(c)
     geom.require[Quantity.FACE_NORMALS]()
     geom.require[Quantity.VERTEX_NORMALS]()
@@ -1019,7 +1016,7 @@ def test_polygon_meshes() raises:
         geom.require[Quantity.FACE_GAUSSIAN_CURVATURES]()
     with assert_raises(contains="triangular"):
         geom.require[Quantity.FACE_TANGENT_BASIS]()
-    var lengths = EdgeLengthGeometry(ManifoldSurfaceMesh(copy=geom.mesh()))
+    var lengths = EdgeLengthGeometry(geom.mesh().copy())
     with assert_raises(contains="triangular"):
         lengths.require[Quantity.FACE_AREAS]()
 
@@ -1051,15 +1048,15 @@ def test_purge() raises:
 def test_copy() raises:
     """CopyTest: copies of both geometries compute on their own."""
     var geom = _bob()
-    var copy1 = VertexPositionGeometry(copy=geom)
+    var copy1 = geom.copy()
     copy1.require[Quantity.FACE_AREAS]()
     assert_false(geom.is_computed[Quantity.FACE_AREAS]())
     copy1.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=geom.mesh()),
-        EdgeData[Float64](copy=copy1.edge_lengths()),
+        geom.mesh().copy(),
+        copy1.edge_lengths().copy(),
     )
-    var copy2 = EdgeLengthGeometry(copy=lengths)
+    var copy2 = lengths.copy()
     copy2.require[Quantity.FACE_AREAS]()
     for f in geom.mesh().faces():
         var a = copy1.face_areas()[f]
@@ -1131,8 +1128,8 @@ def test_overrides() raises:
     var geom = _bob()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=geom.mesh()),
-        EdgeData[Float64](copy=geom.edge_lengths()),
+        geom.mesh().copy(),
+        geom.edge_lengths().copy(),
     )
     comptime Q = Quantity
     geom.require[Q.FACE_AREAS]()
@@ -1194,8 +1191,8 @@ def test_immediates() raises:
     geom.require[Q.FACE_AREAS]()
     geom.require[Q.VERTEX_DUAL_AREAS]()
     var lengths = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=geom.mesh()),
-        EdgeData[Float64](copy=geom.edge_lengths()),
+        geom.mesh().copy(),
+        geom.edge_lengths().copy(),
     )
     lengths.require[Q.FACE_AREAS]()
     lengths.require[Q.VERTEX_DUAL_AREAS]()
@@ -1321,8 +1318,8 @@ def test_gauss_bonnet() raises:
         for f in geom.mesh().faces():
             k_f += geom.face_gaussian_curvatures()[f]
         var want = 2.0 * PI * Float64(geom.mesh().euler_characteristic())
-        assert_true(_near(k_v, want, 1e-6), String(path, ": ", k_v))
-        assert_true(_near(k_f, want, 1e-2), String(path, ": ", k_f))
+        assert_true(_near(k_v, want, 1e-6), String(t"{path}: {k_v}"))
+        assert_true(_near(k_f, want, 1e-2), String(t"{path}: {k_f}"))
 
 
 def _entry_sum(a: CSRMatrix) -> Float64:
@@ -1379,8 +1376,8 @@ def test_operator_shapes() raises:
         var geom = read_manifold_surface_mesh(path)
         geom.require[Quantity.EDGE_LENGTHS]()
         var lengths = EdgeLengthGeometry(
-            ManifoldSurfaceMesh(copy=geom.mesh()),
-            EdgeData[Float64](copy=geom.edge_lengths()),
+            geom.mesh().copy(),
+            geom.edge_lengths().copy(),
         )
         _check_operator_shapes(geom)
         _check_operator_shapes(lengths)
@@ -1449,6 +1446,8 @@ def test_heat_step_with_molina() raises:
     var a = m + l * (h * h)
     var n = l.nrows
     var u0 = real_vector(n)
+    # SAFETY: every vector here has `n` entries, one per vertex, and there is a
+    # vertex.
     u0.unsafe_set(0, 1.0)
     var b = m @ u0
     var u = SparseCholesky(a).solve(b)
@@ -1474,8 +1473,8 @@ def test_dec_operators() raises:
         var geom = read_manifold_surface_mesh(path)
         geom.require[Quantity.EDGE_LENGTHS]()
         var lengths = EdgeLengthGeometry(
-            ManifoldSurfaceMesh(copy=geom.mesh()),
-            EdgeData[Float64](copy=geom.edge_lengths()),
+            geom.mesh().copy(),
+            geom.edge_lengths().copy(),
         )
         _check_dec_operators(geom)
         _check_dec_operators(lengths)
@@ -1510,9 +1509,9 @@ def _check_dec_operators(mut g: Some[IntrinsicGeometry]) raises:
     assert_true(total < 1e-6)
     assert_equal((d.d1 @ d.d0).max_abs(), 0.0)
     for pair in [
-        (CSRMatrix(copy=d.hodge0), CSRMatrix(copy=d.hodge0_inverse)),
-        (CSRMatrix(copy=d.hodge1), CSRMatrix(copy=d.hodge1_inverse)),
-        (CSRMatrix(copy=d.hodge2), CSRMatrix(copy=d.hodge2_inverse)),
+        (d.hodge0.copy(), d.hodge0_inverse.copy()),
+        (d.hodge1.copy(), d.hodge1_inverse.copy()),
+        (d.hodge2.copy(), d.hodge2_inverse.copy()),
     ]:
         var one = pair[0] @ pair[1]
         for x in one.data:
@@ -1584,7 +1583,7 @@ def _check_complex_form(a: CSRMatrix, what: String) raises:
             assert_equal(_coeff(a, r, c + 1), -y, what)
     assert_equal(a.nnz() % 4, 0, what)
     var asym = (a - a.transpose()).max_abs()
-    assert_true(asym <= 1e-14 * scale, String(what, " asymmetry ", asym))
+    assert_true(asym <= 1e-14 * scale, String(t"{what} asymmetry {asym}"))
 
 
 def test_connection_laplacians_hermitian() raises:
@@ -1631,6 +1630,7 @@ def test_connection_laplacians_hermitian() raises:
     var r = a @ x
     var worst = 0.0
     for i in range(len(r)):
+        # SAFETY: `r` and `b` are products with matrices of as many rows.
         worst = max(worst, abs(r.unsafe_get(i) - b.unsafe_get(i)))
     assert_true(worst < 1e-15, String(worst))
     var z = real_to_complex(x)
@@ -1695,7 +1695,7 @@ def test_connection_laplacians_flat() raises:
         geom.face_connection_laplacian() @ complex_to_real(zf)
     )
     for i in range(len(lf)):
-        assert_true(lf[i].norm() < 1e-12, String("face ", i))
+        assert_true(lf[i].norm() < 1e-12, String(t"face {i}"))
 
     var n = Vector3(0.0, 0.0, 1.0)
     var ze = List[Vector2](length=mesh.n_edges(), fill=Vector2(0.0, 0.0))
@@ -1710,7 +1710,7 @@ def test_connection_laplacians_flat() raises:
         geom.crouzeix_raviart_connection_laplacian() @ complex_to_real(ze)
     )
     for i in range(len(le)):
-        assert_true(le[i].norm() < 1e-12, String("edge ", i, " ", le[i].norm()))
+        assert_true(le[i].norm() < 1e-12, String(t"edge {i} {le[i].norm()}"))
 
 
 # ===----------------------------------------------------------------------=== #
@@ -1792,8 +1792,8 @@ def test_polygon_operators_on_triangles() raises:
         pairs.append(
             (
                 "laplacian",
-                CSRMatrix(copy=geom.simple_polygon_laplacian()),
-                CSRMatrix(copy=geom.cotan_laplacian()),
+                geom.simple_polygon_laplacian().copy(),
+                geom.cotan_laplacian().copy(),
             )
         )
         pairs.append(
@@ -1802,19 +1802,19 @@ def test_polygon_operators_on_triangles() raises:
                 CSRMatrix(
                     copy=geom.simple_polygon_vertex_galerkin_mass_matrix()
                 ),
-                CSRMatrix(copy=geom.vertex_galerkin_mass_matrix()),
+                geom.vertex_galerkin_mass_matrix().copy(),
             )
         )
         pairs.append(
             (
                 "lumped",
-                CSRMatrix(copy=geom.simple_polygon_vertex_lumped_mass_matrix()),
-                CSRMatrix(copy=geom.vertex_lumped_mass_matrix()),
+                geom.simple_polygon_vertex_lumped_mass_matrix().copy(),
+                geom.vertex_lumped_mass_matrix().copy(),
             )
         )
         for ref t in pairs:
             var rel = _frobenius(t[1] - t[2]) / _frobenius(t[2])
-            assert_true(rel < 1e-13, String(path, " ", t[0], " ", rel))
+            assert_true(rel < 1e-13, String(t"{path} {t[0]} {rel}"))
             assert_equal(t[1].nnz(), t[2].nnz(), t[0])
 
 
@@ -1847,9 +1847,9 @@ def test_virtual_vertex_of_a_triangle() raises:
                 - geom.face_centroids()[f]
             ).norm()
             worst_point = max(worst_point, d)
-        assert_true(worst < weight_tol[k], String(paths[k], " ", worst))
+        assert_true(worst < weight_tol[k], String(t"{paths[k]} {worst}"))
         assert_true(
-            worst_point < point_tol[k], String(paths[k], " ", worst_point)
+            worst_point < point_tol[k], String(t"{paths[k]} {worst_point}")
         )
 
 
@@ -1875,6 +1875,8 @@ def test_polygon_operators_flat() raises:
     var ones = real_vector(nv)
     for v in mesh.vertices():
         var i = geom.vertex_indices()[v]
+        # SAFETY: the vectors, and their products with the `nv x nv` Laplacian,
+        # have an entry per vertex, and `i` is a vertex's dense index.
         xs.unsafe_set(i, geom.vertex_positions()[v].x)
         ys.unsafe_set(i, geom.vertex_positions()[v].y)
         ones.unsafe_set(i, 1.0)
@@ -1900,6 +1902,8 @@ def test_polygon_operators_flat() raises:
         for j in range(3):
             var want_x = 1.0 if j == 0 else 0.0
             var want_y = 1.0 if j == 1 else 0.0
+            # SAFETY: `gx` and `gy` have an entry per row of `g`, whose rows
+            # come in threes.
             assert_true(abs(gx.unsafe_get(3 * t + j) - want_x) < 1e-12)
             assert_true(abs(gy.unsafe_get(3 * t + j) - want_y) < 1e-12)
 
@@ -1914,7 +1918,7 @@ def test_polygon_operators_flat() raises:
         geom.simple_polygon_vertex_connection_laplacian() @ complex_to_real(z)
     )
     for i in range(nv):
-        assert_true(lz[i].norm() < 1e-12, String("vertex ", i, " ", lz[i]))
+        assert_true(lz[i].norm() < 1e-12, String(t"vertex {i} {lz[i]}"))
 
 
 def test_vertex_tangent_spaces_on_polygons() raises:
@@ -1997,7 +2001,7 @@ def test_polygon_divergence_and_shapes() raises:
                 var m = sqrt(x * x + y * y)
                 assert_true(
                     abs(m - abs(lap.data[q])) <= 1e-14 * lap.max_abs(),
-                    String(i, " ", j),
+                    String(t"{i} {j}"),
                 )
 
 
@@ -2152,8 +2156,8 @@ def test_edge_length_geometry_follows_its_mesh() raises:
     var geom = _bob()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=geom.mesh()),
-        EdgeData[Float64](copy=geom.edge_lengths()),
+        geom.mesh().copy(),
+        geom.edge_lengths().copy(),
     )
     lengths.require[Quantity.FACE_AREAS]()
     var total = 0.0
@@ -2197,7 +2201,7 @@ def test_edge_length_geometry_follows_its_mesh() raises:
     var after = 0.0
     for f in lengths.mesh().faces():
         after += lengths.face_areas()[f]
-    assert_true(_near(after, total, 1e-9), String(after, " ", total))
+    assert_true(_near(after, total, 1e-9), String(t"{after} {total}"))
 
 
 def test_construction_errors() raises:
@@ -2206,13 +2210,11 @@ def test_construction_errors() raises:
     var other = ManifoldSurfaceMesh([[0, 1, 2]])
     with assert_raises(contains="not the mesh"):
         _ = VertexPositionGeometry(
-            ManifoldSurfaceMesh(copy=a.mesh()),
+            a.mesh().copy(),
             VertexData[Vector3](other, Vector3.zero()),
         )
     with assert_raises(contains="not the mesh"):
-        _ = EdgeLengthGeometry(
-            ManifoldSurfaceMesh(copy=a.mesh()), EdgeData[Float64](other, 1.0)
-        )
+        _ = EdgeLengthGeometry(a.mesh().copy(), EdgeData[Float64](other, 1.0))
 
 
 def test_into_mesh() raises:
@@ -2237,8 +2239,8 @@ def test_generic_over_geometries() raises:
     var geom = _bob()
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=geom.mesh()),
-        EdgeData[Float64](copy=geom.edge_lengths()),
+        geom.mesh().copy(),
+        geom.edge_lengths().copy(),
     )
     assert_true(_near(_total_dual_area(geom), _total_dual_area(lengths), 1e-9))
 
@@ -2276,16 +2278,19 @@ def _mutated_wavy_grid(n: Int) raises -> VertexPositionGeometry:
         var e = geom.mesh().edge(k)
         if geom.mesh().is_dead(e):
             continue
-        if k % 3 == 0:
-            var h = geom.mesh().halfedge(e)
-            var a = geom.vertex_positions()[geom.mesh().tail_vertex(h)]
-            var b = geom.vertex_positions()[geom.mesh().tip_vertex(h)]
-            var he = geom.mesh_mut().split_edge_triangular(e)
-            geom.vertex_positions_mut()[geom.mesh().vertex(he)] = 0.5 * (a + b)
-        elif k % 3 == 1:
-            _ = geom.mesh_mut().flip(e)
-        else:
-            _ = geom.mesh_mut().collapse_edge_triangular(e)
+        match k % 3:
+            case 0:
+                var h = geom.mesh().halfedge(e)
+                var a = geom.vertex_positions()[geom.mesh().tail_vertex(h)]
+                var b = geom.vertex_positions()[geom.mesh().tip_vertex(h)]
+                var he = geom.mesh_mut().split_edge_triangular(e)
+                geom.vertex_positions_mut()[geom.mesh().vertex(he)] = 0.5 * (
+                    a + b
+                )
+            case 1:
+                _ = geom.mesh_mut().flip(e)
+            case _:
+                _ = geom.mesh_mut().collapse_edge_triangular(e)
     geom.mesh().validate_connectivity()
     geom.refresh()
     return geom^
@@ -2294,10 +2299,8 @@ def _mutated_wavy_grid(n: Int) raises -> VertexPositionGeometry:
 def _same_bits(got: List[Float64], want: List[Float64], what: String) raises:
     assert_equal(len(got), len(want), what)
     for i in range(len(got)):
-        if bitcast[DType.uint64](got[i]) != bitcast[DType.uint64](want[i]):
-            raise Error(
-                String(what, ": entry ", i, ": ", got[i], " != ", want[i])
-            )
+        if bitcast[.uint64](got[i]) != bitcast[.uint64](want[i]):
+            raise Error(t"{what}: entry {i}: {got[i]} != {want[i]}")
 
 
 def _same_bits(got: List[Vector2], want: List[Vector2], what: String) raises:
@@ -2305,10 +2308,10 @@ def _same_bits(got: List[Vector2], want: List[Vector2], what: String) raises:
     for i in range(len(got)):
         var g = got[i]
         var w = want[i]
-        if bitcast[DType.uint64](g.x) != bitcast[DType.uint64](w.x) or bitcast[
+        if bitcast[.uint64](g.x) != bitcast[.uint64](w.x) or bitcast[
             DType.uint64
-        ](g.y) != bitcast[DType.uint64](w.y):
-            raise Error(String(what, ": entry ", i))
+        ](g.y) != bitcast[.uint64](w.y):
+            raise Error(t"{what}: entry {i}")
 
 
 def test_parallel_kernels_match_serial() raises:
@@ -2428,7 +2431,7 @@ def test_parallel_kernels_match_serial() raises:
     )
 
 
-@no_inline
+@inline(.never)
 def _cot_half(
     l_ij: Float64, l_jk: Float64, l_ki: Float64, area: Float64
 ) -> Float64:
@@ -2470,6 +2473,61 @@ def test_parallel_kernels_reject_polygons() raises:
     with assert_raises(contains="faces must be triangular"):
         _ = compute_halfedge_cotan_weights_from_positions(mesh, pos)
     with assert_raises(contains="faces must be triangular"):
+        _ = compute_edge_cotan_weights_from_positions(mesh, pos)
+
+
+def test_failed_require_is_not_counted() raises:
+    """A `require()` whose computation raises keeps no count, so a refresh
+    after the mesh is repaired does not compute the quantity again."""
+    var geom = make_manifold_surface_mesh_and_geometry(
+        [[0, 1, 2, 3]],
+        [
+            Vector3(0, 0, 0),
+            Vector3(1, 0, 0),
+            Vector3(1, 1, 0),
+            Vector3(0, 1, 0),
+        ],
+    )
+    with assert_raises(contains="triangular"):
+        geom.require[Quantity.HALFEDGE_COTAN_WEIGHTS]()
+    with assert_raises(contains="unrequired more often"):
+        geom.unrequire[Quantity.HALFEDGE_COTAN_WEIGHTS]()
+    geom.refresh()
+
+
+def test_immediates_check_container_sizes() raises:
+    """The `compute_*` functions raise for a container of another mesh (or
+    one not synced), instead of reading past its end."""
+    var geom = _mutated_wavy_grid(12)
+    var small = _mutated_wavy_grid(5)
+    ref mesh = geom.mesh()
+    ref pos = small.vertex_positions()
+    var lengths = compute_edge_lengths_from_positions(small.mesh(), pos)
+    var areas = compute_face_areas(small.mesh(), lengths)
+    var dual = compute_vertex_dual_areas(small.mesh(), areas)
+    var good = compute_edge_lengths_from_positions(
+        mesh, geom.vertex_positions()
+    )
+    comptime SIZE = "expected a container"
+    with assert_raises(contains=SIZE):
+        _ = compute_face_areas(mesh, lengths)
+    with assert_raises(contains=SIZE):
+        _ = compute_vertex_dual_areas(mesh, areas)
+    with assert_raises(contains=SIZE):
+        _ = compute_vertex_lumped_mass_matrix(mesh, dual)
+    with assert_raises(contains=SIZE):
+        _ = compute_halfedge_cotan_weights(mesh, good, areas)
+    with assert_raises(contains=SIZE):
+        _ = compute_edge_cotan_weights(mesh, good, areas)
+    with assert_raises(contains=SIZE):
+        _ = compute_halfedge_vectors_in_face(mesh, good, areas)
+    with assert_raises(contains=SIZE):
+        _ = compute_corner_angles(mesh, lengths)
+    with assert_raises(contains=SIZE):
+        _ = compute_face_areas_from_positions(mesh, pos)
+    with assert_raises(contains=SIZE):
+        _ = compute_halfedge_cotan_weights_from_positions(mesh, pos)
+    with assert_raises(contains=SIZE):
         _ = compute_edge_cotan_weights_from_positions(mesh, pos)
 
 

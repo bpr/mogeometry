@@ -16,14 +16,16 @@ from std.testing import (
     assert_true,
 )
 
+from mogeometry.utilities.scan import ByteReader
+
 from mogeometry import (
     PI,
     Quaternion,
     RandomGenerator,
-    discrete_cumulative,
     Vector2,
     Vector3,
     clamp,
+    discrete_cumulative,
     fmax,
     fmin,
     in_circle_test,
@@ -61,7 +63,7 @@ struct Case(Copyable, Movable):
 
 
 def _bits_to_float(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 def _cases(name: String) raises -> List[Case]:
@@ -83,7 +85,7 @@ def _cases(name: String) raises -> List[Case]:
                     inputs.append(_bits_to_float(words[i]))
             out.append(Case(String(name), inputs^, outputs^))
     if len(out) == 0:
-        raise Error("no reference cases named " + name)
+        raise Error(t"no reference cases named {name}")
     return out^
 
 
@@ -94,7 +96,7 @@ struct Inputs:
     var pos: Int
 
     def __init__(out self, values: List[Float64]):
-        self.values = List[Float64](copy=values)
+        self.values = values.copy()
         self.pos = 0
 
     def f(mut self) -> Float64:
@@ -166,7 +168,7 @@ def _compare(cases: List[Case], got: List[List[Float64]], ulps: Float64) raises:
             if isnan(want[i]) or isnan(got[k][i]):
                 assert_true(
                     isnan(want[i]) and isnan(got[k][i]),
-                    String(cases[k].name, " case ", k, " output ", i, ": NaN"),
+                    String(t"{cases[k].name} case {k} output {i}: NaN"),
                 )
                 continue
             if got[k][i] == want[i]:
@@ -183,7 +185,7 @@ def _compare(cases: List[Case], got: List[List[Float64]], ulps: Float64) raises:
         want,
         atol=ulps * EPS * max(1.0, abs(want)),
         rtol=0,
-        msg=String(cases[worst_k].name, " case ", worst_k, " output ", worst_i),
+        msg=String(t"{cases[worst_k].name} case {worst_k} output {worst_i}"),
     )
 
 
@@ -213,7 +215,7 @@ def test_vector3_matches_reference() raises:
         var q = u
         q /= 3.0
         w.v3(q)
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -231,7 +233,7 @@ def test_vector3_frames_match_reference() raises:
         w.f(u.angle_in_plane(v, n))
         w.v3(u.rotate_around(n, theta))
         w.v3(u.remove_component(n_hat))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -244,7 +246,7 @@ def test_tangent_basis_matches_reference() raises:
         var w = Outputs()
         w.v3(basis.basis_x)
         w.v3(basis.basis_y)
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -272,7 +274,7 @@ def test_vector2_matches_reference() raises:
         w.v2(u.rotate_ccw(theta))
         w.v2(Vector2.from_angle(theta))
         w.v2(u / 3.0)
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -287,7 +289,7 @@ def test_vector2_pow_matches_reference() raises:
         var w = Outputs()
         w.v2(z.pow(p))
         w.v2(z.pow(q))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     # exp(e) multiplies the error in e by |e| (up to ~9 here)
     _compare(cases, got, ulps=32)
 
@@ -298,7 +300,7 @@ def test_regularize_angle_matches_reference() raises:
     for c in cases:
         var w = Outputs()
         w.f(regularize_angle(c.inputs[0]))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -317,7 +319,7 @@ def test_triangles_match_reference() raises:
         w.b(triangle_is_valid(l_ab, l_bc, l_ca))
         w.b(triangle_is_valid(l_ab, l_bc, l_ca, 0.1))
         w.v2(layout_triangle_vertex(p_a, p_b, l_bc, l_ca))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -343,7 +345,7 @@ def test_segments_match_reference() raises:
         w.f(rr.t_ray1)
         w.f(rr.t_ray2)
         w.b(in_circle_test(a, b, d, p))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -363,7 +365,7 @@ def test_space_matches_reference() raises:
         w.f(point_line_segment_nearest_location(p, a, b))
         w.f(point_line_segment_distance(p, a, b))
         w.v3(tet_fourth_point(a, b, d, l_ad, l_bd, l_cd))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -413,7 +415,7 @@ def test_quaternion_matches_reference() raises:
                 w.f(m[i][j])
         for i in range(4):
             w.f(q[i])
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -429,7 +431,7 @@ def test_quaternion_slerp_matches_reference() raises:
         var t = r.f()
         var w = Outputs()
         w.q(q.slerp(p, t))
-        got.append(List[Float64](copy=w.values))
+        got.append(w.values.copy())
     _compare(cases, got, ulps=16)
 
 
@@ -513,7 +515,7 @@ def _assert_quaternion_near(
 ) raises:
     for i in range(4):
         assert_almost_equal(
-            got[i], want[i], atol=tol, rtol=0, msg=String(msg, " [", i, "]")
+            got[i], want[i], atol=tol, rtol=0, msg=String(t"{msg} [{i}]")
         )
 
 
@@ -883,11 +885,11 @@ def _tri_tri_outputs(c: Case) raises -> List[Float64]:
     if isnan(c.outputs[2]):
         assert_true(res.x_a == Vector3.zero() and res.x_b == Vector3.zero())
         for _ in range(6):
-            w.f(nan[DType.float64]())
+            w.f(nan[.float64]())
     else:
         w.v3(res.x_a)
         w.v3(res.x_b)
-    return List[Float64](copy=w.values)
+    return w.values.copy()
 
 
 def test_tri_tri_matches_reference() raises:
@@ -944,9 +946,7 @@ def _assert_segment(
     """The segment `got_a got_b` is `a b`, either way round."""
     var same = (got_a - a).norm() <= tol and (got_b - b).norm() <= tol
     var swapped = (got_a - b).norm() <= tol and (got_b - a).norm() <= tol
-    assert_true(
-        same or swapped, String(got_a, " ", got_b, " is not ", a, " ", b)
-    )
+    assert_true(same or swapped, String(t"{got_a} {got_b} is not {a} {b}"))
 
 
 def test_tri_tri_segments() raises:
@@ -1054,11 +1054,11 @@ def test_tri_tri_coplanar() raises:
     for k in range(len(cases)):
         ref q = cases[k]
         var r = tri_tri_intersection(p_a, p_b, p_c, q[0], q[1], q[2])
-        assert_true(r.coplanar, String("case ", k))
-        assert_equal(r.intersect, want[k], String("case ", k))
+        assert_true(r.coplanar, String(t"case {k}"))
+        assert_equal(r.intersect, want[k], String(t"case {k}"))
         var s = tri_tri_intersection(q[0], q[1], q[2], p_a, p_b, p_c)
-        assert_true(s.coplanar, String("swapped case ", k))
-        assert_equal(s.intersect, want[k], String("swapped case ", k))
+        assert_true(s.coplanar, String(t"swapped case {k}"))
+        assert_equal(s.intersect, want[k], String(t"swapped case {k}"))
     # within the tolerance of a plane: a small triangle tilted by 1e-15
     var r = tri_tri_intersection(
         p_a,
@@ -1208,14 +1208,14 @@ def _check_cycle(n: Int, tris: List[Int], label: String) raises:
     for entry in count.items():
         var a = entry.key // n
         var b = entry.key % n
-        assert_equal(entry.value, 1, String(label, ": edge ", a, " ", b))
+        assert_equal(entry.value, 1, String(t"{label}: edge {a} {b}"))
         if b != (a + 1) % n:
             # an interior edge: also there the other way round
             assert_true(
-                b * n + a in count, String(label, ": diagonal ", a, " ", b)
+                b * n + a in count, String(t"{label}: diagonal {a} {b}")
             )
     for a in range(n):
-        assert_true(a * n + (a + 1) % n in count, String(label, ": side ", a))
+        assert_true(a * n + (a + 1) % n in count, String(t"{label}: side {a}"))
 
 
 def _check_cover(
@@ -1236,7 +1236,7 @@ def _check_cover(
         var b = points[poly[tris[t + 1]]]
         var c = points[poly[tris[t + 2]]]
         var s = 0.5 * (b - a).cross(c - a).dot(unit)
-        assert_true(s > 0.0, String(label, ": triangle ", t // 3, " ", s))
+        assert_true(s > 0.0, String(t"{label}: triangle {t // 3} {s}"))
         total += s
     assert_almost_equal(total, area.norm(), atol=tol, rtol=0, msg=label)
 
@@ -1274,7 +1274,7 @@ def _rotated(poly: List[Int], start: Int) -> List[Int]:
 
 
 def _reversed(poly: List[Int]) -> List[Int]:
-    var out = List[Int](copy=poly)
+    var out = poly.copy()
     out.reverse()
     return out^
 
@@ -1458,7 +1458,7 @@ def test_triangulate_degenerate() raises:
     )
     assert_equal(triangulate_polygon(line, _identity(4)), fan)
     var bad = _planar(_l_shape())
-    bad[3].x = nan[DType.float64]()
+    bad[3].x = nan[.float64]()
     var fan6 = List[Int]()
     for i in range(2, 6):
         fan6.append(0)
@@ -1496,6 +1496,20 @@ def test_triangulate_degenerate() raises:
     var negative: List[Int] = [0, 1, 2, -1]
     with assert_raises(contains="out of range"):
         _ = triangulate_polygon(line, negative)
+
+
+def test_byte_reader_checks_offsets() raises:
+    """`is_text()` and `digits()` refuse offsets that are not a range of the
+    data."""
+    var r = ByteReader(List("12 34".as_bytes()), "test")
+    assert_true(r.is_text(0, 2, "12"))
+    assert_equal(r.digits(3, 5).value(), 34)
+    assert_false(r.is_text(-2, 0, "12"))
+    assert_false(r.is_text(4, 6, "4x"))
+    assert_false(r.is_text(3, 1, ""))
+    assert_false(Bool(r.digits(-3, 2)))
+    assert_false(Bool(r.digits(3, 9)))
+    assert_false(Bool(r.digits(4, 2)))
 
 
 def main() raises:

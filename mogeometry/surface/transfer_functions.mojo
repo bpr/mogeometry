@@ -40,6 +40,8 @@ var back = transfer.transfer_b_to_a(on_b, TransferMethod.POINTWISE)
 ```
 """
 
+from std.os import abort
+
 from molina import CSRMatrix, RealArray, SparseCholesky
 
 from mogeometry.surface.base_geometry_interface import Quantity
@@ -55,7 +57,7 @@ struct TransferMethod(Equatable, ImplicitlyCopyable, Writable):
     """Selects how a function is transferred between meshes."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime POINTWISE = TransferMethod(0)
@@ -306,7 +308,9 @@ struct AttributeTransfer(Movable):
             self._a_to_b = SparseCholesky(pbt @ (self.m_cs_galerkin @ self.p_b))
         var x = _to_vector(self.cs.mesh_a, values_on_a)
         var rhs = self.p_b.transpose() @ (self.m_cs_galerkin @ (self.p_a @ x))
-        var y = self._a_to_b.value().solve(rhs)
+        guard case .some(ref solver) = self._a_to_b else:
+            abort("AttributeTransfer: the solver was factored above")
+        var y = solver.solve(rhs)
         return _from_vector(self.cs.mesh_b, y)
 
     def transfer_b_to_a_l2(
@@ -328,7 +332,9 @@ struct AttributeTransfer(Movable):
             self._b_to_a = SparseCholesky(pat @ (self.m_cs_galerkin @ self.p_a))
         var x = _to_vector(self.cs.mesh_b, values_on_b)
         var rhs = self.p_a.transpose() @ (self.m_cs_galerkin @ (self.p_b @ x))
-        var y = self._b_to_a.value().solve(rhs)
+        guard case .some(ref solver) = self._b_to_a else:
+            abort("AttributeTransfer: the solver was factored above")
+        var y = solver.solve(rhs)
         return _from_vector(self.cs.mesh_a, y)
 
     def construct_a_to_b_matrices(self) raises -> TransferMatrices:

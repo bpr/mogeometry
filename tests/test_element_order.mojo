@@ -7,7 +7,6 @@
 # Cuthill-McKee keeps a grid's bandwidth within its level structure.
 # Timings are in benchmarks/bench_element_order.mojo.
 
-from std.math import sqrt
 from std.testing import (
     TestSuite,
     assert_almost_equal,
@@ -18,7 +17,6 @@ from std.testing import (
 
 from mogeometry import (
     ElementOrder,
-    ElementRenumbering,
     SimplePolygonMesh,
     Vector2,
     Vector3,
@@ -98,7 +96,7 @@ def _shuffle(soup: SimplePolygonMesh) -> SimplePolygonMesh:
         for v in soup.polygons[f]:
             face.append(pv[v])
         faces[pf[f]] = face^
-        params[pf[f]] = List[Vector2](copy=soup.param_coordinates[f])
+        params[pf[f]] = soup.param_coordinates[f].copy()
     return SimplePolygonMesh(faces^, positions^, params^)
 
 
@@ -141,7 +139,7 @@ def _check_reorder(
 ) raises -> SimplePolygonMesh:
     """Reorders a copy of the soup, checks it is the same mesh with its
     faces sorted by their lowest vertex, and returns it."""
-    var after = SimplePolygonMesh(copy=before)
+    var after = before.copy()
     var r = after.reorder(order)
     _assert_permutation(r.new_vertex)
     _assert_permutation(r.new_face)
@@ -179,7 +177,7 @@ def _check_reorder(
 
 def test_input_order_is_identity() raises:
     var soup = _grid(5, 7)
-    var after = SimplePolygonMesh(copy=soup)
+    var after = soup.copy()
     var r = after.reorder(ElementOrder.INPUT)
     for i in range(len(r.new_vertex)):
         assert_equal(r.new_vertex[i], i)
@@ -231,7 +229,7 @@ def test_orders_make_a_shuffled_grid_local() raises:
     for order in [ElementOrder.SPATIAL, ElementOrder.RCM]:
         var after = _check_reorder(soup, order)
         var span = _mean_log_span(after)
-        assert_true(span < 0.5 * shuffled_span, String(order, ": ", span))
+        assert_true(span < 0.5 * shuffled_span, String(t"{order}: {span}"))
     # Reverse Cuthill-McKee: edges join consecutive breadth-first levels,
     # so the bandwidth is below twice the widest level (here a column of
     # ROWS vertices, plus one for the diagonals)
@@ -276,14 +274,14 @@ def test_rcm_components_and_isolated_vertices() raises:
 
 def test_deterministic_and_degenerate_positions() raises:
     var soup = _shuffle(_grid(6, 6))
-    var a = SimplePolygonMesh(copy=soup)
-    var b = SimplePolygonMesh(copy=soup)
+    var a = soup.copy()
+    var b = soup.copy()
     _ = a.reorder(ElementOrder.SPATIAL)
     _ = b.reorder(ElementOrder.SPATIAL)
     assert_true(a.polygons == b.polygons)
     # All positions equal (no extent), and one not finite: still a
     # permutation
-    var flat = SimplePolygonMesh(copy=soup)
+    var flat = soup.copy()
     for ref p in flat.vertex_coordinates:
         p = Vector3(1, 1, 1)
     flat.vertex_coordinates[3] = Vector3(Float64.max * 2, 0, 0)
@@ -297,7 +295,7 @@ def test_deterministic_and_degenerate_positions() raises:
 def test_index_out_of_range_raises() raises:
     var soup = _grid(3, 3)
     soup.polygons[2][1] = 9
-    var before = SimplePolygonMesh(copy=soup)
+    var before = soup.copy()
     with assert_raises(contains="out of range"):
         _ = soup.reorder(ElementOrder.SPATIAL)
     assert_true(soup.polygons == before.polygons)

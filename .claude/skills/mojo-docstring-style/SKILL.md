@@ -99,8 +99,8 @@ warnings.
 ## Refreshing the guide
 
 `references/docstring-style-guide.md` is the upstream
-[`docstring-style-guide.md`](https://github.com/modular/modular/blob/main/Mojo/docs/contributing/stdlib/docstring-style-guide.md) at modular/modular `88c25bf02d9`
-(2026-12-16), unchanged. To update it, from the repository root:
+[`docstring-style-guide.md`](https://github.com/modular/modular/blob/main/Mojo/docs/contributing/stdlib/docstring-style-guide.md) at modular/modular `30aec897270`
+(2026-12-27), unchanged. To update it, from the repository root:
 
 ```sh
 git -C ~/src/mojo/repos/modular fetch origin main

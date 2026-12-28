@@ -5,7 +5,12 @@
 
 from std.math import inf, sqrt
 from std.memory import bitcast
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import (
+    TestSuite,
+    assert_equal,
+    assert_raises,
+    assert_true,
+)
 
 from mogeometry import (
     EdgeData,
@@ -36,7 +41,7 @@ comptime EPS = 2.220446049250313e-16
 
 def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -89,46 +94,47 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "path":
-                var hs = List[Int]()
-                for k in range(atol(x[3])):
-                    hs.append(atol(x[4 + k]))
-                c.paths.append(Path(atol(x[1]), atol(x[2]), hs^))
-            elif x[0] == "ball":
-                var vs = List[Int]()
-                var ds = List[Float64]()
-                for k in range(atol(x[3])):
-                    vs.append(atol(x[4 + 2 * k]))
-                    ds.append(_bits(x[5 + 2 * k]))
-                c.balls.append(Ball(atol(x[1]), _bits(x[2]), vs^, ds^))
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "path":
+                    var hs = List[Int]()
+                    for k in range(atol(x[3])):
+                        hs.append(atol(x[4 + k]))
+                    c.paths.append(Path(atol(x[1]), atol(x[2]), hs^))
+                case "ball":
+                    var vs = List[Int]()
+                    var ds = List[Float64]()
+                    for k in range(atol(x[3])):
+                        vs.append(atol(x[4 + 2 * k]))
+                        ds.append(_bits(x[5 + 2 * k]))
+                    c.balls.append(Ball(atol(x[1]), _bits(x[2]), vs^, ds^))
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -143,7 +149,7 @@ def _geometry(c: MeshCase) raises -> VertexPositionGeometry:
 def _lengths(mut geom: VertexPositionGeometry) raises -> EdgeData[Float64]:
     """Returns a copy of the geometry's edge lengths."""
     geom.require[Quantity.EDGE_LENGTHS]()
-    var out = EdgeData[Float64](copy=geom.edge_lengths())
+    var out = geom.edge_lengths().copy()
     geom.unrequire[Quantity.EDGE_LENGTHS]()
     return out^
 
@@ -214,7 +220,7 @@ def test_matches_geometry_central() raises:
                 var b = _path_length(mesh, lengths, p.halfedges)
                 assert_true(
                     abs(a - b) <= TOLERANCE * EPS * b,
-                    String(what, ": ", a, " vs ", b),
+                    String(t"{what}: {a} vs {b}"),
                 )
                 n_ties += 1
         for b in c.balls:
@@ -228,12 +234,11 @@ def test_matches_geometry_central() raises:
             var tol = TOLERANCE * EPS * max(scale, 1e-300)
             var count = 0
             for k in range(len(b.vertices)):
-                var d = near.get(mesh.vertex(b.vertices[k]))
-                if not d:
+                guard case .some(d) = near.get(mesh.vertex(b.vertices[k])) else:
                     assert_true(b.distances[k] >= b.radius - tol, what)
                     continue
                 count += 1
-                var diff = abs(d.value() - b.distances[k])
+                var diff = abs(d - b.distances[k])
                 worst = max(worst, diff / (EPS * max(scale, 1e-300)))
                 assert_true(diff <= tol, what)
             for entry in near.items():
@@ -241,7 +246,7 @@ def test_matches_geometry_central() raises:
                     var found = False
                     for v in b.vertices:
                         found = found or v == entry.key.index()
-                    assert_true(found, String(what, ": ", entry.key))
+                    assert_true(found, String(t"{what}: {entry.key}"))
     print(
         "  ",
         n_paths,
@@ -295,14 +300,14 @@ def test_distances_on_a_grid() raises:
             assert_true(v not in near, String(v))
             continue
         count += 1
-        assert_true(abs(near[v] - want) <= 1e-14, String(v, ": ", near[v]))
+        assert_true(abs(near[v] - want) <= 1e-14, String(t"{v}: {near[v]}"))
         if v != corner:
             var path = shortest_edge_path(geom, corner, v)
             _check_path(mesh, path, corner, v, String(v))
             var total = 0.0
             for h in path:
                 total += lengths[mesh.edge(h)]
-            assert_true(abs(total - want) <= 1e-14, String(v, ": ", total))
+            assert_true(abs(total - want) <= 1e-14, String(t"{v}: {total}"))
     assert_equal(len(near), count)
 
 
@@ -323,7 +328,7 @@ def _prim_weight(
     """Returns the weight of a minimal spanning forest, by Prim's
     algorithm in its simple quadratic form, one component at a time."""
     var n = mesh.n_vertices()
-    var best = List[Float64](length=n, fill=inf[DType.float64]())
+    var best = List[Float64](length=n, fill=inf[.float64]())
     var done = List[Bool](length=n, fill=False)
     var total = 0.0
     for _ in range(n):
@@ -331,7 +336,7 @@ def _prim_weight(
         for i in range(n):
             if not done[i] and (pick < 0 or best[i] < best[pick]):
                 pick = i
-        if best[pick] < inf[DType.float64]():
+        if best[pick] < inf[.float64]():
             total += best[pick]
         done[pick] = True
         for e in mesh.adjacent_edges(mesh.vertex(pick)):
@@ -355,7 +360,7 @@ def _check_forest(
             var h = mesh.halfedge(e)
             var a = mesh.vertex(h).index()
             var b = mesh.tip_vertex(h).index()
-            assert_true(sets.find(a) != sets.find(b), String(what, ": cycle"))
+            assert_true(sets.find(a) != sets.find(b), String(t"{what}: cycle"))
             sets.merge(a, b)
             count += 1
     return count
@@ -373,7 +378,7 @@ def test_minimal_spanning_tree() raises:
         assert_equal(count, mesh.n_vertices() - 1, name)
         var a = _total(mesh, lengths, tree)
         var b = _prim_weight(mesh, lengths)
-        assert_true(abs(a - b) <= 1e-12 * b, String(name, ": ", a, " ", b))
+        assert_true(abs(a - b) <= 1e-12 * b, String(t"{name}: {a} {b}"))
 
 
 def _two_components() raises -> VertexPositionGeometry:
@@ -427,7 +432,7 @@ def test_spanning_tree_between_vertices() raises:
             var is_required = False
             for r in required:
                 is_required = is_required or r == v
-            assert_true(is_required, String(v, " is a leaf"))
+            assert_true(is_required, String(t"{v} is a leaf"))
     for count_of in [0, 1]:
         var some = List[Vertex]()
         if count_of == 1:
@@ -466,6 +471,32 @@ def test_components_and_edge_cases() raises:
     )
     assert_equal(len(alone), 1)
     assert_true(not geom.is_required[Quantity.EDGE_LENGTHS]())
+
+
+def test_rejects_vertices_off_the_mesh() raises:
+    """A vertex out of range, or deleted, raises, also as both ends of a
+    path."""
+    var geom = _grid(7)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    var v = geom.mesh().vertex(0)
+    for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = shortest_edge_path(geom, bad, v)
+        with assert_raises(contains="there is no element"):
+            _ = shortest_edge_path(geom, v, bad)
+        with assert_raises(contains="there is no element"):
+            _ = shortest_edge_path(geom, bad, bad)
+        with assert_raises(contains="there is no element"):
+            _ = vertex_dijkstra_distance_within_radius(geom, bad, 2.0)
+        with assert_raises(contains="there is no element"):
+            _ = spanning_tree_between_vertices(geom, [v, bad])
 
 
 def main() raises:

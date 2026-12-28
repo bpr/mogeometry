@@ -50,11 +50,10 @@ var samples = sampler.sample(geom, rng, PoissonDiskOptions(min_dist=0.1))
 ```
 """
 
-from std.math import cos, floor, sin, sqrt
+from std.math import floor, sqrt
 
 from mogeometry.surface.halfedge_element_types import Face, FaceData
-from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
-from mogeometry.surface.surface_point import SurfacePoint
+from mogeometry.surface.surface_point import SurfacePoint, _check_point
 from mogeometry.surface.trace_geodesic import trace_geodesic
 from mogeometry.surface.vertex_position_geometry import (
     VertexPositionGeometry,
@@ -122,9 +121,9 @@ struct _Grid(Movable):
         comptime OFF = 1 << 20
         return ((i + OFF) << 42) | ((j + OFF) << 21) | (k + OFF)
 
-    def cell(self, p: Vector3) -> SIMD[DType.int64, 4]:
+    def cell(self, p: Vector3) -> SIMD[.int64, 4]:
         var c = (p - self.center) / self.side
-        return SIMD[DType.int64, 4](
+        return SIMD[.int64, 4](
             Int64(floor(c.x)), Int64(floor(c.y)), Int64(floor(c.z)), 0
         )
 
@@ -213,18 +212,19 @@ struct PoissonDiskSampler(Movable):
             The samples, in the order they were made.
 
         Raises:
-            Error: If the geometry has another number of vertices, or
-                `min_dist` is not positive.
+            Error: If the geometry has another number of vertices, `min_dist` is
+                not positive, or a point to avoid is at an element the mesh does
+                not have (out of range or deleted).
         """
         if geom.mesh().n_vertices() != self._n_vertices:
             raise Error("PoissonDiskSampler: not the geometry it was built for")
         var r = options.min_dist
         if not (r > 0.0):
             raise Error(
-                String(
-                    "PoissonDiskSampler: min_dist must be positive, found ", r
-                )
+                t"PoissonDiskSampler: min_dist must be positive, found {r}"
             )
+        for ref pt in options.points_to_avoid:
+            _check_point(geom.mesh(), pt, "PoissonDiskSampler.sample")
         var grid = _Grid(r / sqrt(3.0), self._map_center)
         var avoid = List[Vector3]()
         var avoid_radius = max(options.min_dist_avoidance, r)

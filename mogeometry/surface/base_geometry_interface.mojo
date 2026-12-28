@@ -42,7 +42,7 @@ cache.
   does nothing when nothing changed).
 - Requiring a quantity a geometry does not provide (face normals of an
   `EdgeLengthGeometry`) is a compile error.
-- A copy (the copy initializer, `VertexPositionGeometry(copy=geom)`)
+- A copy (the copy initializer, `geom.copy()`)
   copies the computed quantities and the require counts;
   geometry-central's `copy()` starts with none.
 - No `reinterpret_to`.
@@ -69,6 +69,7 @@ geom.unrequire[Quantity.FACE_AREAS]()    # may be freed by purge()
 """
 
 from std.collections import Optional
+from std.os import abort
 
 from molina import CSRMatrix
 
@@ -93,7 +94,7 @@ struct GeometryLevel:
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime BASE = 0
@@ -114,7 +115,7 @@ struct Quantity:
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     # Base
@@ -339,7 +340,7 @@ struct Quantity:
         return "unknown quantity"
 
 
-@always_inline
+@inline(.always)
 def depends(*quantities: Int) -> UInt64:
     """Returns a dependency set: the bit mask of some quantities.
 
@@ -675,123 +676,126 @@ struct GeometryCache(Copyable, Movable):
             quantity: The quantity.
         """
         self.computed &= ~(UInt64(1) << UInt64(quantity))
-        if quantity == Quantity.VERTEX_INDICES:
-            self.vertex_indices = None
-        elif quantity == Quantity.INTERIOR_VERTEX_INDICES:
-            self.interior_vertex_indices = None
-        elif quantity == Quantity.EDGE_INDICES:
-            self.edge_indices = None
-        elif quantity == Quantity.HALFEDGE_INDICES:
-            self.halfedge_indices = None
-        elif quantity == Quantity.CORNER_INDICES:
-            self.corner_indices = None
-        elif quantity == Quantity.FACE_INDICES:
-            self.face_indices = None
-        elif quantity == Quantity.BOUNDARY_LOOP_INDICES:
-            self.boundary_loop_indices = None
-        elif quantity == Quantity.EDGE_LENGTHS:
-            self.edge_lengths = None
-        elif quantity == Quantity.FACE_AREAS:
-            self.face_areas = None
-        elif quantity == Quantity.VERTEX_DUAL_AREAS:
-            self.vertex_dual_areas = None
-        elif quantity == Quantity.CORNER_ANGLES:
-            self.corner_angles = None
-        elif quantity == Quantity.VERTEX_ANGLE_SUMS:
-            self.vertex_angle_sums = None
-        elif quantity == Quantity.CORNER_SCALED_ANGLES:
-            self.corner_scaled_angles = None
-        elif quantity == Quantity.VERTEX_GAUSSIAN_CURVATURES:
-            self.vertex_gaussian_curvatures = None
-        elif quantity == Quantity.FACE_GAUSSIAN_CURVATURES:
-            self.face_gaussian_curvatures = None
-        elif quantity == Quantity.HALFEDGE_COTAN_WEIGHTS:
-            self.halfedge_cotan_weights = None
-        elif quantity == Quantity.EDGE_COTAN_WEIGHTS:
-            self.edge_cotan_weights = None
-        elif quantity == Quantity.SHAPE_LENGTH_SCALE:
-            self.shape_length_scale = -1.0
-        elif quantity == Quantity.MESH_LENGTH_SCALE:
-            self.mesh_length_scale = -1.0
-        elif quantity == Quantity.HALFEDGE_VECTORS_IN_FACE:
-            self.halfedge_vectors_in_face = None
-        elif quantity == Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
-            self.transport_vectors_across_halfedge = None
-        elif quantity == Quantity.HALFEDGE_VECTORS_IN_VERTEX:
-            self.halfedge_vectors_in_vertex = None
-        elif quantity == Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE:
-            self.transport_vectors_along_halfedge = None
-        elif quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
-            self.edge_dihedral_angles = None
-        elif quantity == Quantity.VERTEX_MEAN_CURVATURES:
-            self.vertex_mean_curvatures = None
-        elif quantity == Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
-            self.vertex_min_principal_curvatures = None
-        elif quantity == Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
-            self.vertex_max_principal_curvatures = None
-        elif quantity == Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
-            self.vertex_principal_curvature_directions = None
-        elif quantity == Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
-            self.face_principal_curvature_directions = None
-        elif quantity == Quantity.VERTEX_POSITIONS:
-            self.vertex_positions = None
-        elif quantity == Quantity.FACE_CENTROIDS:
-            self.face_centroids = None
-        elif quantity == Quantity.FACE_NORMALS:
-            self.face_normals = None
-        elif quantity == Quantity.VERTEX_NORMALS:
-            self.vertex_normals = None
-        elif quantity == Quantity.FACE_TANGENT_BASIS:
-            self.face_tangent_basis = None
-        elif quantity == Quantity.VERTEX_TANGENT_BASIS:
-            self.vertex_tangent_basis = None
-        elif quantity == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
-            self.vertex_dual_mean_curvature_normals = None
-        elif quantity == Quantity.COTAN_LAPLACIAN:
-            self.cotan_laplacian = None
-        elif quantity == Quantity.VERTEX_LUMPED_MASS_MATRIX:
-            self.vertex_lumped_mass_matrix = None
-        elif quantity == Quantity.VERTEX_GALERKIN_MASS_MATRIX:
-            self.vertex_galerkin_mass_matrix = None
-        elif quantity == Quantity.FACE_GALERKIN_MASS_MATRIX:
-            self.face_galerkin_mass_matrix = None
-        elif quantity == Quantity.DEC_OPERATORS:
-            self.dec_operators = None
-        elif quantity == Quantity.VERTEX_CONNECTION_LAPLACIAN:
-            self.vertex_connection_laplacian = None
-        elif quantity == Quantity.FACE_CONNECTION_LAPLACIAN:
-            self.face_connection_laplacian = None
-        elif quantity == Quantity.CROUZEIX_RAVIART_LAPLACIAN:
-            self.crouzeix_raviart_laplacian = None
-        elif quantity == Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
-            self.crouzeix_raviart_mass_matrix = None
-        elif quantity == Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
-            self.crouzeix_raviart_connection_laplacian = None
-        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
-            self.virtual_refinement_area_weights = None
-        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
-            self.virtual_refinement_area_points = None
-        elif quantity == Quantity.SIMPLE_POLYGON_LAPLACIAN:
-            self.simple_polygon_laplacian = None
-        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
-            self.simple_polygon_vertex_galerkin_mass_matrix = None
-        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
-            self.simple_polygon_vertex_lumped_mass_matrix = None
-        elif quantity == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
-            self.simple_polygon_prolongation_matrix = None
-        elif quantity == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
-            self.simple_polygon_gradient_matrix = None
-        elif quantity == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
-            self.simple_polygon_divergence_matrix = None
-        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
-            self.simple_polygon_vertex_connection_laplacian = None
+        match quantity:
+            case Quantity.VERTEX_INDICES:
+                self.vertex_indices = None
+            case Quantity.INTERIOR_VERTEX_INDICES:
+                self.interior_vertex_indices = None
+            case Quantity.EDGE_INDICES:
+                self.edge_indices = None
+            case Quantity.HALFEDGE_INDICES:
+                self.halfedge_indices = None
+            case Quantity.CORNER_INDICES:
+                self.corner_indices = None
+            case Quantity.FACE_INDICES:
+                self.face_indices = None
+            case Quantity.BOUNDARY_LOOP_INDICES:
+                self.boundary_loop_indices = None
+            case Quantity.EDGE_LENGTHS:
+                self.edge_lengths = None
+            case Quantity.FACE_AREAS:
+                self.face_areas = None
+            case Quantity.VERTEX_DUAL_AREAS:
+                self.vertex_dual_areas = None
+            case Quantity.CORNER_ANGLES:
+                self.corner_angles = None
+            case Quantity.VERTEX_ANGLE_SUMS:
+                self.vertex_angle_sums = None
+            case Quantity.CORNER_SCALED_ANGLES:
+                self.corner_scaled_angles = None
+            case Quantity.VERTEX_GAUSSIAN_CURVATURES:
+                self.vertex_gaussian_curvatures = None
+            case Quantity.FACE_GAUSSIAN_CURVATURES:
+                self.face_gaussian_curvatures = None
+            case Quantity.HALFEDGE_COTAN_WEIGHTS:
+                self.halfedge_cotan_weights = None
+            case Quantity.EDGE_COTAN_WEIGHTS:
+                self.edge_cotan_weights = None
+            case Quantity.SHAPE_LENGTH_SCALE:
+                self.shape_length_scale = -1.0
+            case Quantity.MESH_LENGTH_SCALE:
+                self.mesh_length_scale = -1.0
+            case Quantity.HALFEDGE_VECTORS_IN_FACE:
+                self.halfedge_vectors_in_face = None
+            case Quantity.TRANSPORT_VECTORS_ACROSS_HALFEDGE:
+                self.transport_vectors_across_halfedge = None
+            case Quantity.HALFEDGE_VECTORS_IN_VERTEX:
+                self.halfedge_vectors_in_vertex = None
+            case Quantity.TRANSPORT_VECTORS_ALONG_HALFEDGE:
+                self.transport_vectors_along_halfedge = None
+            case Quantity.EDGE_DIHEDRAL_ANGLES:
+                self.edge_dihedral_angles = None
+            case Quantity.VERTEX_MEAN_CURVATURES:
+                self.vertex_mean_curvatures = None
+            case Quantity.VERTEX_MIN_PRINCIPAL_CURVATURES:
+                self.vertex_min_principal_curvatures = None
+            case Quantity.VERTEX_MAX_PRINCIPAL_CURVATURES:
+                self.vertex_max_principal_curvatures = None
+            case Quantity.VERTEX_PRINCIPAL_CURVATURE_DIRECTIONS:
+                self.vertex_principal_curvature_directions = None
+            case Quantity.FACE_PRINCIPAL_CURVATURE_DIRECTIONS:
+                self.face_principal_curvature_directions = None
+            case Quantity.VERTEX_POSITIONS:
+                self.vertex_positions = None
+            case Quantity.FACE_CENTROIDS:
+                self.face_centroids = None
+            case Quantity.FACE_NORMALS:
+                self.face_normals = None
+            case Quantity.VERTEX_NORMALS:
+                self.vertex_normals = None
+            case Quantity.FACE_TANGENT_BASIS:
+                self.face_tangent_basis = None
+            case Quantity.VERTEX_TANGENT_BASIS:
+                self.vertex_tangent_basis = None
+            case Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
+                self.vertex_dual_mean_curvature_normals = None
+            case Quantity.COTAN_LAPLACIAN:
+                self.cotan_laplacian = None
+            case Quantity.VERTEX_LUMPED_MASS_MATRIX:
+                self.vertex_lumped_mass_matrix = None
+            case Quantity.VERTEX_GALERKIN_MASS_MATRIX:
+                self.vertex_galerkin_mass_matrix = None
+            case Quantity.FACE_GALERKIN_MASS_MATRIX:
+                self.face_galerkin_mass_matrix = None
+            case Quantity.DEC_OPERATORS:
+                self.dec_operators = None
+            case Quantity.VERTEX_CONNECTION_LAPLACIAN:
+                self.vertex_connection_laplacian = None
+            case Quantity.FACE_CONNECTION_LAPLACIAN:
+                self.face_connection_laplacian = None
+            case Quantity.CROUZEIX_RAVIART_LAPLACIAN:
+                self.crouzeix_raviart_laplacian = None
+            case Quantity.CROUZEIX_RAVIART_MASS_MATRIX:
+                self.crouzeix_raviart_mass_matrix = None
+            case Quantity.CROUZEIX_RAVIART_CONNECTION_LAPLACIAN:
+                self.crouzeix_raviart_connection_laplacian = None
+            case Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+                self.virtual_refinement_area_weights = None
+            case Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
+                self.virtual_refinement_area_points = None
+            case Quantity.SIMPLE_POLYGON_LAPLACIAN:
+                self.simple_polygon_laplacian = None
+            case Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
+                self.simple_polygon_vertex_galerkin_mass_matrix = None
+            case Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
+                self.simple_polygon_vertex_lumped_mass_matrix = None
+            case Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+                self.simple_polygon_prolongation_matrix = None
+            case Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
+                self.simple_polygon_gradient_matrix = None
+            case Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+                self.simple_polygon_divergence_matrix = None
+            case Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+                self.simple_polygon_vertex_connection_laplacian = None
+            case _:
+                pass
 
 
-@always_inline
-def widen[
+@inline(.always)
+def unsafe_widen[
     ValueType: AnyType, //, origin: ImmOrigin
 ](x: ValueType) -> ref[origin] ValueType:
-    """Returns `x` as a reference with origin `origin`.
+    """Returns `x` as a reference with origin `origin`, unchecked.
 
     Mojo does not let a method returning `ref[self]` return a field
     (`origin_of(self.field)` is not `origin_of(self)`), so the accessors
@@ -803,11 +807,14 @@ def widen[
         origin: The origin to give the reference (the accessor's `self`'s).
 
     Args:
-        x: A part of the value with origin `origin`.
+        x: A part of the value with origin `origin`. With any other value,
+            the reference could outlive it, which nothing checks.
 
     Returns:
         The same reference, with origin `origin`.
     """
+    # SAFETY: The caller passes a part of the value `origin` belongs to, which
+    # lives as long as that value.
     return Pointer(to=x).unsafe_origin_cast[origin]()[]
 
 
@@ -818,8 +825,8 @@ trait BaseGeometry(Copyable, Movable):
 
     A realization implements `mesh()`, `_cache()`, `_sync_input()`,
     `_compute()`, `_input()`, `_level()`, and `_dependencies()`; the
-    default methods do the rest. In debug builds, the accessors stop the
-    program when their quantity was not required, or is stale (see
+    default methods do the rest. The accessors stop the program when their
+    quantity is not computed and, in debug builds, when it is stale (see
     `_check()`).
     """
 
@@ -865,8 +872,9 @@ trait BaseGeometry(Copyable, Movable):
             Quantity.level(quantity) <= Self._level()
         ), "this geometry does not provide that quantity"
         self.refresh()
-        self._cache().counts[quantity] += 1
+        # counted once it is stored: a computation that raises keeps nothing
         self._ensure[quantity]()
+        self._cache().counts[quantity] += 1
 
     def unrequire[quantity: Int](mut self) raises:
         """Notes that a `require[quantity]()` no longer needs the quantity.
@@ -877,7 +885,9 @@ trait BaseGeometry(Copyable, Movable):
             quantity: The quantity.
 
         Raises:
-            Error: If it is unrequired more often than required.
+            Error: If it is unrequired more often than required. An
+                intrinsic triangulation itself requires the quantities its
+                mutations maintain; those requirements cannot be undone.
 
         Constraints:
             The geometry must provide the quantity
@@ -886,12 +896,10 @@ trait BaseGeometry(Copyable, Movable):
         comptime assert (
             Quantity.level(quantity) <= Self._level()
         ), "this geometry does not provide that quantity"
-        if self._cache().counts[quantity] <= 0:
+        if self._cache().counts[quantity] <= Self._held(quantity):
             raise Error(
-                String(
-                    Quantity.name(quantity),
-                    " was unrequired more often than required",
-                )
+                t"{Quantity.name(quantity)} was unrequired more often than"
+                t" required"
             )
         self._cache().counts[quantity] -= 1
 
@@ -976,7 +984,9 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.VERTEX_INDICES]()
-        return widen[origin](self._cache().vertex_indices.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().vertex_indices.unsafe_value())
 
     def interior_vertex_indices[
         origin: ImmOrigin
@@ -991,7 +1001,9 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.INTERIOR_VERTEX_INDICES]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().interior_vertex_indices.unsafe_value()
         )
 
@@ -1007,7 +1019,9 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.EDGE_INDICES]()
-        return widen[origin](self._cache().edge_indices.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().edge_indices.unsafe_value())
 
     def halfedge_indices[
         origin: ImmOrigin
@@ -1022,7 +1036,11 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.HALFEDGE_INDICES]()
-        return widen[origin](self._cache().halfedge_indices.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
+            self._cache().halfedge_indices.unsafe_value()
+        )
 
     def corner_indices[
         origin: ImmOrigin
@@ -1036,7 +1054,9 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.CORNER_INDICES]()
-        return widen[origin](self._cache().corner_indices.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().corner_indices.unsafe_value())
 
     def face_indices[
         origin: ImmOrigin
@@ -1050,7 +1070,9 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.FACE_INDICES]()
-        return widen[origin](self._cache().face_indices.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().face_indices.unsafe_value())
 
     def boundary_loop_indices[
         origin: ImmOrigin
@@ -1065,7 +1087,11 @@ trait BaseGeometry(Copyable, Movable):
             A reference to the indices.
         """
         self._check[Quantity.BOUNDARY_LOOP_INDICES]()
-        return widen[origin](self._cache().boundary_loop_indices.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
+            self._cache().boundary_loop_indices.unsafe_value()
+        )
 
     # ===------------------------------------------------------------------=== #
     # Private methods
@@ -1133,6 +1159,19 @@ trait BaseGeometry(Copyable, Movable):
         """
         ...
 
+    @staticmethod
+    def _held(quantity: Int) -> Int:
+        """Returns how many of a quantity's requirements are the geometry's
+        own, which `unrequire()` leaves (0 unless a realization says so).
+
+        Args:
+            quantity: The quantity.
+
+        Returns:
+            The count.
+        """
+        return 0
+
     # Shared by every realization.
 
     def _ensure[quantity: Int](mut self) raises:
@@ -1155,9 +1194,12 @@ trait BaseGeometry(Copyable, Movable):
         self._cache().computed |= UInt64(1) << UInt64(quantity)
 
     def _check[quantity: Int](self):
-        """Checks, in debug builds, that a quantity is computed and fresh.
+        """Stops the program unless a quantity is computed and, in debug
+        builds, fresh.
 
-        The input itself needs no refresh to be read.
+        The first check is in every build, as the accessors read an
+        `Optional` that is empty otherwise. The input itself needs no
+        refresh to be read.
 
         Parameters:
             quantity: The quantity.
@@ -1167,18 +1209,18 @@ trait BaseGeometry(Copyable, Movable):
             fresh (`refresh()` or `require()` called since the mesh or the
             input changed).
         """
-        comptime if MESH_CHECKS:
-            debug_assert[assert_mode="safe"](
-                self._cache().has(quantity),
-                Quantity.name(quantity),
-                " is not computed: require it first",
+        if not self._cache().has(quantity):
+            abort(
+                t"{Quantity.name(quantity)} is not computed: require it first"
             )
+        comptime if MESH_CHECKS:
             comptime if quantity != Self._input():
                 debug_assert[assert_mode="safe"](
                     self.is_fresh(),
-                    Quantity.name(quantity),
-                    " is stale (the mesh or the input changed): call",
-                    " refresh() or require()",
+                    (
+                        t"{Quantity.name(quantity)} is stale (the mesh or the"
+                        t" input changed): call refresh() or require()"
+                    ),
                 )
 
     def _compute_base[quantity: Int](mut self) raises:
@@ -1193,26 +1235,27 @@ trait BaseGeometry(Copyable, Movable):
         Constraints:
             The quantity must be a base quantity.
         """
-        comptime if quantity == Quantity.VERTEX_INDICES:
-            var r = self.mesh().get_vertex_indices()
-            self._cache().vertex_indices = r^
-        elif quantity == Quantity.INTERIOR_VERTEX_INDICES:
-            var r = self.mesh().get_interior_vertex_indices()
-            self._cache().interior_vertex_indices = r^
-        elif quantity == Quantity.EDGE_INDICES:
-            var r = self.mesh().get_edge_indices()
-            self._cache().edge_indices = r^
-        elif quantity == Quantity.HALFEDGE_INDICES:
-            var r = self.mesh().get_halfedge_indices()
-            self._cache().halfedge_indices = r^
-        elif quantity == Quantity.CORNER_INDICES:
-            var r = self.mesh().get_corner_indices()
-            self._cache().corner_indices = r^
-        elif quantity == Quantity.FACE_INDICES:
-            var r = self.mesh().get_face_indices()
-            self._cache().face_indices = r^
-        elif quantity == Quantity.BOUNDARY_LOOP_INDICES:
-            var r = self.mesh().get_boundary_loop_indices()
-            self._cache().boundary_loop_indices = r^
-        else:
-            comptime assert False, "not a quantity this geometry computes"
+        comptime match quantity:
+            case Quantity.VERTEX_INDICES:
+                var r = self.mesh().get_vertex_indices()
+                self._cache().vertex_indices = r^
+            case Quantity.INTERIOR_VERTEX_INDICES:
+                var r = self.mesh().get_interior_vertex_indices()
+                self._cache().interior_vertex_indices = r^
+            case Quantity.EDGE_INDICES:
+                var r = self.mesh().get_edge_indices()
+                self._cache().edge_indices = r^
+            case Quantity.HALFEDGE_INDICES:
+                var r = self.mesh().get_halfedge_indices()
+                self._cache().halfedge_indices = r^
+            case Quantity.CORNER_INDICES:
+                var r = self.mesh().get_corner_indices()
+                self._cache().corner_indices = r^
+            case Quantity.FACE_INDICES:
+                var r = self.mesh().get_face_indices()
+                self._cache().face_indices = r^
+            case Quantity.BOUNDARY_LOOP_INDICES:
+                var r = self.mesh().get_boundary_loop_indices()
+                self._cache().boundary_loop_indices = r^
+            case _:
+                comptime assert False, "not a quantity this geometry computes"

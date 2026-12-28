@@ -171,14 +171,13 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
   that MojoDEC can import mogeometry later. Code it needs from MojoDEC
   moves into molina (if it is linear algebra) or is ported here.
 - **Pinned Mojo.** mogeometry targets Mojo 1.3.0, the stable release
-  (2026-12-17), and is released on the modular-community channel; it
-  must not need a 1.4 nightly. `pixi.toml` takes Mojo from the stable
-  channel and pins `mojo` and `max-core` exactly, to the same releases as
-  MojoDEC (`1.3.0` and `26.8.0`), so the two can be built together later.
-  When MojoDEC moves to a new Mojo, move the pins with it, and
-  `mojo_version` in `conda.recipe/recipe.yaml`. The conda package
-  depends on the `molina` package, pinned exactly (`molina_version`;
-  `docs/publishing.md`), so molina is released first.
+  (2026-12-17), and is published on Mojo Forge as sources that any Mojo
+  from 1.3 on compiles (`docs/publishing.md`); it must not need a 1.4
+  nightly, but it should compile on one without warnings. `pixi.toml`
+  takes Mojo from the stable channel and pins `mojo` and `max-core`
+  exactly, to the same releases as MojoDEC (`1.3.0` and `26.8.0`), so the
+  two can be built together later. When MojoDEC moves to a new Mojo, move
+  the pins with it. A release that needs a new molina follows molina's.
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`
   accept it (the `*-release` tasks pass it via `MOJO_FLAGS`); `mojo
   precompile` does not, so it applies only to code compiled from source.
@@ -329,6 +328,14 @@ Record each decision here, with its reason, when it is made.
   `Bool`). With `-D ASSERT=none` the tag is compiled out: handles are
   plain indices, at no cost. Handles compare and hash by index, so a
   tagged and an untagged handle to the same element are equal.
+- **Functions that take sources or containers check them once, in every
+  build.** A solver, tracer, or search raises for a source that is out of
+  range or deleted (`_check_element()`, `_check_point()`): a deleted
+  element's dense index is -1, which its loops would use unchecked. The
+  `compute_*` functions that raise, and so all that read through raw
+  pointers, raise for a container with another number of values than the
+  mesh has slots (`MeshData._check_size()`). `MeshData[e]` and the mesh's
+  per-element methods stay unchecked with `-D ASSERT=none`.
 - **Mesh data containers sync explicitly.** Mutations (flip, split,
   collapse) never renumber: new elements go at the end, deleted ones
   are marked. Only `compress()` renumbers, and the mesh logs each
@@ -456,12 +463,17 @@ Record each decision here, with its reason, when it is made.
     geometry notice changes: it records the mesh's
     `modification_tick()` and an input-changed flag, so `require`
     refreshes by itself (sync the input, drop everything computed,
-    recompute what is required), and in debug builds reading a stale or
-    never-computed quantity stops the program (compiled out with
-    `-D ASSERT=none`, like handle tags). A geometry beside its mesh
+    recompute what is required). Reading a quantity that is not computed
+    stops the program in every build (the accessor would read an empty
+    `Optional`); reading a stale one does in debug builds (compiled out
+    with `-D ASSERT=none`, like handle tags). A geometry beside its mesh
     could not catch a stale read after a flip. The cost: two
     geometries on one mesh need two copies of it (72 MB per 1M faces),
     or one hands the mesh to the other (`into_mesh()`).
+  - A `require` whose computation raises keeps no count. An intrinsic
+    triangulation holds one requirement of each quantity its mutations
+    maintain (`_held()`), and `unrequire` raises rather than undo it, so
+    `purge()` cannot drop them.
   - One generic `require[q]` instead of 112 named methods; requiring a
     quantity a geometry lacks (face normals of an `EdgeLengthGeometry`)
     is a compile error (`comptime assert` on `Quantity.level(q)`).
@@ -487,8 +499,9 @@ Record each decision here, with its reason, when it is made.
   1.3.0.dev2026110305): a trait method returning `ref[self]` must be
   implemented with exactly that origin, and Mojo will not widen a
   field's origin to `self`'s, so accessors return the field through
-  `widen[o]` (`Pointer(to=x).unsafe_origin_cast[o]()[]`, sound since
-  the field is part of `self`); and read-only accessors are
+  `unsafe_widen[o]` (`Pointer(to=x).unsafe_origin_cast[o]()[]`, sound
+  since the field is part of `self`; `unsafe_`, as nothing checks that);
+  and read-only accessors are
   `def face_areas[o: ImmOrigin](ref[o] self) -> ref[o] ...`, since a
   trait method taking plain `self` cannot return `self`'s origin.
 - **Complex operators are real matrices of twice the size.** The
@@ -577,7 +590,8 @@ Record each decision here, with its reason, when it is made.
   normal sign.** It owns its cloud and positions, and
   `require[PointQuantity.X]()` computes a quantity and its dependencies
   (a small runtime dependency table; ten quantities do not need the
-  mesh cache's compile-time graph). Given normals or frames
+  mesh cache's compile-time graph). After `k_neighbor_size` or the
+  positions change, the next `require` recomputes what is required. Given normals or frames
   (`with_normals`, `with_frames`) are never recomputed or freed.
   Computed normals have their largest component positive (the first of
   equal ones): geometry-central's sign is whatever Eigen's SVD returns,
@@ -645,7 +659,7 @@ Record each decision here, with its reason, when it is made.
   `snake_case` too, its `get_distance` for example); `Some[Trait]`
   for a type parameter inferred once, descriptive parameter names
   otherwise; copies through the copy initializer
-  (`List[Int](copy=values)`); banner sections in large structs;
+  (`values.copy()`); banner sections in large structs;
   benchmarks named `bench_*.mojo`. The skills in
   `.claude/skills/mojo-code-style` and
   `.claude/skills/mojo-docstring-style` hold the current guides and

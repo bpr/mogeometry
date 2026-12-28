@@ -13,7 +13,6 @@ from mogeometry import (
     SurfacePoint,
     SurfacePointType,
     Vector3,
-    Vertex,
     VertexData,
     VertexPositionGeometry,
     make_manifold_surface_mesh_and_geometry,
@@ -32,7 +31,7 @@ comptime REFERENCE = "tests/data/marching_triangles/reference.txt"
 
 def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -51,7 +50,7 @@ struct Point(Copyable, Equatable, Movable, Writable):
         return (
             self.kind == other.kind
             and self.index == other.index
-            and bitcast[DType.int64](self.t) == bitcast[DType.int64](other.t)
+            and bitcast[.int64](self.t) == bitcast[.int64](other.t)
         )
 
     def write_to(self, mut writer: Some[Writer]):
@@ -105,60 +104,61 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
+                        )
+                case "function":
+                    c.function_names.append(String(x[1]))
+                    var values = List[Float64]()
+                    for k in range(atol(x[2])):
+                        values.append(_bits(x[3 + k]))
+                    c.functions.append(values^)
+                case "query":
+                    var q = Query(String(x[1]), _bits(x[2]))
                     var y = lines[i].split(" ")
                     i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
-                        )
-                    )
-            elif x[0] == "function":
-                c.function_names.append(String(x[1]))
-                var values = List[Float64]()
-                for k in range(atol(x[2])):
-                    values.append(_bits(x[3 + k]))
-                c.functions.append(values^)
-            elif x[0] == "query":
-                var q = Query(String(x[1]), _bits(x[2]))
-                var y = lines[i].split(" ")
-                i += 1
-                for _ in range(atol(y[1])):
-                    var z = lines[i].split(" ")
-                    i += 1
-                    var curve = List[Point]()
-                    var k = 1
-                    for _ in range(atol(z[0])):
-                        if z[k] == "v":
-                            curve.append(Point("v", atol(z[k + 1]), 0.0))
-                            k += 2
-                        else:
-                            curve.append(
-                                Point("e", atol(z[k + 1]), _bits(z[k + 2]))
-                            )
-                            k += 3
-                    q.curves.append(curve^)
-                c.queries.append(q^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                    for _ in range(atol(y[1])):
+                        var z = lines[i].split(" ")
+                        i += 1
+                        var curve = List[Point]()
+                        var k = 1
+                        for _ in range(atol(z[0])):
+                            if z[k] == "v":
+                                curve.append(Point("v", atol(z[k + 1]), 0.0))
+                                k += 2
+                            else:
+                                curve.append(
+                                    Point("e", atol(z[k + 1]), _bits(z[k + 2]))
+                                )
+                                k += 3
+                        q.curves.append(curve^)
+                    c.queries.append(q^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -205,7 +205,7 @@ def _segments(curves: List[List[Point]]) -> List[Segment]:
     var out = List[Segment]()
     for c in curves:
         for k in range(len(c) - 1):
-            out.append(Segment(Point(copy=c[k]), Point(copy=c[k + 1])))
+            out.append(Segment(c[k].copy(), c[k + 1].copy()))
     return out^
 
 
@@ -218,13 +218,13 @@ def _corrected(segments: List[Segment]) -> List[Segment]:
     var flipped = List[Segment]()
     for s in segments:
         if s.start.kind == "v" and s.end.kind == "v":
-            flipped.append(Segment(Point(copy=s.end), Point(copy=s.start)))
+            flipped.append(Segment(s.end.copy(), s.start.copy()))
         else:
-            flipped.append(Segment(copy=s))
+            flipped.append(s.copy())
     var out = List[Segment]()
     for i in range(len(flipped)):
         ref s = flipped[i]
-        var reverse = Segment(Point(copy=s.end), Point(copy=s.start))
+        var reverse = Segment(s.end.copy(), s.start.copy())
         var repeated = False
         var reversed = False
         for j in range(len(flipped)):
@@ -233,7 +233,7 @@ def _corrected(segments: List[Segment]) -> List[Segment]:
             if flipped[j] == reverse:
                 reversed = True
         if not repeated and not reversed:
-            out.append(Segment(copy=s))
+            out.append(s.copy())
     return out^
 
 
@@ -295,7 +295,7 @@ def test_matches_geometry_central() raises:
                     for j in range(len(got[i])):
                         assert_true(
                             got[i][j] == q.curves[i][j],
-                            String(what, ": ", got[i][j], " ", q.curves[i][j]),
+                            String(t"{what}: {got[i][j]} {q.curves[i][j]}"),
                         )
                 n_exact += 1
             else:
@@ -518,7 +518,7 @@ def test_reversing_the_function_reverses_the_curves() raises:
     var segments_b = _segments(_curves(b))
     var reversed_b = List[Segment]()
     for s in segments_b:
-        reversed_b.append(Segment(Point(copy=s.end), Point(copy=s.start)))
+        reversed_b.append(Segment(s.end.copy(), s.start.copy()))
     assert_true(_same_segments(segments_a, reversed_b))
 
 
@@ -529,7 +529,7 @@ def test_values_that_are_not_finite() raises:
     ref mesh = geom.mesh()
     # face (0, 2, 3) has a NaN; face (0, 1, 2) is crossed
     var curves = marching_triangles(
-        geom, _values(mesh, [-1.0, 1.0, 1.0, nan[DType.float64]()])
+        geom, _values(mesh, [-1.0, 1.0, 1.0, nan[.float64]()])
     )
     assert_equal(len(curves), 1)
     assert_equal(len(curves[0]), 2)

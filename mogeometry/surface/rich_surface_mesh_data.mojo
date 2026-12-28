@@ -60,7 +60,7 @@ data.add_vertex_property(geom.mesh(), "heat", heat)  # a VertexData[Float64]
 data.write("bunny_heat.ply")
 
 var back = read_manifold_mesh_and_data("bunny_heat.ply")
-var heat2 = back.data.get_vertex_property[DType.float64](back.mesh, "heat")
+var heat2 = back.data.get_vertex_property[.float64](back.mesh, "heat")
 ```
 """
 
@@ -80,10 +80,10 @@ from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_mesh import SurfaceMesh
 from mogeometry.surface.vertex_position_geometry import VertexPositionGeometry
 from mogeometry.utilities.element import (
-    INVALID_IND,
-    MESH_INDEX,
     ElementKind,
     ElementMesh,
+    INVALID_IND,
+    MESH_INDEX,
     MeshElement,
 )
 from mogeometry.utilities.mesh_data import MeshData
@@ -189,16 +189,8 @@ struct RichSurfaceMeshData(Copyable, Movable):
         var n = _count(mesh, kind)
         if len(raw) != n:
             raise Error(
-                String(
-                    "RichSurfaceMeshData: property ",
-                    name,
-                    " has ",
-                    len(raw),
-                    " values for ",
-                    n,
-                    " elements of ",
-                    element,
-                )
+                t"RichSurfaceMeshData: property {name} has {len(raw)} values"
+                t" for {n} elements of {element}"
             )
         var out = MeshData[ElementType, Scalar[dtype]](mesh, Scalar[dtype](0))
         var k = 0
@@ -357,9 +349,9 @@ struct RichSurfaceMeshData(Copyable, Movable):
             Error: If `mesh` is not the data's mesh, or a coordinate is
                 missing or not `float` or `double`.
         """
-        var x = self.get_vertex_property[DType.float64](mesh, "x")
-        var y = self.get_vertex_property[DType.float64](mesh, "y")
-        var z = self.get_vertex_property[DType.float64](mesh, "z")
+        var x = self.get_vertex_property[.float64](mesh, "x")
+        var y = self.get_vertex_property[.float64](mesh, "y")
+        var z = self.get_vertex_property[.float64](mesh, "z")
         var positions = MeshData[Vertex, Vector3](mesh, Vector3.zero())
         for v in mesh.vertices():
             positions[v] = Vector3(x[v], y[v], z[v])
@@ -381,7 +373,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             Error: If `mesh` is not the data's mesh, or the property is
                 missing or not `float` or `double`.
         """
-        var lengths = self.get_edge_property[DType.float64](
+        var lengths = self.get_edge_property[.float64](
             mesh, "intrinsic_edge_lengths"
         )
         return EdgeLengthGeometry(mesh^, lengths^)
@@ -408,9 +400,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         var names: List[String] = ["red", "green", "blue"]
         try:
             for c in range(3):
-                var channel = self.get_vertex_property[DType.uint8](
-                    mesh, names[c]
-                )
+                var channel = self.get_vertex_property[.uint8](mesh, names[c])
                 for i in range(len(colors)):
                     colors[i][c] = Float64(channel[i]) / 255.0
             return colors^
@@ -418,9 +408,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             pass
         try:
             for c in range(3):
-                var channel = self.get_vertex_property[DType.float64](
-                    mesh, names[c]
-                )
+                var channel = self.get_vertex_property[.float64](mesh, names[c])
                 for i in range(len(colors)):
                     colors[i][c] = channel[i]
             return colors^
@@ -915,11 +903,8 @@ def read_manifold_mesh_and_data(
         "gc_internal_heSiblingArr"
     ):
         raise Error(
-            String(
-                "RichSurfaceMeshData: tried to read a ManifoldSurfaceMesh,",
-                " but the file was written from a general SurfaceMesh",
-                suffix,
-            )
+            t"RichSurfaceMeshData: tried to read a ManifoldSurfaceMesh, but the"
+            t" file was written from a general SurfaceMesh{suffix}"
         )
     var bl = _array(ply, "gc_internal_bl", "gc_internal_blHalfedgeArr")
     var f_halfedge = _array(ply, "gc_internal_face", "gc_internal_fHalfedgeArr")
@@ -985,20 +970,14 @@ def read_mesh_and_data(
         "gc_internal_heSiblingArr"
     ):
         raise Error(
-            String(
-                "RichSurfaceMeshData: the file was written from a",
-                " ManifoldSurfaceMesh; read it with",
-                " read_manifold_mesh_and_data",
-                suffix,
-            )
+            t"RichSurfaceMeshData: the file was written from a"
+            t" ManifoldSurfaceMesh; read it with"
+            t" read_manifold_mesh_and_data{suffix}"
         )
     var bl = _array(ply, "gc_internal_bl", "gc_internal_blHalfedgeArr")
     if len(bl) != 0:
         raise Error(
-            String(
-                "RichSurfaceMeshData: a general mesh has no boundary loops",
-                suffix,
-            )
+            t"RichSurfaceMeshData: a general mesh has no boundary loops{suffix}"
         )
     var orient_raw = ply.element("gc_internal_halfedge").get_property[
         DType.int8
@@ -1072,7 +1051,7 @@ def _stored(values: List[Int]) -> List[UInt32]:
 
 def _array(ply: PlyData, element: String, name: String) raises -> List[Int]:
     """Returns a stored index array, with 2^32 - 1 as `INVALID_IND`."""
-    var raw = ply.element(element).get_property[DType.uint32](name)
+    var raw = ply.element(element).get_property[.uint32](name)
     var out = List[Int](capacity=len(raw))
     for v in raw:
         out.append(INVALID_IND if v == _NO_INDEX else Int(v))

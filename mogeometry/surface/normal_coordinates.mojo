@@ -67,25 +67,25 @@ from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
 
-@always_inline
+@inline(.always)
 def _pos(x: Int) -> Int:
     """Returns `max(x, 0)`."""
     return x if x > 0 else 0
 
 
-@always_inline
+@inline(.always)
 def _neg(x: Int) -> Int:
     """Returns `min(x, 0)`."""
     return x if x < 0 else 0
 
 
-@always_inline
+@inline(.always)
 def _ppf(x: Float64) -> Float64:
     """Returns `max(x, 0)`."""
     return max(x, 0.0)
 
 
-@always_inline
+@inline(.always)
 def _nnf(x: Float64) -> Float64:
     """Returns `min(x, 0)`."""
     return min(x, 0.0)
@@ -796,7 +796,7 @@ struct NormalCoordinates(Copyable, Movable):
         while True:
             var n = self.edge_coords[mesh.edge(he)]
             if index >= n:
-                raise Error(String("invalid tracing index: ", index, " of ", n))
+                raise Error(t"invalid tracing index: {index} of {n}")
             path.crossings.append(NormalCoordinatesCrossing(index, he))
             if self.step_topological_curve(mesh, he, index):
                 break

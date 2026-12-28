@@ -55,7 +55,7 @@ spreading the last round's differences)."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Result(Copyable, Movable):
@@ -99,52 +99,56 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                c.positions = _positions_of(String(lines[i - 1]))
-            elif x[0] == "result":
-                var r = Result(String(x[1]))
-                while True:
-                    var y = lines[i].split(" ")
-                    i += 1
-                    if y[0] == "done":
-                        break
-                    elif y[0] == "value":
-                        r.value = _bits(y[1])
-                    elif y[0] == "faces":
-                        for _ in range(atol(y[1])):
-                            var z = lines[i].split(" ")
-                            i += 1
-                            var face = List[Int]()
-                            for k in range(1, len(z)):
-                                face.append(atol(z[k]))
-                            r.faces.append(face^)
-                    elif y[0] == "edges":
-                        for k in range(atol(y[1])):
-                            r.edges.append(atol(y[2 + k]))
-                    elif y[0] == "positions":
-                        r.positions = _positions_of(String(lines[i - 1]))
-                    else:
-                        raise Error(String("unexpected line: ", y[0]))
-                c.results.append(r^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    c.positions = _positions_of(String(lines[i - 1]))
+                case "result":
+                    var r = Result(String(x[1]))
+                    while True:
+                        var y = lines[i].split(" ")
+                        i += 1
+                        match y[0]:
+                            case "done":
+                                break
+                            case "value":
+                                r.value = _bits(y[1])
+                            case "faces":
+                                for _ in range(atol(y[1])):
+                                    var z = lines[i].split(" ")
+                                    i += 1
+                                    var face = List[Int]()
+                                    for k in range(1, len(z)):
+                                        face.append(atol(z[k]))
+                                    r.faces.append(face^)
+                            case "edges":
+                                for k in range(atol(y[1])):
+                                    r.edges.append(atol(y[2 + k]))
+                            case "positions":
+                                r.positions = _positions_of(
+                                    String(lines[i - 1])
+                                )
+                            case _:
+                                raise Error(t"unexpected line: {y[0]}")
+                    c.results.append(r^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -244,29 +248,30 @@ def _run(mut geom: VertexPositionGeometry, kind: String) raises -> Float64:
                 boundary_condition=RemeshBoundaryCondition.FREE,
             ),
         ) else 0.0
-    if kind == "remesh":
-        remesh(geom)
-    elif kind == "remesh_laplacian_fixed":
-        remesh(
-            geom,
-            RemeshOptions(
-                target_edge_length=-0.8,
-                smooth_style=RemeshSmoothStyle.LAPLACIAN,
-                boundary_condition=RemeshBoundaryCondition.FIXED,
-            ),
-        )
-    elif kind == "remesh_curvature":
-        remesh(
-            geom,
-            RemeshOptions(
-                target_edge_length=-1.2,
-                curvature_adaptation=0.1,
-                boundary_condition=RemeshBoundaryCondition.FREE,
-                max_iterations=5,
-            ),
-        )
-    else:
-        raise Error("unknown query ", kind)
+    match kind:
+        case "remesh":
+            remesh(geom)
+        case "remesh_laplacian_fixed":
+            remesh(
+                geom,
+                RemeshOptions(
+                    target_edge_length=-0.8,
+                    smooth_style=RemeshSmoothStyle.LAPLACIAN,
+                    boundary_condition=RemeshBoundaryCondition.FIXED,
+                ),
+            )
+        case "remesh_curvature":
+            remesh(
+                geom,
+                RemeshOptions(
+                    target_edge_length=-1.2,
+                    curvature_adaptation=0.1,
+                    boundary_condition=RemeshBoundaryCondition.FREE,
+                    max_iterations=5,
+                ),
+            )
+        case _:
+            raise Error(t"unknown query {kind}")
     return 0.0
 
 
@@ -369,10 +374,10 @@ def test_matches_geometry_central() raises:
             var d = _worst(_positions(geom), r.positions)
             if r.kind.startswith("remesh"):
                 worst_remesh = max(worst_remesh, d)
-                assert_true(d <= REMESH_TOLERANCE, String(label, ": ", d))
+                assert_true(d <= REMESH_TOLERANCE, String(t"{label}: {d}"))
             else:
                 worst_step = max(worst_step, d)
-                assert_true(d <= TOLERANCE, String(label, ": ", d))
+                assert_true(d <= TOLERANCE, String(t"{label}: {d}"))
             if r.kind.startswith("laplacian") or r.kind.startswith(
                 "circumcenter"
             ):
@@ -417,14 +422,14 @@ def test_fixed_boundary_is_kept() raises:
         for q in after:
             if q.x == p.x and q.y == p.y and q.z == p.z:
                 found = True
-        assert_true(found, String("boundary vertex lost: ", p))
+        assert_true(found, String(t"boundary vertex lost: {p}"))
     for v in geom.mesh().vertices():
         var p = after[v.index()]
         assert_equal(p.z, 0.0)
         if geom.mesh().is_boundary(v):
             assert_true(
                 p.x == 0.0 or p.x == 1.0 or p.y == 0.0 or p.y == 1.0,
-                String("off the square: ", p),
+                String(t"off the square: {p}"),
             )
     assert_almost_equal(_area(geom), 1.0, atol=1e-13, rtol=0)
     geom.mesh().validate_connectivity()
@@ -486,7 +491,7 @@ def test_scale_invariance() raises:
         for i in range(len(ps)):
             var d = ps[i] / scale - base_ps[i]
             worst = max(worst, abs(d.x), abs(d.y), abs(d.z))
-        assert_true(worst < 1e-10, String(scale, ": ", worst))
+        assert_true(worst < 1e-10, String(t"{scale}: {worst}"))
 
 
 def test_target_length() raises:
@@ -498,7 +503,7 @@ def test_target_length() raises:
         remesh(geom, RemeshOptions(target_edge_length=target))
         var ratio = _mean_edge_length(geom) / target
         print("spot, target", target, ": mean edge length / target", ratio)
-        assert_true(0.7 < ratio and ratio < 1.3, String(target, ": ", ratio))
+        assert_true(0.7 < ratio and ratio < 1.3, String(t"{target}: {ratio}"))
         geom.mesh().validate_connectivity()
         assert_equal(geom.mesh().euler_characteristic(), 2)
 

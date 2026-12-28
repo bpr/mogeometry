@@ -24,9 +24,9 @@ boundary-loop navigators are the face ones started from the loop's
 halfedge. These navigators are the manifold mesh's, so the vertex
 navigators orbit by `twin().next()` alone; the general `SurfaceMesh` has
 its own (`SurfaceNavigationIterator`, after geometry-central's
-`VertexNeighborIteratorState` for its vertices). `Edge::diamond_boundary()` returns a
-`DiamondBoundary` with named fields, and `Edge::adjacent_vertices()` an
-`EdgeVertices`, instead of `std::array`s.
+`VertexNeighborIteratorState` for its vertices). `Edge::diamond_boundary()`
+returns a `DiamondBoundary` with named fields, and `Edge::adjacent_vertices()`
+an `EdgeVertices`, instead of `std::array`s.
 """
 
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
@@ -220,7 +220,7 @@ struct NavigationIterator[NavigatorType: Navigator, origin: ImmOrigin](
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime Element = Self.NavigatorType.Element
@@ -276,7 +276,7 @@ struct NavigationIterator[NavigatorType: Navigator, origin: ImmOrigin](
         Returns:
             A copy of the iterator.
         """
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         """Returns the next element of the walk.
@@ -285,7 +285,7 @@ struct NavigationIterator[NavigatorType: Navigator, origin: ImmOrigin](
             The element.
 
         Raises:
-            StopIteration: When the walk is back at its first state.
+            Error: StopIteration: When the walk is back at its first state.
         """
         if self._done:
             raise StopIteration()
@@ -1060,7 +1060,7 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime Element = ElementHandle[Self.kind]
@@ -1112,7 +1112,7 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
         Returns:
             A copy of the iterator.
         """
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         """Returns the next live element.
@@ -1121,7 +1121,7 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
             Its handle.
 
         Raises:
-            StopIteration: After the last one.
+            Error: StopIteration: After the last one.
         """
         if not self._dense:
             while self._i < self._end and not self._mesh[]._element_okay[

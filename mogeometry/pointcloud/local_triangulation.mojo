@@ -91,7 +91,7 @@ def build_local_triangulations(
     neighbors: Neighborhoods,
     tangent_coordinates: PointLists[Vector2],
     with_degeneracy_heuristic: Bool = True,
-) -> PointData[List[PointTriangle]]:
+) raises -> PointData[List[PointTriangle]]:
     """Builds each point's triangles of its local Delaunay triangulation.
 
     Args:
@@ -105,25 +105,44 @@ def build_local_triangulations(
 
     Returns:
         For each point, its triangles, in angular order.
+
+    Raises:
+        Error: If `neighbors` is not of a cloud of as many points, or a point
+            has another number of tangent coordinates than of neighbors.
     """
     var n = cloud.n_points()
+    if len(neighbors.neighbors.starts()) != n + 1:
+        raise Error(
+            t"build_local_triangulations: neighbors of"
+            t" {len(neighbors.neighbors.starts()) - 1} points for a cloud of"
+            t" {n}"
+        )
+    if tangent_coordinates.starts() != neighbors.neighbors.starts():
+        raise Error(
+            "build_local_triangulations: the points' tangent coordinates and"
+            " neighbors differ in number"
+        )
     var result = PointData[List[PointTriangle]](cloud, List[PointTriangle]())
     var k_max = 0
     ref starts = neighbors.neighbors.starts()
     for i in range(n):
         k_max = max(k_max, starts[i + 1] - starts[i])
-    var sp = starts.unsafe_ptr().unsafe_origin_cast[ImmUntrackedOrigin]()
+    # SAFETY: `neighbors`, `tangent_coordinates`, and `result` outlive the loop,
+    # the only user of these pointers, which does not resize them.
+    var sp = starts.unsafe_ptr().unsafe_origin_cast[ImmUnsafeUntrackedOrigin]()
     var nbr = (
         neighbors.neighbors.values()
         .unsafe_ptr()
-        .unsafe_origin_cast[ImmUntrackedOrigin]()
+        .unsafe_origin_cast[ImmUnsafeUntrackedOrigin]()
     )
     var cp = (
         tangent_coordinates.values()
         .unsafe_ptr()
-        .unsafe_origin_cast[ImmUntrackedOrigin]()
+        .unsafe_origin_cast[ImmUnsafeUntrackedOrigin]()
     )
-    var rp = result.raw().unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+    var rp = (
+        result.raw().unsafe_ptr().unsafe_origin_cast[MutUnsafeUntrackedOrigin]()
+    )
     var tag = cloud.mesh_tag()
 
     # each point builds its own fan, so points run in parallel
@@ -137,9 +156,13 @@ def build_local_triangulations(
         var live_next = chunk_scratch(k_max, 0)
         var live_prev = chunk_scratch(k_max, 0)
         var dirty = chunk_scratch(k_max, False)
+        # SAFETY: `i` is below `n`, the number of points: `neighbors` has
+        # `n + 1` starts and `result` a list per point, which only this chunk
+        # writes. The starts bound each point's run of `neighbors`' values.
+        # `tangent_coordinates` has the same runs (checked above).
         for i in range(lo, hi):
-            var begin = sp[unsafe_offset=i]
-            var k = sp[unsafe_offset=i + 1] - begin
+            var begin = sp.unsafe_offset(i)[]
+            var k = sp.unsafe_offset(i + 1)[] - begin
             var tris = List[PointTriangle]()
             _triangulate_point(
                 Point(index=i, tag=tag),
@@ -154,7 +177,7 @@ def build_local_triangulations(
                 dirty,
                 tris,
             )
-            rp[unsafe_offset=i] = tris^
+            rp.unsafe_offset(i)[] = tris^
 
     parallel_ranges(n, _PARALLEL_POINTS, points)
     return result^

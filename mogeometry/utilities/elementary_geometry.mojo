@@ -262,7 +262,7 @@ def ray_ray_intersection(
 
 
 def _det4_helper(
-    m: SIMD[DType.float64, 16], j: Int, k: Int, r: Int, s: Int
+    m: SIMD[.float64, 16], j: Int, k: Int, r: Int, s: Int
 ) -> Float64:
     """Returns one term of Eigen's `bruteforce_det4_helper`, with `m` in
     row-major order."""
@@ -290,7 +290,7 @@ def in_circle_test(
         True if the incircle determinant is positive.
     """
     # fmt: off
-    var m = SIMD[DType.float64, 16](
+    var m = SIMD[.float64, 16](
         p_a.x, p_a.y, p_a.norm2(), 1.0,
         p_b.x, p_b.y, p_b.norm2(), 1.0,
         p_c.x, p_c.y, p_c.norm2(), 1.0,

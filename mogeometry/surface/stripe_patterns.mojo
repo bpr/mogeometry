@@ -48,12 +48,12 @@ one at random, this port one fixed by `probe_vector`. Each connected
 component is solved on its own (in one factorization, normalizing each
 component's part of the vector separately): in geometry-central's one
 vector, each other component's part shrinks at every step by the ratio
-of the eigenvalues, so converged it would be rounding noise. The energy's shift (to make it
-definite) is `1e-4` times the mass matrix scaled to unit mean (`1e-4 n /
-A` times the mass, for `n` vertices and total area `A`), not `1e-4`
-times the identity; it is the same size on average, but a multiple of
-the mass leaves the eigenvectors unchanged, and the identity does not
-(on bob_small, the unit phases moved by up to `1.3e-3`). Invalid input
+of the eigenvalues, so converged it would be rounding noise. The energy's shift
+(to make it definite) is `1e-4` times the mass matrix scaled to unit mean (`1e-4
+n / A` times the mass, for `n` vertices and total area `A`), not `1e-4` times
+the identity; it is the same size on average, but a multiple of the mass leaves
+the eigenvectors unchanged, and the identity does not (on bob_small, the unit
+phases moved by up to `1.3e-3`). Invalid input
 raises: a face that is not a triangle, a frequency that is not finite, a
 field vector that is zero or not finite. The results are structs
 (`StripePattern`, `StripePolylines` with `StripeSegment`s) instead of
@@ -75,13 +75,13 @@ tuples.
   last edge with the face's own (inconsistent) values while indexing the
   crossings its neighbor recorded on that edge, so the two lists differ
   in length. On spot (with its smoothest line field and its own
-  pattern, stripes three edges apart) it fails an assertion, and with assertions off it reads and
-  writes out of bounds; at six edges apart it leaves points joined to
-  nothing. Here a singular face takes each edge's crossings from the
-  face that recorded them, and the removal of crossings (the stripes
-  that end in the face) always leaves a set that can be joined without
-  crossing (geometry-central's removal can leave one edge with more
-  crossings than the other two together, and fail another assertion).
+  pattern, stripes three edges apart) it fails an assertion, and with assertions
+  off it reads and writes out of bounds; at six edges apart it leaves points
+  joined to nothing. Here a singular face takes each edge's crossings from the
+  face that recorded them, and the removal of crossings (the stripes that end in
+  the face) always leaves a set that can be joined without crossing
+  (geometry-central's removal can leave one edge with more crossings than the
+  other two together, and fail another assertion).
 - It never joins the stripes across faces where the field is singular,
   leaving them broken there. Here, when connecting, such a face joins
   its crossings in pairs, dropping one when their number is odd (a
@@ -230,20 +230,14 @@ def _check_input(
     for v in mesh.vertices():
         if not isfinite(frequencies[v]):
             raise Error(
-                String(
-                    "compute_stripe_pattern: the frequency at vertex ",
-                    k,
-                    " is not finite",
-                )
+                t"compute_stripe_pattern: the frequency at vertex {k} is not"
+                t" finite"
             )
         var z = field[v]
         if not isfinite(z.x) or not isfinite(z.y) or z.norm() == 0.0:
             raise Error(
-                String(
-                    "compute_stripe_pattern: the field at vertex ",
-                    k,
-                    " is zero or not finite",
-                )
+                t"compute_stripe_pattern: the field at vertex {k} is zero or"
+                t" not finite"
             )
         k += 1
 
@@ -384,6 +378,7 @@ def _normalize_components(
     """Scales each component's part of `x` to unit mass norm."""
     var s = List[Float64](length=n_components, fill=0.0)
     for i in range(len(mass)):
+        # SAFETY: The callers pass an `x` with two entries for each of `mass`.
         var a = x.unsafe_get(2 * i)
         var b = x.unsafe_get(2 * i + 1)
         s[component[i]] += mass[i] * (a * a + b * b)
@@ -392,6 +387,7 @@ def _normalize_components(
     for i in range(len(mass)):
         var d = s[component[i]]
         if d > 0:
+            # SAFETY: As above: `x` has two entries for each of `mass`.
             x.unsafe_set(2 * i, x.unsafe_get(2 * i) / d)
             x.unsafe_set(2 * i + 1, x.unsafe_get(2 * i + 1) / d)
 
@@ -421,12 +417,15 @@ def _smallest_eigenvectors(
     for _ in range(_MAX_ITERATIONS):
         var mx = real_vector(2 * n)
         for i in range(n):
+            # SAFETY: `x` and `mx` have `2 n` entries.
             mx.unsafe_set(2 * i, mass[i] * x.unsafe_get(2 * i))
             mx.unsafe_set(2 * i + 1, mass[i] * x.unsafe_get(2 * i + 1))
         var y = solver.solve(mx)
         _normalize_components(y, mass, component, n_components)
         var change = List[Float64](length=n_components, fill=0.0)
         for i in range(n):
+            # SAFETY: `x` has `2 n` entries, and so does `y`, as the solution
+            # for a right-hand side of `2 n`.
             var a = y.unsafe_get(2 * i) - x.unsafe_get(2 * i)
             var b = y.unsafe_get(2 * i + 1) - x.unsafe_get(2 * i + 1)
             change[component[i]] += mass[i] * (a * a + b * b)
@@ -473,6 +472,7 @@ def _parameterization(x: RealArray, n: Int) -> List[Vector2]:
     """Returns each vertex's entry of the eigenvector as a unit vector."""
     var out = List[Vector2](capacity=n)
     for i in range(n):
+        # SAFETY: The caller passes an eigenvector `x` of `2 n` entries.
         out.append(
             Vector2(x.unsafe_get(2 * i), x.unsafe_get(2 * i + 1)).normalize()
         )
@@ -502,9 +502,12 @@ def compute_stripe_pattern(
         (nonzero where stripes end), and the field's.
 
     Raises:
-        Error: If a face is not a triangle, a frequency is not finite, or a
-            field vector is zero or not finite.
+        Error: If a face is not a triangle, a frequency is not finite, a field
+            vector is zero or not finite, or a container does not have a value
+            per element of the mesh.
     """
+    frequencies._check_size(geom.mesh(), "compute_stripe_pattern")
+    direction_field._check_size(geom.mesh(), "compute_stripe_pattern")
     comptime Q = Quantity
     _check_input(geom.mesh(), frequencies, direction_field)
     var field_indices = compute_face_index(geom, direction_field, n_sym=2)
@@ -1009,9 +1012,12 @@ def compute_stripe_pattern_polylines(
         The points and the segments joining them.
 
     Raises:
-        Error: If a face is not a triangle, a frequency is not finite, or a
-            field vector is zero or not finite.
+        Error: If a face is not a triangle, a frequency is not finite, a field
+            vector is zero or not finite, or a container does not have a value
+            per element of the mesh.
     """
+    frequencies._check_size(geom.mesh(), "compute_stripe_pattern_polylines")
+    direction_field._check_size(geom.mesh(), "compute_stripe_pattern_polylines")
     var pattern = compute_stripe_pattern(geom, frequencies, direction_field)
     return extract_polylines_from_stripe_pattern(
         geom, pattern, direction_field, connect_isolines_on_singularities

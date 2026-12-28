@@ -138,14 +138,29 @@ i7-10875H) used a 1M-face torus and a 200,000-point cloud.
 `docs/plan.md` (Performance experiments) has every result and the
 reasons behind them.
 
-## Setup
+## Getting started
 
-Linux x86-64 only: molina's thread pool uses Linux futexes. You need
-[pixi](https://pixi.sh) 0.84 or newer (`pixi self-update`), which takes
-molina from Mojo Forge.
+mogeometry needs Linux on x86-64 (molina's thread pool uses Linux futexes)
+and Mojo 1.3 or newer. To use it in a [pixi](https://pixi.sh) project, add [Mojo Forge](https://prefix.dev/channels/mojo-forge) to the channels in
+`pixi.toml`, and then mogeometry:
+
+```toml
+channels = ["https://conda.modular.com/max", "conda-forge", "https://forge.mojolang.org"]
+```
 
 ```sh
-pixi install                # Mojo 1.3 and molina
+pixi add mogeometry
+```
+
+`from mogeometry import HeatMethodDistanceSolver` then works without any
+`-I`. The package holds mogeometry's sources, and brings
+[molina](https://github.com/bpr/molina), its linear algebra.
+
+To work on mogeometry itself, in a checkout, with pixi 0.84 or newer (`pixi
+self-update`):
+
+```sh
+pixi install                # Mojo 1.3.0 and molina
 pixi run test               # every tests/test_*.mojo
 pixi run test-release       # the same with bounds checks compiled out
 pixi run package            # build/mogeometry.mojoc
@@ -154,15 +169,7 @@ pixi run format
 ```
 
 Run one test file with `pixi run mojo run -I . tests/test_distance.mojo`.
-To use mogeometry from another project, put this directory on the
-include path (`-I path/to/mogeometry`) or use `build/mogeometry.mojoc`,
-with molina installed in the same environment.
-
-mogeometry targets Mojo 1.3: `pixi.toml` pins Mojo 1.3.0 from the stable
-channel, as MojoDEC and molina do.
-
-There is also a conda recipe (`conda.recipe/`), built for Mojo 1.3.0, for
-the modular-community channel (see `docs/publishing.md`).
+`docs/publishing.md` has how a version is released.
 
 ## License
 

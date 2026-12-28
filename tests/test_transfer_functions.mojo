@@ -43,7 +43,7 @@ here, LU in geometry-central) of well-conditioned mass systems (observed
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 def _words(line: StringSpan) -> List[String]:
@@ -72,7 +72,7 @@ def _compare(
         worst = max(worst, r)
         k += 1
     if worst > TOLERANCE:
-        raise Error(String(label, ": off by ", worst, " roundoffs"))
+        raise Error(t"{label}: off by {worst} roundoffs")
     return worst
 
 
@@ -90,118 +90,128 @@ def test_matches_geometry_central() raises:
     while i < len(lines):
         var w = _words(lines[i])
         i += 1
-        if w[0] == "mesh":
-            name = w[1]
-            faces = List[List[Int]]()
-        elif w[0] == "faces" and len(faces) == 0 and len(w) == 2:
-            for _ in range(atol(w[1])):
-                var x = _words(lines[i])
+        match w[0]:
+            case "mesh":
+                name = w[1]
+                faces = List[List[Int]]()
+            case "faces" if len(faces) == 0 and len(w) == 2:
+                for _ in range(atol(w[1])):
+                    var x = _words(lines[i])
+                    i += 1
+                    faces.append([atol(x[1]), atol(x[2]), atol(x[3])])
+            case "lengths":
+                lengths_words = w.copy()
+            case "query" if w[1] == "transfer":
+                var label = String(name, " transfer")
+                var mesh = ManifoldSurfaceMesh(faces)
+                var lengths = EdgeData[Float64](mesh, 0.0)
+                for k in range(atol(lengths_words[1])):
+                    lengths[mesh.edge(k)] = _bits(lengths_words[2 + k])
+                var input = EdgeLengthGeometry(mesh^, lengths^)
+                var pw = _words(lines[i])
                 i += 1
-                faces.append([atol(x[1]), atol(x[2]), atol(x[3])])
-        elif w[0] == "lengths":
-            lengths_words = w.copy()
-        elif w[0] == "query" and w[1] == "transfer":
-            var label = String(name, " transfer")
-            var mesh = ManifoldSurfaceMesh(faces)
-            var lengths = EdgeData[Float64](mesh, 0.0)
-            for k in range(atol(lengths_words[1])):
-                lengths[mesh.edge(k)] = _bits(lengths_words[2 + k])
-            var input = EdgeLengthGeometry(mesh^, lengths^)
-            var pw = _words(lines[i])
-            i += 1
-            var ps = List[Vector3]()
-            for k in range(atol(pw[1])):
-                ps.append(
-                    Vector3(
-                        _bits(pw[2 + 3 * k]),
-                        _bits(pw[3 + 3 * k]),
-                        _bits(pw[4 + 3 * k]),
+                var ps = List[Vector3]()
+                for k in range(atol(pw[1])):
+                    ps.append(
+                        Vector3(
+                            _bits(pw[2 + 3 * k]),
+                            _bits(pw[3 + 3 * k]),
+                            _bits(pw[4 + 3 * k]),
+                        )
                     )
-                )
-            var geom_a = make_manifold_surface_mesh_and_geometry(faces, ps)
-            var f = VertexData[Float64](geom_a.mesh(), 0.0)
-            var g = VertexData[Float64](geom_a.mesh(), 0.0)
-            for v in geom_a.mesh().vertices():
-                var p = geom_a.vertex_positions()[v]
-                f[v] = sin(2.0 * p.x) + p.y * p.z
-                g[v] = cos(3.0 * p.y) + p.x
-            var tri = IntegerCoordinatesIntrinsicTriangulation(input)
-            _ = tri.delaunay_refine()
-            var g_b = tri.sample_from_input(g)
-            var t = AttributeTransfer(tri)
-            ref cs = tri.common_subdivision()
-            var by_positions = AttributeTransfer(cs, geom_a)
-            while True:
-                var x = _words(lines[i])
-                i += 1
-                if x[0] == "done":
-                    break
-                var ql = String(label, " ", x[0])
-                if x[0] == "a_to_b_pointwise":
-                    worst = max(
-                        worst,
-                        _compare(
-                            tri.mesh(),
-                            t.transfer_a_to_b(f, TransferMethod.POINTWISE),
-                            x,
-                            ql,
-                        ),
-                    )
-                elif x[0] == "a_to_b_l2":
-                    worst = max(
-                        worst,
-                        _compare(
-                            tri.mesh(),
-                            t.transfer_a_to_b(f, TransferMethod.L2),
-                            x,
-                            ql,
-                        ),
-                    )
-                elif x[0] == "b_to_a_pointwise":
-                    worst = max(
-                        worst,
-                        _compare(
-                            geom_a.mesh(),
-                            t.transfer_b_to_a(g_b, TransferMethod.POINTWISE),
-                            x,
-                            ql,
-                        ),
-                    )
-                elif x[0] == "b_to_a_l2":
-                    worst = max(
-                        worst,
-                        _compare(
-                            geom_a.mesh(),
-                            t.transfer_b_to_a(g_b, TransferMethod.L2),
-                            x,
-                            ql,
-                        ),
-                    )
-                elif x[0] == "a_to_b_l2_positions":
-                    worst = max(
-                        worst,
-                        _compare(
-                            tri.mesh(),
-                            by_positions.transfer_a_to_b(f, TransferMethod.L2),
-                            x,
-                            ql,
-                        ),
-                    )
-                elif x[0] == "b_to_a_l2_positions":
-                    worst = max(
-                        worst,
-                        _compare(
-                            geom_a.mesh(),
-                            by_positions.transfer_b_to_a(
-                                g_b, TransferMethod.L2
-                            ),
-                            x,
-                            ql,
-                        ),
-                    )
-                else:
-                    raise Error(String("unknown transfer line ", x[0]))
-            n_queries += 1
+                var geom_a = make_manifold_surface_mesh_and_geometry(faces, ps)
+                var f = VertexData[Float64](geom_a.mesh(), 0.0)
+                var g = VertexData[Float64](geom_a.mesh(), 0.0)
+                for v in geom_a.mesh().vertices():
+                    var p = geom_a.vertex_positions()[v]
+                    f[v] = sin(2.0 * p.x) + p.y * p.z
+                    g[v] = cos(3.0 * p.y) + p.x
+                var tri = IntegerCoordinatesIntrinsicTriangulation(input)
+                _ = tri.delaunay_refine()
+                var g_b = tri.sample_from_input(g)
+                var t = AttributeTransfer(tri)
+                ref cs = tri.common_subdivision()
+                var by_positions = AttributeTransfer(cs, geom_a)
+                while True:
+                    var x = _words(lines[i])
+                    i += 1
+                    if x[0] == "done":
+                        break
+                    var ql = String(label, " ", x[0])
+                    match x[0]:
+                        case "a_to_b_pointwise":
+                            worst = max(
+                                worst,
+                                _compare(
+                                    tri.mesh(),
+                                    t.transfer_a_to_b(
+                                        f, TransferMethod.POINTWISE
+                                    ),
+                                    x,
+                                    ql,
+                                ),
+                            )
+                        case "a_to_b_l2":
+                            worst = max(
+                                worst,
+                                _compare(
+                                    tri.mesh(),
+                                    t.transfer_a_to_b(f, TransferMethod.L2),
+                                    x,
+                                    ql,
+                                ),
+                            )
+                        case "b_to_a_pointwise":
+                            worst = max(
+                                worst,
+                                _compare(
+                                    geom_a.mesh(),
+                                    t.transfer_b_to_a(
+                                        g_b, TransferMethod.POINTWISE
+                                    ),
+                                    x,
+                                    ql,
+                                ),
+                            )
+                        case "b_to_a_l2":
+                            worst = max(
+                                worst,
+                                _compare(
+                                    geom_a.mesh(),
+                                    t.transfer_b_to_a(g_b, TransferMethod.L2),
+                                    x,
+                                    ql,
+                                ),
+                            )
+                        case "a_to_b_l2_positions":
+                            worst = max(
+                                worst,
+                                _compare(
+                                    tri.mesh(),
+                                    by_positions.transfer_a_to_b(
+                                        f, TransferMethod.L2
+                                    ),
+                                    x,
+                                    ql,
+                                ),
+                            )
+                        case "b_to_a_l2_positions":
+                            worst = max(
+                                worst,
+                                _compare(
+                                    geom_a.mesh(),
+                                    by_positions.transfer_b_to_a(
+                                        g_b, TransferMethod.L2
+                                    ),
+                                    x,
+                                    ql,
+                                ),
+                            )
+                        case _:
+                            raise Error(t"unknown transfer line {x[0]}")
+                n_queries += 1
+            case _:
+                pass
     print("worst:", worst, "roundoffs over", n_queries, "meshes")
     assert_equal(n_queries, 4)
 
@@ -285,13 +295,13 @@ def test_l2_beats_pointwise() raises:
     var err_l2 = _mass_norm2(
         t.m_cs_galerkin, _minus(_matvec(t.p_a, _vector(t.cs.mesh_a, l2)), truth)
     )
-    assert_true(err_l2 <= err_pw, String(err_l2, " > ", err_pw))
+    assert_true(err_l2 <= err_pw, String(t"{err_l2} > {err_pw}"))
     var m = t.construct_b_to_a_matrices()
     var r = _minus(_matvec(m.lhs, _vector(t.cs.mesh_a, l2)), _matvec(m.rhs, xb))
     var norm = 0.0
     for x in r:
         norm += x * x
-    assert_true(sqrt(norm) < 1e-12, String("residual ", sqrt(norm)))
+    assert_true(sqrt(norm) < 1e-12, String(t"residual {sqrt(norm)}"))
 
 
 def test_one_off_functions_and_constants() raises:

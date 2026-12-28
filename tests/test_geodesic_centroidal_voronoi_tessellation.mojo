@@ -51,7 +51,7 @@ comptime SHARE_TOLERANCE = 4096
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Lines(Movable):
@@ -242,7 +242,7 @@ def test_matches_geometry_central() raises:
                 worst_point = max(worst_point, d / EPS)
                 assert_true(
                     d / EPS <= POINT_TOLERANCE,
-                    String(label, " site ", i, ": ", d / EPS, " roundoffs"),
+                    String(t"{label} site {i}: {d / EPS} roundoffs"),
                 )
             assert_equal(
                 result.has_distributions, options.compute_distributions, label
@@ -259,7 +259,7 @@ def test_matches_geometry_central() raises:
                     worst_share = max(worst_share, d / EPS)
                     assert_true(
                         d / EPS <= SHARE_TOLERANCE,
-                        String(label, " share ", i, ": ", d / EPS),
+                        String(t"{label} share {i}: {d / EPS}"),
                     )
             assert_equal(lines.next()[0], "done", label)
             n_queries += 1
@@ -281,7 +281,7 @@ def _scaled(
     var p = VertexData[Vector3](geom.mesh(), Vector3.zero())
     for v in geom.mesh().vertices():
         p[v] = s * geom.vertex_positions()[v]
-    return VertexPositionGeometry(ManifoldSurfaceMesh(copy=geom.mesh()), p^)
+    return VertexPositionGeometry(geom.mesh().copy(), p^)
 
 
 def _sites_on(mesh: ManifoldSurfaceMesh) -> List[SurfacePoint]:
@@ -311,9 +311,9 @@ def test_scale_invariance() raises:
                 String("scale ", s),
             )
             if s == 2.0 or s == 0.125:
-                assert_equal(d, 0.0, String("scale ", s, " site ", i))
+                assert_equal(d, 0.0, String(t"scale {s} site {i}"))
             else:
-                assert_true(d < 1e-9, String("scale ", s, ": ", d))
+                assert_true(d < 1e-9, String(t"scale {s}: {d}"))
 
 
 def _flat_torus(n: Int, h: Float64) raises -> EdgeLengthGeometry:
@@ -381,7 +381,7 @@ def test_lattice_is_nearly_fixed_on_a_flat_torus() raises:
             offset_i += p.face_coords[c] * Float64(di) * h
             offset_j += p.face_coords[c] * Float64(dj) * h
         var drift = sqrt(offset_i * offset_i + offset_j * offset_j)
-        assert_true(drift < 0.02, String("site ", k, " drifted ", drift))
+        assert_true(drift < 0.02, String(t"site {k} drifted {drift}"))
 
 
 def _symmetric_square(n: Int) raises -> VertexPositionGeometry:
@@ -486,6 +486,21 @@ def test_errors() raises:
     options.n_sites = 0
     with assert_raises():
         _ = compute_geodesic_centroidal_voronoi_tessellation(bob, options)
+
+
+def test_rejects_sites_off_the_mesh() raises:
+    """An initial site out of range raises, with and without the intrinsic
+    Delaunay triangulation."""
+    var bob = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
+    var options = VoronoiOptions()
+    options.initial_sites = [
+        SurfacePoint(Vertex(0)),
+        SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
+    ]
+    for use_delaunay in [False, True]:
+        options.use_delaunay = use_delaunay
+        with assert_raises(contains="there is no element"):
+            _ = compute_geodesic_centroidal_voronoi_tessellation(bob, options)
 
 
 def main() raises:

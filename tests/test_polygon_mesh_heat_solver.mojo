@@ -32,7 +32,7 @@ comptime EPS = 2.220446049250313e-16
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Query(Copyable, Movable):
@@ -120,76 +120,77 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1])):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
-                        )
-                    )
-            else:
-                var q = Query(String(x[0]), _bits(x[1]))
-                if q.kind == "signed":
-                    q.constraint = String(x[2])
-                    for _ in range(atol(x[3])):
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
                         var y = lines[i].split(" ")
                         i += 1
-                        var curve = List[Int]()
-                        for k in range(atol(y[1])):
-                            curve.append(atol(y[2 + k]))
-                        q.curves.append(curve^)
-                else:
-                    var k = 3
-                    for _ in range(atol(x[2])):
-                        q.sources.append(atol(x[k]))
-                        k += 1
-                        if q.kind == "extend":
-                            q.values.append(_bits(x[k]))
-                            k += 1
-                        elif q.kind == "transport":
-                            q.vectors.append(
-                                Vector2(_bits(x[k]), _bits(x[k + 1]))
-                            )
-                            k += 2
-                if q.kind == "transport":
-                    var b = lines[i].split(" ")
-                    i += 1
-                    for k in range(2 * len(q.sources)):
-                        q.bases.append(
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1])):
+                        c.positions.append(
                             Vector3(
-                                _bits(b[1 + 3 * k]),
-                                _bits(b[2 + 3 * k]),
-                                _bits(b[3 + 3 * k]),
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
                             )
                         )
-                var y = lines[i].split(" ")
-                i += 1
-                q.threw = not _result(y, 0, q.vals, q.vec3s)
-                if q.kind == "signed":
-                    var r = lines[i].split(" ")
+                case _:
+                    var q = Query(String(x[0]), _bits(x[1]))
+                    if q.kind == "signed":
+                        q.constraint = String(x[2])
+                        for _ in range(atol(x[3])):
+                            var y = lines[i].split(" ")
+                            i += 1
+                            var curve = List[Int]()
+                            for k in range(atol(y[1])):
+                                curve.append(atol(y[2 + k]))
+                            q.curves.append(curve^)
+                    else:
+                        var k = 3
+                        for _ in range(atol(x[2])):
+                            q.sources.append(atol(x[k]))
+                            k += 1
+                            if q.kind == "extend":
+                                q.values.append(_bits(x[k]))
+                                k += 1
+                            elif q.kind == "transport":
+                                q.vectors.append(
+                                    Vector2(_bits(x[k]), _bits(x[k + 1]))
+                                )
+                                k += 2
+                    if q.kind == "transport":
+                        var b = lines[i].split(" ")
+                        i += 1
+                        for k in range(2 * len(q.sources)):
+                            q.bases.append(
+                                Vector3(
+                                    _bits(b[1 + 3 * k]),
+                                    _bits(b[2 + 3 * k]),
+                                    _bits(b[3 + 3 * k]),
+                                )
+                            )
+                    var y = lines[i].split(" ")
                     i += 1
-                    var unused = List[Vector3]()
-                    q.raw_threw = not _result(r, 1, q.raw, unused)
-                c.queries.append(q^)
+                    q.threw = not _result(y, 0, q.vals, q.vec3s)
+                    if q.kind == "signed":
+                        var r = lines[i].split(" ")
+                        i += 1
+                        var unused = List[Vector3]()
+                        q.raw_threw = not _result(r, 1, q.raw, unused)
+                    c.queries.append(q^)
         out.append(c^)
     return out^
 
@@ -308,26 +309,27 @@ def test_matches_geometry_central() raises:
                     )
                 assert_true(
                     worst <= VECTOR_TOLERANCE,
-                    String(label, worst, " roundoffs"),
+                    String(t"{label}{worst} roundoffs"),
                 )
             else:
                 var got: VertexData[Float64]
-                if q.kind == "distance":
-                    got = solver.compute_distance(
-                        geom, _vertices(geom.mesh(), q.sources)
-                    )
-                elif q.kind == "extend":
-                    got = solver.extend_scalars(
-                        geom, _vertices(geom.mesh(), q.sources), q.values
-                    )
-                else:
-                    var curves = List[List[Vertex]]()
-                    for curve in q.curves:
-                        curves.append(_vertices(geom.mesh(), curve))
-                    got = solver.compute_signed_distance(
-                        geom, curves, _constraint(q.constraint)
-                    )
-                    key = String("signed ", q.constraint)
+                match q.kind:
+                    case "distance":
+                        got = solver.compute_distance(
+                            geom, _vertices(geom.mesh(), q.sources)
+                        )
+                    case "extend":
+                        got = solver.extend_scalars(
+                            geom, _vertices(geom.mesh(), q.sources), q.values
+                        )
+                    case _:
+                        var curves = List[List[Vertex]]()
+                        for curve in q.curves:
+                            curves.append(_vertices(geom.mesh(), curve))
+                        got = solver.compute_signed_distance(
+                            geom, curves, _constraint(q.constraint)
+                        )
+                        key = String("signed ", q.constraint)
                 var scale = 1.0
                 for x in q.vals:
                     scale = max(scale, abs(x))
@@ -341,7 +343,7 @@ def test_matches_geometry_central() raises:
                 assert_true(
                     raw <= SIGNED_TOLERANCE,
                     String(
-                        label, raw, " roundoffs from geometry-central's own"
+                        t"{label}{raw} roundoffs from geometry-central's own"
                     ),
                 )
                 worst_raw = max(worst_raw, raw)
@@ -351,7 +353,7 @@ def test_matches_geometry_central() raises:
                 if q.kind == "signed":
                     tolerance = SIGNED_TOLERANCE
                 assert_true(
-                    worst <= tolerance, String(label, worst, " roundoffs")
+                    worst <= tolerance, String(t"{label}{worst} roundoffs")
                 )
             worst_by_kind[key] = max(worst_by_kind.get(key, 0.0), worst)
     for item in worst_by_kind.items():
@@ -381,14 +383,15 @@ def _mixed_faces(n: Int, m: Int) -> List[List[Int]]:
         for j in range(m - 1):
             var a = i * m + j
             var d = a + m
-            if i % 3 == 0:
-                if j % 2 == 0:
-                    faces.append([a, a + 1, a + 2, d + 2, d + 1, d])
-            elif i % 3 == 1:
-                faces.append([a, a + 1, d + 1])
-                faces.append([a, d + 1, d])
-            else:
-                faces.append([a, a + 1, d + 1, d])
+            match i % 3:
+                case 0:
+                    if j % 2 == 0:
+                        faces.append([a, a + 1, a + 2, d + 2, d + 1, d])
+                case 1:
+                    faces.append([a, a + 1, d + 1])
+                    faces.append([a, d + 1, d])
+                case _:
+                    faces.append([a, a + 1, d + 1, d])
     return faces^
 
 
@@ -582,9 +585,9 @@ def test_signed_distance_level_sets() raises:
     # inside the squares (their left) negative, outside positive
     assert_true(zero[mesh.vertex(3 * 11 + 2)] < 0.0)
     assert_true(zero[mesh.vertex(0)] > 0.0)
-    var ra = List[Vertex](copy=a)
+    var ra = a.copy()
     ra.reverse()
-    var rb = List[Vertex](copy=b)
+    var rb = b.copy()
     rb.reverse()
     var back = solver.compute_signed_distance(geom, [ra^, rb^])
     for v in mesh.vertices():
@@ -663,8 +666,8 @@ def test_two_components() raises:
     (NaN)."""
     var a = _flat_mixed(7, 7, 0.2)
     var b = _flat_mixed(7, 7, 0.2, offset=49)
-    var faces = List[List[Int]](copy=a[0])
-    var ps = List[Vector3](copy=a[1])
+    var faces = a[0].copy()
+    var ps = a[1].copy()
     for f in b[0]:
         faces.append(f.copy())
     for p in b[1]:
@@ -688,11 +691,11 @@ def test_two_components() raises:
         if i < 49:
             assert_true(
                 abs(d[v] - e[alone.mesh().vertex(i)]) < 1e-12,
-                String(i, " ", d[v], " ", e[alone.mesh().vertex(i)]),
+                String(t"{i} {d[v]} {e[alone.mesh().vertex(i)]}"),
             )
             assert_true(
                 abs(phi[v] - psi[alone.mesh().vertex(i)]) < 1e-12,
-                String(i, " ", phi[v], " ", psi[alone.mesh().vertex(i)]),
+                String(t"{i} {phi[v]} {psi[alone.mesh().vertex(i)]}"),
             )
             assert_true(abs(s[v] - 1.5) < 1e-14)
         else:
@@ -731,6 +734,29 @@ def test_errors() raises:
     var other = _flat(5, 5, 0.2)
     with assert_raises(contains="built on 49 vertices"):
         _ = solver.compute_distance(other, other.mesh().vertex(0))
+
+
+def test_rejects_sources_off_the_mesh() raises:
+    """A source or curve vertex out of range, or deleted, raises (the dense
+    index of a deleted vertex is -1)."""
+    var geom = _flat(7, 7, 0.2)
+    var dead = geom.mesh().vertex(24)
+    _ = geom.mesh_mut().remove_vertex(dead)
+    geom.refresh()
+    assert_true(geom.mesh().is_dead(dead))
+    var solver = PolygonMeshHeatSolver(geom)
+    var v = geom.mesh().vertex(3)
+    for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = solver.compute_distance(geom, [v, bad])
+        with assert_raises(contains="there is no element"):
+            _ = solver.extend_scalars(geom, [v, bad], [1.0, 2.0])
+        with assert_raises(contains="there is no element"):
+            _ = solver.transport_tangent_vectors(
+                geom, [v, bad], [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
+            )
+        with assert_raises(contains="there is no element"):
+            _ = solver.compute_signed_distance(geom, [[v, bad]])
 
 
 def main() raises:

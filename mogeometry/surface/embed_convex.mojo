@@ -52,7 +52,8 @@ Examples:
 ```mojo
 var result = embed_convex(geom)  # a genus-0 metric of positive curvature
 if result.success:
-    var positions = result.geometry.value().vertex_positions().copy()
+    if case .some(ref polyhedron) = result.geometry:
+        var positions = polyhedron.vertex_positions().copy()
 ```
 """
 
@@ -186,9 +187,7 @@ def embed_convex(
     Raises:
         Error: If a solve fails.
     """
-    var geom = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=mesh), EdgeData[Float64](copy=edge_lengths)
-    )
+    var geom = EdgeLengthGeometry(mesh.copy(), edge_lengths.copy())
     return embed_convex(geom, options)
 
 
@@ -333,8 +332,8 @@ struct ConvexEmbedder(Movable):
         result.message = self.message
         self.refresh_vertex_coordinates()
         result.geometry = VertexPositionGeometry(
-            ManifoldSurfaceMesh(copy=self.tri.mesh()),
-            VertexData[Vector3](copy=self.embedding),
+            self.tri.mesh().copy(),
+            self.embedding.copy(),
         )
         return result^
 
@@ -386,11 +385,9 @@ struct ConvexEmbedder(Movable):
                     print("ConvexEmbedder: converged after", step, "steps")
                 return True
         self.message = String(
-            "failed to converge to a tolerance of ",
-            self.options.embedding_tolerance,
-            " after ",
-            self.options.max_steps,
-            " steps",
+            t"failed to converge to a tolerance of"
+            t" {self.options.embedding_tolerance} after"
+            t" {self.options.max_steps} steps"
         )
         return False
 
@@ -566,20 +563,25 @@ struct ConvexEmbedder(Movable):
                 norm2 += x * x
             if sqrt(norm2) < self.options.newton_tolerance:
                 return True
-            var j = self._hessian()
-            if not j:
+            var hessian = self._hessian()
+            guard case .some(ref j) = hessian else:
                 if self.options.verbose:
                     print("the Hessian has invalid entries")
                 return False
-            var solver = CholeskyOrLU(j.value(), try_cholesky=False)
+            var solver = CholeskyOrLU(j, try_cholesky=False)
             var b = real_vector(n)
             for i in range(n):
+                # SAFETY: `b` has `n` entries.
                 b.unsafe_set(i, u[i])
             var step = solver.solve(b)
             var tau = 1.0
             var r0 = self.r.copy()
             for _ in range(self.options.max_newton_line_search_steps):
                 for v in mesh.vertices():
+                    # SAFETY: `step` has `n` entries, as `b` does, and vertex
+                    # indices are below `n`: the triangulation's constructor
+                    # takes only a compressed mesh, and embedding only flips
+                    # its edges.
                     self.r[v] = r0[v] - tau * step.unsafe_get(v.index())
                 # the tetrahedra's triangles must keep a margin
                 if self._min_tri_slack() < 1e-3 * self._length_scale:

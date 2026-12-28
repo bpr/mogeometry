@@ -42,7 +42,7 @@ for the distance and the hit point (observed 5.2 and 4.8)."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Ray(Copyable, Movable):
@@ -92,37 +92,38 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var line = String(lines[i])
             var x = line.split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "ray":
-                c.rays.append(Ray(line))
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "ray":
+                    c.rays.append(Ray(line))
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -370,7 +371,7 @@ def test_matches_geometry_central() raises:
                     assert_true(got.hit, what)
                     assert_true(
                         ray.kind == "far" or got.t > 10.0 * scale * length,
-                        String(what, ": ", got),
+                        String(t"{what}: {got}"),
                     )
                     # the same hit from 2 diagonals before it
                     var u = ray.direction / length
@@ -392,17 +393,17 @@ def test_matches_geometry_central() raises:
             var p = _point(geom, got.face_index, got.face_coords)
             var q = _point(geom, expected.face_index, expected.face_coords)
             var dp = (p - q).norm() / (EPS * size)
-            assert_true(dt <= TOLERANCE, String(what, ": t ", dt))
-            assert_true(dp <= TOLERANCE, String(what, ": point ", dp))
+            assert_true(dt <= TOLERANCE, String(t"{what}: t {dt}"))
+            assert_true(dp <= TOLERANCE, String(t"{what}: point {dp}"))
             worst_t = max(worst_t, dt)
             worst_point = max(worst_point, dp)
             assert_true(
                 abs(got.face_coords.sum() - 1.0) <= 4.0 * EPS
                 and _min(got.face_coords) >= 0.0,
-                String(what, ": coordinates ", got.face_coords),
+                String(t"{what}: coordinates {got.face_coords}"),
             )
             if got.face_index != expected.face_index:
-                assert_true(ray.kind == "vertex", String(what, ": face"))
+                assert_true(ray.kind == "vertex", String(t"{what}: face"))
                 ties += 1
     print(
         "  ",
@@ -430,11 +431,7 @@ def test_soup_matches_geometry() raises:
             continue
         var geom = _geometry(c)
         var a = MeshRayTracer(geom)
-        var b = MeshRayTracer(
-            _soup(
-                List[List[Int]](copy=c.faces), List[Vector3](copy=c.positions)
-            )
-        )
+        var b = MeshRayTracer(_soup(c.faces.copy(), c.positions.copy()))
         for ref ray in c.rays:
             var x = a.trace(ray.origin, ray.direction)
             var y = b.trace(ray.origin, ray.direction)
@@ -466,7 +463,7 @@ def test_watertight() raises:
     var m = SimplePolygonMesh()
     _sphere(m, Vector3(0.1, -0.2, 0.3), 1.3, 13, 9, True)
     var tracer = MeshRayTracer(m)
-    var targets = List[Vector3](copy=m.vertex_coordinates)
+    var targets = m.vertex_coordinates.copy()
     for ref f in m.polygons:
         for i in range(3):
             var a = m.vertex_coordinates[f[i]]
@@ -480,7 +477,7 @@ def test_watertight() raises:
     for o in origins:
         for t in targets:
             var hit = tracer.trace(o, t - o)
-            assert_true(hit.hit, String("missed ", t, " from ", o))
+            assert_true(hit.hit, String(t"missed {t} from {o}"))
             assert_almost_equal(hit.t, (t - o).norm(), atol=1e-14, rtol=0)
 
 
@@ -525,7 +522,7 @@ def test_ties_go_to_the_smallest_face() raises:
         var faces: List[List[Int]] = [[0, 1, 2], [0, 2, 3]]
         if order == 1:
             faces.reverse()
-        var tracer = MeshRayTracer(_soup(faces^, List[Vector3](copy=x)))
+        var tracer = MeshRayTracer(_soup(faces^, x.copy()))
         var hit = tracer.trace(Vector3(0.5, 0.5, 1), Vector3(0, 0, -1))
         assert_equal(hit.face_index, 0)
         # and through the corner all of them share
@@ -570,15 +567,15 @@ def test_errors() raises:
     with assert_raises(contains="nonzero"):
         _ = tracer.trace(o, Vector3.zero())
     with assert_raises(contains="nonzero"):
-        _ = tracer.trace(o, Vector3(0, inf[DType.float64](), 1))
+        _ = tracer.trace(o, Vector3(0, inf[.float64](), 1))
     with assert_raises(contains="origin"):
-        _ = tracer.trace(Vector3(nan[DType.float64](), 0, 0), up)
+        _ = tracer.trace(Vector3(nan[.float64](), 0, 0), up)
     with assert_raises(contains="distances"):
         _ = tracer.trace(o, up, min_distance=-1.0)
     with assert_raises(contains="distances"):
         _ = tracer.trace(o, up, min_distance=2.0, max_distance=1.0)
     with assert_raises(contains="distances"):
-        _ = tracer.trace(o, up, max_distance=nan[DType.float64]())
+        _ = tracer.trace(o, up, max_distance=nan[.float64]())
     with assert_raises(contains="triangulated"):
         _ = MeshRayTracer(_cube(False))
     with assert_raises(contains="out of range"):
@@ -592,7 +589,7 @@ def test_errors() raises:
                 [
                     Vector3(0, 0, 0),
                     Vector3(1, 0, 0),
-                    Vector3(0, inf[DType.float64](), 0),
+                    Vector3(0, inf[.float64](), 0),
                 ],
             )
         )

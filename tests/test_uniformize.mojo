@@ -10,7 +10,6 @@ from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from mogeometry import (
     EdgeData,
     EdgeLengthGeometry,
-    ManifoldSurfaceMesh,
     Vector2,
     Vector3,
     VertexData,
@@ -33,7 +32,7 @@ comptime EPS = 2.220446049250313e-16
 
 def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Query(Copyable, Movable):
@@ -79,44 +78,49 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
+                case "query":
+                    c.queries.append(Query(String(x[1])))
+                case "lengths" | "uv":
+                    for j in range(atol(x[1])):
+                        c.queries[len(c.queries) - 1].values.append(
+                            _bits(x[2 + j])
+                        )
+                case "threw":
+                    var words = List[String]()
+                    for k in range(1, len(x)):
+                        words.append(String(x[k]))
+                    c.queries[len(c.queries) - 1].threw = String(" ").join(
+                        words
                     )
-            elif x[0] == "query":
-                c.queries.append(Query(String(x[1])))
-            elif x[0] == "lengths" or x[0] == "uv":
-                for j in range(atol(x[1])):
-                    c.queries[len(c.queries) - 1].values.append(_bits(x[2 + j]))
-            elif x[0] == "threw":
-                var words = List[String]()
-                for k in range(1, len(x)):
-                    words.append(String(x[k]))
-                c.queries[len(c.queries) - 1].threw = String(" ").join(words)
-            elif x[0] == "iters":
-                pass
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "iters":
+                    pass
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -136,11 +140,11 @@ def _check_flat(
     for v in mesh.vertices():
         if not mesh.is_boundary(v):
             var defect = abs(flat.vertex_angle_sums()[v] - 2.0 * pi)
-            assert_true(defect <= 1e-12, String(what, ", ", v, ": ", defect))
+            assert_true(defect <= 1e-12, String(t"{what}, {v}: {defect}"))
     for e in mesh.edges():
         if mesh.is_boundary(e):
             assert_equal(
-                flat.edge_lengths()[e], original[e], String(what, ", ", e)
+                flat.edge_lengths()[e], original[e], String(t"{what}, {e}")
             )
 
 
@@ -163,20 +167,20 @@ def _check_layout(
             var want = flat.edge_lengths()[mesh.edge(h)]
             assert_true(
                 abs(d - want) <= 1e-12 * scale,
-                String(what, ", ", f, ": ", d, " ", want),
+                String(t"{what}, {f}: {d} {want}"),
             )
             ps.append(a)
             h = mesh.next(h)
         assert_true(
             (ps[1] - ps[0]).cross(ps[2] - ps[0]) > 0.0,
-            String(what, ", ", f, " flipped"),
+            String(t"{what}, {f} flipped"),
         )
 
 
 def _lengths(mut geom: VertexPositionGeometry) raises -> EdgeData[Float64]:
     """Returns a copy of the geometry's edge lengths."""
     geom.require[Quantity.EDGE_LENGTHS]()
-    return EdgeData[Float64](copy=geom.edge_lengths())
+    return geom.edge_lengths().copy()
 
 
 # ===----------------------------------------------------------------------=== #
@@ -220,9 +224,7 @@ def test_matches_geometry_central() raises:
                         EPS * scale
                     )
                     worst = max(worst, err)
-                    assert_true(
-                        err <= TOLERANCE, String(what, ", ", e, ": ", err)
-                    )
+                    assert_true(err <= TOLERANCE, String(t"{what}, {e}: {err}"))
                     i += 1
                 _check_flat(flat, original, what)
                 n_compared += 1
@@ -328,7 +330,7 @@ def test_flat_disk_parameterizes_to_itself() raises:
     metric to another in its discrete conformal class.
     """
     var geom = _triangle_lattice(7)
-    var mesh_copy = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh_copy = geom.mesh().copy()
     var lengths = _lengths(geom)
     assert_equal(flip_to_delaunay(mesh_copy, lengths, FlipType.HYPERBOLIC), 0)
     var uv = parameterize_disk(geom)
@@ -387,7 +389,7 @@ def test_conformal_without_flips() raises:
             h = mesh.next(h)
     for v in mesh.vertices():
         if mesh.is_boundary(v):
-            assert_true(abs(u[v]) <= 1e-13, String(v, ": ", u[v]))
+            assert_true(abs(u[v]) <= 1e-13, String(t"{v}: {u[v]}"))
 
 
 def test_edge_length_geometry() raises:
@@ -395,7 +397,7 @@ def test_edge_length_geometry() raises:
     uniformizes the same way."""
     var geom = _polar_disk(4, 10, 1.0, 0.2)
     var lengths = _lengths(geom)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var intrinsic = EdgeLengthGeometry(mesh^, lengths^)
     var a = uniformize_disk(geom)
     var b = uniformize_disk(intrinsic)

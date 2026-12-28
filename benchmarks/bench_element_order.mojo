@@ -57,16 +57,16 @@ from std.time import perf_counter_ns
 from molina import amd_ordering, cholesky_nonzeros
 
 from mogeometry import (
-    PI,
-    HeatMethodDistanceSolver,
-    ManifoldSurfaceMesh,
-    MeshFileType,
-    SimplePolygonMesh,
-    Vector3,
-    Vertex,
     EdgeData,
     ElementOrder,
     FaceSide,
+    HeatMethodDistanceSolver,
+    ManifoldSurfaceMesh,
+    MeshFileType,
+    PI,
+    SimplePolygonMesh,
+    Vector3,
+    Vertex,
     VertexData,
     VertexPositionGeometry,
     compute_corner_angles_from_positions,
@@ -171,8 +171,8 @@ def reorder(
     are written here."""
     if order == Order.MORTON or order == Order.RCM:
         var out = SimplePolygonMesh(
-            List[List[Int]](copy=soup.polygons),
-            List[Vector3](copy=soup.vertex_coordinates),
+            soup.polygons.copy(),
+            soup.vertex_coordinates.copy(),
         )
         var t0 = perf_counter_ns()
         var r = out.reorder(
@@ -180,17 +180,18 @@ def reorder(
         )
         var new_twins = renumber_twins(twins, r.new_face)
         var ms = _ms(t0)
-        return Reordered(out^, List[Int](copy=r.new_vertex), new_twins^, ms)
+        return Reordered(out^, r.new_vertex.copy(), new_twins^, ms)
     var t0 = perf_counter_ns()
     var nv = len(soup.vertex_coordinates)
     var nf = len(soup.polygons)
     var vertex_order: List[Int]  # new -> old
-    if order == Order.HILBERT:
-        vertex_order = hilbert_order(soup.vertex_coordinates)
-    elif order == Order.RANDOM:
-        vertex_order = shuffled(nv)
-    else:
-        vertex_order = identity(nv)
+    match order:
+        case Order.HILBERT:
+            vertex_order = hilbert_order(soup.vertex_coordinates)
+        case Order.RANDOM:
+            vertex_order = shuffled(nv)
+        case _:
+            vertex_order = identity(nv)
     var rank = List[Int](length=nv, fill=0)
     for i in range(nv):
         rank[vertex_order[i]] = i
@@ -198,12 +199,13 @@ def reorder(
     for i in range(nv):
         positions.append(soup.vertex_coordinates[vertex_order[i]])
     var face_order: List[Int]
-    if order == Order.FILE:
-        face_order = identity(nf)
-    elif order == Order.RANDOM:
-        face_order = shuffled(nf)
-    else:
-        face_order = faces_by_lowest_vertex(soup.polygons, rank)
+    match order:
+        case Order.FILE:
+            face_order = identity(nf)
+        case Order.RANDOM:
+            face_order = shuffled(nf)
+        case _:
+            face_order = faces_by_lowest_vertex(soup.polygons, rank)
     var polygons = List[List[Int]](capacity=nf)
     for k in range(nf):
         ref poly = soup.polygons[face_order[k]]
@@ -317,7 +319,7 @@ def hilbert_order(positions: List[Vector3]) -> List[Int]:
     return radix_order(keys)
 
 
-@always_inline
+@inline(.always)
 def _spread(v: UInt64) -> UInt64:
     """Returns the low 21 bits of `v` spread out to every third bit."""
     var x = v & 0x1FFFFF
@@ -329,7 +331,7 @@ def _spread(v: UInt64) -> UInt64:
     return x
 
 
-@always_inline
+@inline(.always)
 def interleave(x: UInt64, y: UInt64, z: UInt64) -> UInt64:
     """Returns the Morton key of 21-bit coordinates: their bits
     interleaved, `x` highest."""
@@ -393,7 +395,7 @@ struct Cache(Movable):
         self.lines = List[UInt64](length=self.sets * ways, fill=0)
         self.misses = 0
 
-    @always_inline
+    @inline(.always)
     def access(mut self, address: UInt64):
         var line = (address >> 6) + 1
         var base = Int(line % UInt64(self.sets)) * self.ways
@@ -416,7 +418,7 @@ comptime _F_HALFEDGE: UInt64 = 3 << 40
 comptime _V_HALFEDGE: UInt64 = 4 << 40
 
 
-@always_inline
+@inline(.always)
 def _access_all(mut l1: Cache, mut l2: Cache, address: UInt64):
     l1.access(address)
     l2.access(address)

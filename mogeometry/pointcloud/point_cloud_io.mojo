@@ -56,25 +56,16 @@ def _type_from_filename(filename: String, type: String) raises -> String:
     extension in lower case; `obj` or `ply`."""
     var t = type
     if t == "":
-        var found = filename.rfind(".")
-        if not found:
+        guard case .some(dot) = filename.rfind(".") else:
             raise Error(
-                String(
-                    "Could not auto-detect file type to read/write point",
-                    " cloud from ",
-                    filename,
-                )
+                t"Could not auto-detect file type to read/write point cloud"
+                t" from {filename}"
             )
-        t = String(filename[byte = found.value() + 1 :]).lower()
+        t = String(filename[byte = dot + 1 :]).lower()
     if t != "obj" and t != "ply":
         raise Error(
-            String(
-                "Detected file type ",
-                t,
-                " to read/write point cloud from ",
-                filename,
-                ". This is not a supported file type.",
-            )
+            t"Detected file type {t} to read/write point cloud from {filename}."
+            t" This is not a supported file type."
         )
     return t
 
@@ -82,7 +73,7 @@ def _type_from_filename(filename: String, type: String) raises -> String:
 def _check_type(type: String) raises:
     """Raises unless `type` is `obj` or `ply` (the stream forms' check)."""
     if type != "obj" and type != "ply":
-        raise Error(String("Did not recognize point cloud file type ", type))
+        raise Error(t"Did not recognize point cloud file type {type}")
 
 
 def _geometry(
@@ -125,7 +116,7 @@ def read_point_cloud(
     try:
         data = read_file_bytes(filename)
     except e:
-        raise Error(String("couldn't open file ", filename, ": ", e))
+        raise Error(t"couldn't open file {filename}: {e}")
     var ply = read_ply(data^, String(" in ", filename), False)
     return _geometry(ply.positions.copy(), order)
 
@@ -209,4 +200,4 @@ def write_point_cloud(
         with open(filename, "w") as f:
             f.write_bytes(data)
     except e:
-        raise Error(String("couldn't open output file ", filename, ": ", e))
+        raise Error(t"couldn't open output file {filename}: {e}")

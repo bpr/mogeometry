@@ -70,7 +70,7 @@ from molina.parallel import num_chunks, parallel_ranges
 from mogeometry.surface.base_geometry_interface import (
     Quantity,
     depends,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.extrinsic_geometry_interface import (
     ExtrinsicGeometry,
@@ -346,7 +346,7 @@ def compute_vertex_dual_mean_curvature_normals(
 
 def compute_face_areas_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
-) -> FaceData[Float64]:
+) raises -> FaceData[Float64]:
     """Computes each face's area from the positions (half the norm of the
     sum of the cross products of consecutive positions; also for
     polygons).
@@ -357,25 +357,34 @@ def compute_face_areas_from_positions(
 
     Returns:
         The area of each face.
+
+    Raises:
+        Error: If `positions` does not have a value per element of the mesh.
     """
+    positions._check_size(mesh, "compute_face_areas_from_positions")
     var n = mesh.face_index_size()
     var n_slots = mesh.n_faces_capacity()
+    # SAFETY: `faces()` writes every slot of `areas` before it is read.
     var areas = List[Float64](unsafe_uninit_length=n_slots)
     var mp = imm_ptr_to(mesh)
     var pp = imm_ptr(positions.raw())
     var ap = mut_ptr(areas)
 
     def faces(chunk: Int, lo: Int, hi: Int) {mp, pp, ap, n}:
+        # SAFETY: Each chunk writes its own slots of `ap`; the list, the mesh,
+        # and the positions outlive the loop. `pp` has a value for each of the
+        # mesh's vertex indices: `_check_size()` compared their number with the
+        # mesh's.
         for i in range(lo, hi):
-            ap[unsafe_offset=i] = 0.0
+            ap.unsafe_offset(i)[] = 0.0
             if i >= n or mp[].is_dead(Face(i)):
                 continue
             var nrm = Vector3.zero()
             for he in mp[].adjacent_halfedges(Face(i)):
-                var p_a = pp[unsafe_offset=mp[].vertex(he).index()]
-                var p_b = pp[unsafe_offset=mp[].vertex(mp[].next(he)).index()]
+                var p_a = pp.unsafe_offset(mp[].vertex(he).index())[]
+                var p_b = pp.unsafe_offset(mp[].vertex(mp[].next(he)).index())[]
                 nrm += p_a.cross(p_b)
-            ap[unsafe_offset=i] = 0.5 * nrm.norm()
+            ap.unsafe_offset(i)[] = 0.5 * nrm.norm()
 
     parallel_ranges(n_slots, _PARALLEL_ELEMENTS, faces)
     return FaceData[Float64](mesh, _filled=areas^, default=0.0)
@@ -411,22 +420,25 @@ comptime _PARALLEL_ELEMENTS = 16_384
 this many elements (a few hundred microseconds serially)."""
 
 
-@always_inline
+@inline(.always)
 def _halfedge_cotan_from_positions(
     mesh: ManifoldSurfaceMesh,
-    positions: Pointer[Vector3, ImmUntrackedOrigin],
+    positions: Pointer[Vector3, ImmUnsafeUntrackedOrigin],
     h: Halfedge,
     mut triangle: Bool,
 ) -> Float64:
     """Returns half the cotangent of the angle opposite interior halfedge
     `h`, from the positions (indexed by vertex index); clears `triangle`
     if `h`'s face is not a triangle."""
+    # SAFETY: The callers pass a live interior halfedge, so its face's vertices
+    # have valid indices, and storage with a value for each vertex index of
+    # `mesh`.
     var he = h
-    var p_b = positions[unsafe_offset=mesh.vertex(he).index()]
+    var p_b = positions.unsafe_offset(mesh.vertex(he).index())[]
     he = mesh.next(he)
-    var p_c = positions[unsafe_offset=mesh.vertex(he).index()]
+    var p_c = positions.unsafe_offset(mesh.vertex(he).index())[]
     he = mesh.next(he)
-    var p_a = positions[unsafe_offset=mesh.vertex(he).index()]
+    var p_a = positions.unsafe_offset(mesh.vertex(he).index())[]
     if mesh.next(he) != h:
         triangle = False
     var vec_r = p_b - p_a
@@ -455,10 +467,13 @@ def compute_halfedge_cotan_weights_from_positions(
         The cotan weight of each halfedge.
 
     Raises:
-        Error: If a face is not a triangle.
+        Error: If a face is not a triangle, or `positions` does not have a value
+            per element of the mesh.
     """
+    positions._check_size(mesh, "compute_halfedge_cotan_weights_from_positions")
     var n = mesh.halfedge_index_size()
     var n_slots = mesh.n_halfedges_capacity()
+    # SAFETY: `halfedges()` writes every slot of `w` before it is read.
     var w = List[Float64](unsafe_uninit_length=n_slots)
     var not_triangles = List[Bool](
         length=num_chunks(n_slots, _PARALLEL_ELEMENTS), fill=False
@@ -469,16 +484,20 @@ def compute_halfedge_cotan_weights_from_positions(
     var bad = mut_ptr(not_triangles)
 
     def halfedges(chunk: Int, lo: Int, hi: Int) {mp, pp, wp, bad, n}:
+        # SAFETY: Each chunk writes its own slots of `wp` and its own flag in
+        # `bad`; the lists, the mesh, and the positions outlive the loop. `pp`
+        # has a value for each of the mesh's vertex indices: `_check_size()`
+        # compared their number with the mesh's.
         var triangle = True
         for i in range(lo, hi):
             var h = Halfedge(i)
             if i >= n or mp[].is_dead(h) or not mp[].is_interior(h):
-                wp[unsafe_offset=i] = 0.0
+                wp.unsafe_offset(i)[] = 0.0
                 continue
-            wp[unsafe_offset=i] = _halfedge_cotan_from_positions(
+            wp.unsafe_offset(i)[] = _halfedge_cotan_from_positions(
                 mp[], pp, h, triangle
             )
-        bad[unsafe_offset=chunk] = not triangle
+        bad.unsafe_offset(chunk)[] = not triangle
 
     parallel_ranges(n_slots, _PARALLEL_ELEMENTS, halfedges)
     if any_true(not_triangles):
@@ -500,10 +519,13 @@ def compute_edge_cotan_weights_from_positions(
         The cotan weight of each edge.
 
     Raises:
-        Error: If a face is not a triangle.
+        Error: If a face is not a triangle, or `positions` does not have a value
+            per element of the mesh.
     """
+    positions._check_size(mesh, "compute_edge_cotan_weights_from_positions")
     var n = mesh.edge_index_size()
     var n_slots = mesh.n_edges_capacity()
+    # SAFETY: `edges()` writes every slot of `w` before it is read.
     var w = List[Float64](unsafe_uninit_length=n_slots)
     var not_triangles = List[Bool](
         length=num_chunks(n_slots, _PARALLEL_ELEMENTS), fill=False
@@ -514,14 +536,18 @@ def compute_edge_cotan_weights_from_positions(
     var bad = mut_ptr(not_triangles)
 
     def edges(chunk: Int, lo: Int, hi: Int) {mp, pp, wp, bad, n}:
+        # SAFETY: Each chunk writes its own slots of `wp` and its own flag in
+        # `bad`; the lists, the mesh, and the positions outlive the loop. `pp`
+        # has a value for each of the mesh's vertex indices: `_check_size()`
+        # compared their number with the mesh's.
         var triangle = True
         for i in range(lo, hi):
             var s = 0.0
             if i < n and not mp[].is_dead(Edge(i)):
                 for h in mp[].adjacent_interior_halfedges(Edge(i)):
                     s += _halfedge_cotan_from_positions(mp[], pp, h, triangle)
-            wp[unsafe_offset=i] = s
-        bad[unsafe_offset=chunk] = not triangle
+            wp.unsafe_offset(i)[] = s
+        bad.unsafe_offset(chunk)[] = not triangle
 
     parallel_ranges(n_slots, _PARALLEL_ELEMENTS, edges)
     if any_true(not_triangles):
@@ -558,6 +584,8 @@ def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
     var n = len(poly)
     var a = real_array(n + 1, n)
     var b = real_vector(n + 1)
+    # SAFETY: `a` has `(n + 1) n` entries and `b` has `n + 1`, and `i` and `k`
+    # are below `n` in the loops that write them.
     for i in range(n):
         var pk = poly[i]
         var bk1_d2 = 0.0
@@ -608,6 +636,7 @@ def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
     var x = CompleteOrthogonalDecomposition(a).solve(b)
     var weights = List[Float64](capacity=n)
     for i in range(n):
+        # SAFETY: The solution of an `(n + 1) x n` system has `n` entries.
         weights.append(x.unsafe_get(i))
     return weights^
 
@@ -629,8 +658,10 @@ def compute_virtual_refinement_area_weights(
         face's virtual vertex (0 on boundary halfedges).
 
     Raises:
-        Error: If molina cannot allocate the per-face systems.
+        Error: If molina cannot allocate the per-face systems, or `positions`
+            does not have a value per element of the mesh.
     """
+    positions._check_size(mesh, "compute_virtual_refinement_area_weights")
     var weights = HalfedgeData[Float64](mesh, 0.0)
     for f in mesh.faces():
         var w = _virtual_vertex_weights(_face_positions(mesh, positions, f))
@@ -849,8 +880,17 @@ def compute_simple_polygon_laplacian(
         The `V x V` Laplacian.
 
     Raises:
-        Error: If molina cannot build the matrix.
+        Error: If molina cannot build the matrix, or a container does not have a
+            value per element of the mesh.
     """
+    vertex_indices._check_size(mesh, "compute_simple_polygon_laplacian")
+    positions._check_size(mesh, "compute_simple_polygon_laplacian")
+    virtual_refinement_area_weights._check_size(
+        mesh, "compute_simple_polygon_laplacian"
+    )
+    virtual_refinement_area_points._check_size(
+        mesh, "compute_simple_polygon_laplacian"
+    )
     return _assemble_polygon_matrices[_STIFFNESS](
         mesh,
         vertex_indices,
@@ -884,8 +924,21 @@ def compute_simple_polygon_vertex_galerkin_mass_matrix(
         The `V x V` mass matrix.
 
     Raises:
-        Error: If molina cannot build the matrix.
+        Error: If molina cannot build the matrix, or a container does not have a
+            value per element of the mesh.
     """
+    vertex_indices._check_size(
+        mesh, "compute_simple_polygon_vertex_galerkin_mass_matrix"
+    )
+    positions._check_size(
+        mesh, "compute_simple_polygon_vertex_galerkin_mass_matrix"
+    )
+    virtual_refinement_area_weights._check_size(
+        mesh, "compute_simple_polygon_vertex_galerkin_mass_matrix"
+    )
+    virtual_refinement_area_points._check_size(
+        mesh, "compute_simple_polygon_vertex_galerkin_mass_matrix"
+    )
     return _assemble_polygon_matrices[_GALERKIN](
         mesh,
         vertex_indices,
@@ -918,8 +971,21 @@ def compute_simple_polygon_vertex_lumped_mass_matrix(
         The `V x V` diagonal mass matrix.
 
     Raises:
-        Error: If molina cannot build the matrix.
+        Error: If molina cannot build the matrix, or a container does not have a
+            value per element of the mesh.
     """
+    vertex_indices._check_size(
+        mesh, "compute_simple_polygon_vertex_lumped_mass_matrix"
+    )
+    positions._check_size(
+        mesh, "compute_simple_polygon_vertex_lumped_mass_matrix"
+    )
+    virtual_refinement_area_weights._check_size(
+        mesh, "compute_simple_polygon_vertex_lumped_mass_matrix"
+    )
+    virtual_refinement_area_points._check_size(
+        mesh, "compute_simple_polygon_vertex_lumped_mass_matrix"
+    )
     return _assemble_polygon_matrices[_LUMPED](
         mesh,
         vertex_indices,
@@ -949,8 +1015,16 @@ def compute_simple_polygon_prolongation_matrix(
         The `(V + F) x V` prolongation.
 
     Raises:
-        Error: If molina cannot build the matrix.
+        Error: If molina cannot build the matrix, or a container does not have a
+            value per element of the mesh.
     """
+    vertex_indices._check_size(
+        mesh, "compute_simple_polygon_prolongation_matrix"
+    )
+    face_indices._check_size(mesh, "compute_simple_polygon_prolongation_matrix")
+    virtual_refinement_area_weights._check_size(
+        mesh, "compute_simple_polygon_prolongation_matrix"
+    )
     var nv = mesh.n_vertices()
     var nf = mesh.n_faces()
     var rows = List[Int](capacity=nv + mesh.n_halfedges())
@@ -1014,8 +1088,15 @@ def compute_simple_polygon_gradient_matrix(
         rows `3k, 3k + 1, 3k + 2`).
 
     Raises:
-        Error: If molina cannot build the matrix.
+        Error: If molina cannot build the matrix, or a container does not have a
+            value per element of the mesh.
     """
+    vertex_indices._check_size(mesh, "compute_simple_polygon_gradient_matrix")
+    face_indices._check_size(mesh, "compute_simple_polygon_gradient_matrix")
+    positions._check_size(mesh, "compute_simple_polygon_gradient_matrix")
+    virtual_refinement_area_points._check_size(
+        mesh, "compute_simple_polygon_gradient_matrix"
+    )
     var nv = mesh.n_vertices()
     var nf = mesh.n_faces()
     var rows = List[Int]()
@@ -1071,9 +1152,14 @@ def compute_simple_polygon_divergence_matrix(
         The `V x 3T` divergence.
 
     Raises:
-        Error: If the gradient is not this mesh's, or molina cannot build
-            the matrix.
+        Error: If the gradient is not this mesh's, molina cannot build the
+            matrix, or a container does not have a value per element of the
+            mesh.
     """
+    positions._check_size(mesh, "compute_simple_polygon_divergence_matrix")
+    virtual_refinement_area_points._check_size(
+        mesh, "compute_simple_polygon_divergence_matrix"
+    )
     var areas = List[Float64](capacity=simple_polygon_gradient_matrix.nrows)
     for f in mesh.faces():
         var ap = virtual_refinement_area_points[f]
@@ -1190,8 +1276,18 @@ def compute_simple_polygon_vertex_connection_laplacian(
         (`ComplexTriplets.to_real`).
 
     Raises:
-        Error: If the Laplacian is not this mesh's.
+        Error: If the Laplacian is not this mesh's, or a container does not have
+            a value per element of the mesh.
     """
+    vertex_indices._check_size(
+        mesh, "compute_simple_polygon_vertex_connection_laplacian"
+    )
+    vertex_normals._check_size(
+        mesh, "compute_simple_polygon_vertex_connection_laplacian"
+    )
+    vertex_tangent_basis._check_size(
+        mesh, "compute_simple_polygon_vertex_connection_laplacian"
+    )
     ref lap = simple_polygon_laplacian
     # The rotation for each stored entry: entry (i, j) holds r_ij, the
     # rotation from i to j, for i < j; entry (j, i) its conjugate.
@@ -1360,7 +1456,11 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the positions.
         """
         self._check[Quantity.VERTEX_POSITIONS]()
-        return widen[origin](self._cache().vertex_positions.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
+            self._cache().vertex_positions.unsafe_value()
+        )
 
     def face_centroids[
         origin: ImmOrigin
@@ -1375,7 +1475,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the centroids.
         """
         self._check[Quantity.FACE_CENTROIDS]()
-        return widen[origin](self._cache().face_centroids.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().face_centroids.unsafe_value())
 
     def face_normals[
         origin: ImmOrigin
@@ -1389,7 +1491,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the normals.
         """
         self._check[Quantity.FACE_NORMALS]()
-        return widen[origin](self._cache().face_normals.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().face_normals.unsafe_value())
 
     def vertex_normals[
         origin: ImmOrigin
@@ -1404,7 +1508,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the normals.
         """
         self._check[Quantity.VERTEX_NORMALS]()
-        return widen[origin](self._cache().vertex_normals.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](self._cache().vertex_normals.unsafe_value())
 
     def face_tangent_basis[
         origin: ImmOrigin
@@ -1419,7 +1525,11 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the bases.
         """
         self._check[Quantity.FACE_TANGENT_BASIS]()
-        return widen[origin](self._cache().face_tangent_basis.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
+            self._cache().face_tangent_basis.unsafe_value()
+        )
 
     def vertex_tangent_basis[
         origin: ImmOrigin
@@ -1434,7 +1544,11 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the bases.
         """
         self._check[Quantity.VERTEX_TANGENT_BASIS]()
-        return widen[origin](self._cache().vertex_tangent_basis.unsafe_value())
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
+            self._cache().vertex_tangent_basis.unsafe_value()
+        )
 
     def vertex_dual_mean_curvature_normals[
         origin: ImmOrigin
@@ -1449,7 +1563,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the normals.
         """
         self._check[Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().vertex_dual_mean_curvature_normals.unsafe_value()
         )
 
@@ -1466,7 +1582,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the weights.
         """
         self._check[Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().virtual_refinement_area_weights.unsafe_value()
         )
 
@@ -1483,7 +1601,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the points.
         """
         self._check[Quantity.VIRTUAL_REFINEMENT_AREA_POINTS]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().virtual_refinement_area_points.unsafe_value()
         )
 
@@ -1500,7 +1620,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_LAPLACIAN]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_laplacian.unsafe_value()
         )
 
@@ -1517,7 +1639,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_vertex_galerkin_mass_matrix.unsafe_value()
         )
 
@@ -1534,7 +1658,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_vertex_lumped_mass_matrix.unsafe_value()
         )
 
@@ -1551,7 +1677,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_prolongation_matrix.unsafe_value()
         )
 
@@ -1568,7 +1696,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_gradient_matrix.unsafe_value()
         )
 
@@ -1585,7 +1715,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_divergence_matrix.unsafe_value()
         )
 
@@ -1603,7 +1735,9 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             A reference to the matrix.
         """
         self._check[Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
-        return widen[origin](
+        # SAFETY: `_check()` stops the program if the quantity is not stored,
+        # and the quantity is part of `self`.
+        return unsafe_widen[origin](
             self._cache().simple_polygon_vertex_connection_laplacian.unsafe_value()
         )
 
@@ -1623,153 +1757,157 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
                 the quantity is the positions (which a realization
                 provides).
         """
-        comptime if quantity == Quantity.VERTEX_POSITIONS:
-            raise Error("vertex positions are given by the realization")
-        elif quantity == Quantity.EDGE_LENGTHS:
-            var r = compute_edge_lengths_from_positions(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().edge_lengths = r^
-        elif quantity == Quantity.FACE_AREAS:
-            var r = compute_face_areas_from_positions(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().face_areas = r^
-        elif quantity == Quantity.CORNER_ANGLES:
-            var r = compute_corner_angles_from_positions(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().corner_angles = r^
-        elif quantity == Quantity.HALFEDGE_COTAN_WEIGHTS:
-            var r = compute_halfedge_cotan_weights_from_positions(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().halfedge_cotan_weights = r^
-        elif quantity == Quantity.EDGE_COTAN_WEIGHTS:
-            var r = compute_edge_cotan_weights_from_positions(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().edge_cotan_weights = r^
-        elif quantity == Quantity.EDGE_DIHEDRAL_ANGLES:
-            var r = compute_edge_dihedral_angles(
-                self.mesh(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().face_normals.unsafe_value(),
-            )
-            self._cache().edge_dihedral_angles = r^
-        elif quantity == Quantity.FACE_CENTROIDS:
-            var r = compute_face_centroids(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().face_centroids = r^
-        elif quantity == Quantity.FACE_NORMALS:
-            var r = compute_face_normals(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().face_normals = r^
-        elif quantity == Quantity.VERTEX_NORMALS:
-            var r = compute_vertex_normals(
-                self.mesh(),
-                self._cache().face_normals.unsafe_value(),
-                self._cache().corner_angles.unsafe_value(),
-            )
-            self._cache().vertex_normals = r^
-        elif quantity == Quantity.FACE_TANGENT_BASIS:
-            var r = compute_face_tangent_basis(
-                self.mesh(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().face_normals.unsafe_value(),
-                self._cache().halfedge_vectors_in_face.unsafe_value(),
-            )
-            self._cache().face_tangent_basis = r^
-        elif quantity == Quantity.VERTEX_TANGENT_BASIS:
-            var r = compute_vertex_tangent_basis(
-                self.mesh(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().vertex_normals.unsafe_value(),
-                self._cache().halfedge_vectors_in_vertex.unsafe_value(),
-            )
-            self._cache().vertex_tangent_basis = r^
-        elif quantity == Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
-            var r = compute_vertex_dual_mean_curvature_normals(
-                self.mesh(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().edge_cotan_weights.unsafe_value(),
-            )
-            self._cache().vertex_dual_mean_curvature_normals = r^
-        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
-            var r = compute_virtual_refinement_area_weights(
-                self.mesh(), self._cache().vertex_positions.unsafe_value()
-            )
-            self._cache().virtual_refinement_area_weights = r^
-        elif quantity == Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
-            var r = compute_virtual_refinement_area_points(
-                self.mesh(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().virtual_refinement_area_weights.unsafe_value(),
-            )
-            self._cache().virtual_refinement_area_points = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_LAPLACIAN:
-            var r = compute_simple_polygon_laplacian(
-                self.mesh(),
-                self._cache().vertex_indices.unsafe_value(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().virtual_refinement_area_weights.unsafe_value(),
-                self._cache().virtual_refinement_area_points.unsafe_value(),
-            )
-            self._cache().simple_polygon_laplacian = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
-            var r = compute_simple_polygon_vertex_galerkin_mass_matrix(
-                self.mesh(),
-                self._cache().vertex_indices.unsafe_value(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().virtual_refinement_area_weights.unsafe_value(),
-                self._cache().virtual_refinement_area_points.unsafe_value(),
-            )
-            self._cache().simple_polygon_vertex_galerkin_mass_matrix = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
-            var r = compute_simple_polygon_vertex_lumped_mass_matrix(
-                self.mesh(),
-                self._cache().vertex_indices.unsafe_value(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().virtual_refinement_area_weights.unsafe_value(),
-                self._cache().virtual_refinement_area_points.unsafe_value(),
-            )
-            self._cache().simple_polygon_vertex_lumped_mass_matrix = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
-            var r = compute_simple_polygon_prolongation_matrix(
-                self.mesh(),
-                self._cache().vertex_indices.unsafe_value(),
-                self._cache().face_indices.unsafe_value(),
-                self._cache().virtual_refinement_area_weights.unsafe_value(),
-            )
-            self._cache().simple_polygon_prolongation_matrix = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
-            var r = compute_simple_polygon_gradient_matrix(
-                self.mesh(),
-                self._cache().vertex_indices.unsafe_value(),
-                self._cache().face_indices.unsafe_value(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().virtual_refinement_area_points.unsafe_value(),
-                self._cache().simple_polygon_prolongation_matrix.unsafe_value(),
-            )
-            self._cache().simple_polygon_gradient_matrix = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
-            var r = compute_simple_polygon_divergence_matrix(
-                self.mesh(),
-                self._cache().vertex_positions.unsafe_value(),
-                self._cache().virtual_refinement_area_points.unsafe_value(),
-                self._cache().simple_polygon_gradient_matrix.unsafe_value(),
-            )
-            self._cache().simple_polygon_divergence_matrix = r^
-        elif quantity == Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
-            var r = compute_simple_polygon_vertex_connection_laplacian(
-                self.mesh(),
-                self._cache().vertex_indices.unsafe_value(),
-                self._cache().simple_polygon_laplacian.unsafe_value(),
-                self._cache().vertex_normals.unsafe_value(),
-                self._cache().vertex_tangent_basis.unsafe_value(),
-            )
-            self._cache().simple_polygon_vertex_connection_laplacian = r^
-        else:
-            self._compute_extrinsic[quantity]()
+        # SAFETY: `_ensure()` stores every quantity `_dependencies()` names
+        # before it calls `_compute()`, and each case below reads only those
+        # `embedded_dependencies()` names for it, so no `Optional` is empty.
+        comptime match quantity:
+            case Quantity.VERTEX_POSITIONS:
+                raise Error("vertex positions are given by the realization")
+            case Quantity.EDGE_LENGTHS:
+                var r = compute_edge_lengths_from_positions(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().edge_lengths = r^
+            case Quantity.FACE_AREAS:
+                var r = compute_face_areas_from_positions(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().face_areas = r^
+            case Quantity.CORNER_ANGLES:
+                var r = compute_corner_angles_from_positions(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().corner_angles = r^
+            case Quantity.HALFEDGE_COTAN_WEIGHTS:
+                var r = compute_halfedge_cotan_weights_from_positions(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().halfedge_cotan_weights = r^
+            case Quantity.EDGE_COTAN_WEIGHTS:
+                var r = compute_edge_cotan_weights_from_positions(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().edge_cotan_weights = r^
+            case Quantity.EDGE_DIHEDRAL_ANGLES:
+                var r = compute_edge_dihedral_angles(
+                    self.mesh(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().face_normals.unsafe_value(),
+                )
+                self._cache().edge_dihedral_angles = r^
+            case Quantity.FACE_CENTROIDS:
+                var r = compute_face_centroids(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().face_centroids = r^
+            case Quantity.FACE_NORMALS:
+                var r = compute_face_normals(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().face_normals = r^
+            case Quantity.VERTEX_NORMALS:
+                var r = compute_vertex_normals(
+                    self.mesh(),
+                    self._cache().face_normals.unsafe_value(),
+                    self._cache().corner_angles.unsafe_value(),
+                )
+                self._cache().vertex_normals = r^
+            case Quantity.FACE_TANGENT_BASIS:
+                var r = compute_face_tangent_basis(
+                    self.mesh(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().face_normals.unsafe_value(),
+                    self._cache().halfedge_vectors_in_face.unsafe_value(),
+                )
+                self._cache().face_tangent_basis = r^
+            case Quantity.VERTEX_TANGENT_BASIS:
+                var r = compute_vertex_tangent_basis(
+                    self.mesh(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().vertex_normals.unsafe_value(),
+                    self._cache().halfedge_vectors_in_vertex.unsafe_value(),
+                )
+                self._cache().vertex_tangent_basis = r^
+            case Quantity.VERTEX_DUAL_MEAN_CURVATURE_NORMALS:
+                var r = compute_vertex_dual_mean_curvature_normals(
+                    self.mesh(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().edge_cotan_weights.unsafe_value(),
+                )
+                self._cache().vertex_dual_mean_curvature_normals = r^
+            case Quantity.VIRTUAL_REFINEMENT_AREA_WEIGHTS:
+                var r = compute_virtual_refinement_area_weights(
+                    self.mesh(), self._cache().vertex_positions.unsafe_value()
+                )
+                self._cache().virtual_refinement_area_weights = r^
+            case Quantity.VIRTUAL_REFINEMENT_AREA_POINTS:
+                var r = compute_virtual_refinement_area_points(
+                    self.mesh(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().virtual_refinement_area_weights.unsafe_value(),
+                )
+                self._cache().virtual_refinement_area_points = r^
+            case Quantity.SIMPLE_POLYGON_LAPLACIAN:
+                var r = compute_simple_polygon_laplacian(
+                    self.mesh(),
+                    self._cache().vertex_indices.unsafe_value(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().virtual_refinement_area_weights.unsafe_value(),
+                    self._cache().virtual_refinement_area_points.unsafe_value(),
+                )
+                self._cache().simple_polygon_laplacian = r^
+            case Quantity.SIMPLE_POLYGON_VERTEX_GALERKIN_MASS_MATRIX:
+                var r = compute_simple_polygon_vertex_galerkin_mass_matrix(
+                    self.mesh(),
+                    self._cache().vertex_indices.unsafe_value(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().virtual_refinement_area_weights.unsafe_value(),
+                    self._cache().virtual_refinement_area_points.unsafe_value(),
+                )
+                self._cache().simple_polygon_vertex_galerkin_mass_matrix = r^
+            case Quantity.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX:
+                var r = compute_simple_polygon_vertex_lumped_mass_matrix(
+                    self.mesh(),
+                    self._cache().vertex_indices.unsafe_value(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().virtual_refinement_area_weights.unsafe_value(),
+                    self._cache().virtual_refinement_area_points.unsafe_value(),
+                )
+                self._cache().simple_polygon_vertex_lumped_mass_matrix = r^
+            case Quantity.SIMPLE_POLYGON_PROLONGATION_MATRIX:
+                var r = compute_simple_polygon_prolongation_matrix(
+                    self.mesh(),
+                    self._cache().vertex_indices.unsafe_value(),
+                    self._cache().face_indices.unsafe_value(),
+                    self._cache().virtual_refinement_area_weights.unsafe_value(),
+                )
+                self._cache().simple_polygon_prolongation_matrix = r^
+            case Quantity.SIMPLE_POLYGON_GRADIENT_MATRIX:
+                var r = compute_simple_polygon_gradient_matrix(
+                    self.mesh(),
+                    self._cache().vertex_indices.unsafe_value(),
+                    self._cache().face_indices.unsafe_value(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().virtual_refinement_area_points.unsafe_value(),
+                    self._cache().simple_polygon_prolongation_matrix.unsafe_value(),
+                )
+                self._cache().simple_polygon_gradient_matrix = r^
+            case Quantity.SIMPLE_POLYGON_DIVERGENCE_MATRIX:
+                var r = compute_simple_polygon_divergence_matrix(
+                    self.mesh(),
+                    self._cache().vertex_positions.unsafe_value(),
+                    self._cache().virtual_refinement_area_points.unsafe_value(),
+                    self._cache().simple_polygon_gradient_matrix.unsafe_value(),
+                )
+                self._cache().simple_polygon_divergence_matrix = r^
+            case Quantity.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN:
+                var r = compute_simple_polygon_vertex_connection_laplacian(
+                    self.mesh(),
+                    self._cache().vertex_indices.unsafe_value(),
+                    self._cache().simple_polygon_laplacian.unsafe_value(),
+                    self._cache().vertex_normals.unsafe_value(),
+                    self._cache().vertex_tangent_basis.unsafe_value(),
+                )
+                self._cache().simple_polygon_vertex_connection_laplacian = r^
+            case _:
+                self._compute_extrinsic[quantity]()

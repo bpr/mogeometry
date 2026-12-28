@@ -70,7 +70,7 @@ if hit.hit:
 ```
 """
 
-from std.math import inf, isfinite, isnan, sqrt
+from std.math import inf, isnan
 
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.embedded_geometry_interface import EmbeddedGeometry
@@ -105,7 +105,7 @@ struct RayHitResult(ImplicitlyCopyable, Movable, Writable):
     def __init__(out self):
         """Makes a miss."""
         self.hit = False
-        self.t = inf[DType.float64]()
+        self.t = inf[.float64]()
         self.face_index = INVALID_IND
         self.face_coords = Vector3.zero()
 
@@ -163,9 +163,7 @@ def to_surface_point(
         Face(hit.face_index)
     ):
         raise Error(
-            String(
-                "to_surface_point: face ", hit.face_index, " is not in the mesh"
-            )
+            t"to_surface_point: face {hit.face_index} is not in the mesh"
         )
     return SurfacePoint(Face(hit.face_index), hit.face_coords)
 
@@ -289,9 +287,7 @@ struct MeshRayTracer(Movable):
             for i in poly:
                 vertices.append(i)
             faces.append(f)
-        self = Self(
-            List[Vector3](copy=mesh.vertex_coordinates), vertices^, faces^
-        )
+        self = Self(mesh.vertex_coordinates.copy(), vertices^, faces^)
 
     def __init__(
         out self,
@@ -311,18 +307,14 @@ struct MeshRayTracer(Movable):
                 triangle uses is not finite.
         """
         var n = len(faces)
-        var lower = Vector3.constant(inf[DType.float64]())
+        var lower = Vector3.constant(inf[.float64]())
         var upper = -lower
         for i in vertices:
             if not (0 <= i < len(positions)):
-                raise Error(
-                    String("MeshRayTracer: vertex index ", i, " out of range")
-                )
+                raise Error(t"MeshRayTracer: vertex index {i} out of range")
             var p = positions[i]
             if not p.is_finite():
-                raise Error(
-                    String("MeshRayTracer: vertex ", i, " is not finite")
-                )
+                raise Error(t"MeshRayTracer: vertex {i} is not finite")
             lower = lower.componentwise_min(p)
             upper = upper.componentwise_max(p)
         self._length_scale = (upper - lower).norm() if n > 0 else 0.0
@@ -354,7 +346,7 @@ struct MeshRayTracer(Movable):
         origin: Vector3,
         direction: Vector3,
         min_distance: Optional[Float64] = None,
-        max_distance: Float64 = inf[DType.float64](),
+        max_distance: Float64 = inf[.float64](),
     ) raises -> RayHitResult:
         """Finds where a ray first meets the mesh.
 
@@ -410,18 +402,19 @@ struct MeshRayTracer(Movable):
                     stack.append(node.first)
                 continue
             for k in range(node.first, node.first + node.count):
-                var c = self._intersect(ray, k)
-                if not c or c.value().t < t_min or c.value().t > best:
+                guard case .some(c) = self._intersect(ray, k) else:
+                    continue
+                if c.t < t_min or c.t > best:
                     continue
                 if (
-                    c.value().t == best
+                    c.t == best
                     and best_tri >= 0
                     and self._faces[k] >= self._faces[best_tri]
                 ):
                     continue
-                best = c.value().t
+                best = c.t
                 best_tri = k
-                best_hit = c.value()
+                best_hit = c
         if best_tri < 0:
             return RayHitResult()
         var r = 1.0 / best_hit.det
@@ -458,15 +451,12 @@ struct MeshRayTracer(Movable):
             for k in range(node.first, node.first + node.count):
                 if self._faces[k] == skip_face:
                     continue
-                var c = self._intersect(ray, k)
-                if not c or not (c.value().t > 0.0):
+                guard case .some(c) = self._intersect(ray, k) else:
+                    continue
+                if not (c.t > 0.0):
                     continue
                 count += 1
-                if (
-                    c.value().u == 0.0
-                    or c.value().v == 0.0
-                    or c.value().w == 0.0
-                ):
+                if c.u == 0.0 or c.v == 0.0 or c.w == 0.0:
                     ambiguous = True
         return _Crossings(count, ambiguous)
 
@@ -556,17 +546,17 @@ def _box(ray: _Ray, lower: Vector3, upper: Vector3) -> Tuple[Float64, Float64]:
     """Returns the ray parameters where the ray enters and leaves a box,
     widened by their rounding error so that no box the ray meets is missed
     (entering after leaving means it misses)."""
-    var near = -inf[DType.float64]()
-    var far = inf[DType.float64]()
+    var near = -inf[.float64]()
+    var far = inf[.float64]()
     for i in range(3):
         var o = ray.origin[i]
         if (
-            ray.inverse[i] == inf[DType.float64]()
-            or ray.inverse[i] == -inf[DType.float64]()
+            ray.inverse[i] == inf[.float64]()
+            or ray.inverse[i] == -inf[.float64]()
         ):
             # parallel to this axis' slabs
             if o < lower[i] or o > upper[i]:
-                return (inf[DType.float64](), -inf[DType.float64]())
+                return (inf[.float64](), -inf[.float64]())
             continue
         var t0 = (lower[i] - o) * ray.inverse[i]
         var t1 = (upper[i] - o) * ray.inverse[i]
@@ -613,7 +603,7 @@ def _build(
     nodes = List[_Node]()
     if n == 0:
         return order^
-    var big = Vector3.constant(inf[DType.float64]())
+    var big = Vector3.constant(inf[.float64]())
     nodes.append(_Node(big, -big, 0, n, 0))
     # nodes to split: their index (their range is first, count)
     var pending = List[Int]()
@@ -678,7 +668,7 @@ def _build(
             var ll = big
             var lu = -big
             var lc = 0
-            var best_cost = inf[DType.float64]()
+            var best_cost = inf[.float64]()
             var split = -1
             for b in range(1, _BINS):
                 ll = ll.componentwise_min(bin_lower[b - 1])

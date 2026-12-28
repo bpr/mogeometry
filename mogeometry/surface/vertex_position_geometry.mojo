@@ -40,7 +40,7 @@ from mogeometry.surface.base_geometry_interface import (
     GeometryCache,
     GeometryLevel,
     Quantity,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.embedded_geometry_interface import (
     EmbeddedGeometry,
@@ -127,7 +127,7 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         Returns:
             A reference to it.
         """
-        return widen[origin](self._mesh)
+        return unsafe_widen[origin](self._mesh)
 
     def _cache(ref self) -> ref[self] GeometryCache:
         """Returns the stored quantities.
@@ -135,6 +135,8 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         Returns:
             A reference to the cache.
         """
+        # SAFETY: `self._c` is a field of `self`, so it lives as long as `self`
+        # does.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
     def _sync_input(mut self) raises:
@@ -143,6 +145,8 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: `_init_input()`, which every constructor calls, stores the
+        # input, and `refresh()` and `purge()` never drop it.
         self._c.vertex_positions.unsafe_value().sync(self._mesh)
 
     def _compute[quantity: Int](mut self) raises:
@@ -219,6 +223,9 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: `_init_input()`, which every constructor calls, stores the
+        # input, and `refresh()` and `purge()` never drop it. `self._c` is a
+        # field of `self`, so the reference may have its origin.
         self._c.vertex_positions.unsafe_value().sync(self._mesh)
         self._c.input_changed = True
         return Pointer(
@@ -335,8 +342,10 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         var p_a = self._p(self._mesh.vertex(he))
         debug_assert[assert_mode="safe"](
             self._mesh.next(he) == h,
-            "halfedge_cotan_weight: expected a triangle, found a face of",
-            " another degree",
+            (
+                "halfedge_cotan_weight: expected a triangle, found a face of"
+                " another degree"
+            ),
         )
         var vec_r = p_b - p_a
         var vec_l = p_c - p_a
@@ -494,9 +503,11 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         self._c.computed |= UInt64(1) << UInt64(Quantity.VERTEX_POSITIONS)
         self._c.counts[Quantity.VERTEX_POSITIONS] = 1
 
-    @always_inline
+    @inline(.always)
     def _p(self, v: Vertex) -> Vector3:
         """Returns a vertex's position."""
+        # SAFETY: The constructors store the input (`_init_input()`), and
+        # nothing drops it.
         return self._c.vertex_positions.unsafe_value()[v]
 
     def _principal_curvature[maximum: Bool](self, v: Vertex) -> Float64:

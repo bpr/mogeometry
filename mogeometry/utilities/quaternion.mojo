@@ -43,7 +43,7 @@ the rotated vector, as a quaternion with no real part.
 Examples:
 
 ```mojo
-from std.math import cos, sin
+from std.math import sin
 from mogeometry import Quaternion, Vector3
 
 var i = Quaternion(0.0, 1.0, 0.0, 0.0)
@@ -101,7 +101,7 @@ struct Quaternion(
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, re: Float64, i: Float64, j: Float64, k: Float64):
         """Makes the quaternion `re + i i + j j + k k`.
 
@@ -114,7 +114,7 @@ struct Quaternion(
         self.re = re
         self.im = Vector3(i, j, k)
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, re: Float64, im: Vector3):
         """Makes the quaternion with real part `re` and imaginary part `im`.
 
@@ -125,7 +125,7 @@ struct Quaternion(
         self.re = re
         self.im = im
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, re: Float64):
         """Makes a real quaternion (its imaginary part zero).
 
@@ -135,7 +135,7 @@ struct Quaternion(
         self.re = re
         self.im = Vector3.zero()
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, im: Vector3):
         """Makes an imaginary quaternion (its real part zero), as a vector in
         space is written to be rotated.
@@ -394,7 +394,7 @@ struct Quaternion(
     # Methods
     # ===------------------------------------------------------------------=== #
 
-    def to_matrix(self) -> Array[SIMD[DType.float64, 4], 4]:
+    def to_matrix(self) -> Array[SIMD[.float64, 4], 4]:
         """Returns the 4 x 4 matrix of multiplication by `self` on the left:
         applied to `q`'s components `(re, i, j, k)`, it gives those of
         `self * q`.
@@ -406,11 +406,11 @@ struct Quaternion(
         var x = self.im.x
         var y = self.im.y
         var z = self.im.z
-        var m: Array[SIMD[DType.float64, 4], 4] = [
-            SIMD[DType.float64, 4](s, -x, -y, -z),
-            SIMD[DType.float64, 4](x, s, -z, y),
-            SIMD[DType.float64, 4](y, z, s, -x),
-            SIMD[DType.float64, 4](z, -y, x, s),
+        var m: Array[SIMD[.float64, 4], 4] = [
+            SIMD[.float64, 4](s, -x, -y, -z),
+            SIMD[.float64, 4](x, s, -z, y),
+            SIMD[.float64, 4](y, z, s, -x),
+            SIMD[.float64, 4](z, -y, x, s),
         ]
         return m^
 
@@ -506,7 +506,7 @@ struct Quaternion(
         # a small angle and can leave [-1, 1] by rounding)
         var sum_len = (p0 + p1).norm()
         if sum_len == 0.0:
-            var n = nan[DType.float64]()
+            var n = nan[.float64]()
             return Self(n, n, n, n)
         var theta = 2.0 * atan2((p0 - p1).norm(), sum_len)
         if theta == 0.0:

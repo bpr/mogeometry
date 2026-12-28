@@ -5,11 +5,17 @@
 
 from std.math import cos, inf, isfinite, sin, sqrt
 from std.memory import bitcast
-from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from std.testing import (
+    TestSuite,
+    assert_equal,
+    assert_raises,
+    assert_true,
+)
 
 from mogeometry import (
     EdgeData,
     EdgeLengthGeometry,
+    Face,
     Halfedge,
     InitialDistance,
     ManifoldSurfaceMesh,
@@ -38,7 +44,7 @@ heap), so only rounding differs."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -110,56 +116,57 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "query":
-                var q = Query()
-                q.name = String(x[1])
-                q.signed = atol(x[2]) == 1
-                q.vertices = atol(x[3]) == 1
-                for _ in range(atol(x[4])):
-                    var y = lines[i].split(" ")
+                case "query":
+                    var q = Query()
+                    q.name = String(x[1])
+                    q.signed = atol(x[2]) == 1
+                    q.vertices = atol(x[3]) == 1
+                    for _ in range(atol(x[4])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var curve = List[Source]()
+                        var k = 2
+                        for _ in range(atol(y[1])):
+                            curve.append(_source(y, k))
+                        q.curves.append(curve^)
+                    var r = lines[i].split(" ")
                     i += 1
-                    var curve = List[Source]()
-                    var k = 2
-                    for _ in range(atol(y[1])):
-                        curve.append(_source(y, k))
-                    q.curves.append(curve^)
-                var r = lines[i].split(" ")
-                i += 1
-                if r[0] == "threw":
-                    q.threw = True
-                else:
-                    q.stride = atol(r[1])
-                    for j in range(atol(r[2])):
-                        q.vals.append(_bits(r[3 + j]))
-                c.queries.append(q^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                    if r[0] == "threw":
+                        q.threw = True
+                    else:
+                        q.stride = atol(r[1])
+                        for j in range(atol(r[2])):
+                            q.vals.append(_bits(r[3 + j]))
+                    c.queries.append(q^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -290,7 +297,7 @@ def test_fmm_matches_geometry_central() raises:
                 k += 1
             assert_equal(j, len(q.vals), label)
             worst[q.name] = max(worst.get(q.name, 0.0), err)
-            assert_true(err <= TOLERANCE, String(label, err, " roundoffs"))
+            assert_true(err <= TOLERANCE, String(t"{label}{err} roundoffs"))
     for e in worst.items():
         print("   ", e.key, "worst:", e.value, "roundoffs")
     # signed_gap, on every mesh
@@ -354,11 +361,11 @@ def test_point_source_on_a_flat_grid() raises:
                 var y = Float64(j - n // 2) * h
                 var e = sqrt(x * x + y * y)
                 var got = d[mesh.vertex(i * n + j)]
-                assert_true(got >= e - 4 * EPS, String(i, " ", j))
+                assert_true(got >= e - 4 * EPS, String(t"{i} {j}"))
                 if i == n // 2 or j == n // 2:
-                    assert_true(abs(got - e) <= 2 * EPS, String(i, " ", j))
+                    assert_true(abs(got - e) <= 2 * EPS, String(t"{i} {j}"))
                 worst = max(worst, got - e)
-        assert_true(worst < previous, String(n, " ", worst))
+        assert_true(worst < previous, String(t"{n} {worst}"))
         previous = worst
         var shifted = fmm_distance(geom, [InitialDistance(c, 0.37)])
         for v in mesh.vertices():
@@ -613,13 +620,13 @@ def test_loop_around_a_torus_tube() raises:
         for k in range(1, n // 2):
             var a = phi[mesh.vertex(k * m + j)]
             var b = phi[mesh.vertex((n - k) * m + j)]
-            assert_true(s * a > 0 and s * b < 0, String(k, " ", j))
+            assert_true(s * a > 0 and s * b < 0, String(t"{k} {j}"))
             # growing away from the loop on both sides
             if k + 1 < n // 2:
                 var a1 = phi[mesh.vertex((k + 1) * m + j)]
                 var b1 = phi[mesh.vertex((n - k - 1) * m + j)]
-                assert_true(abs(a1) > abs(a), String(k, " ", j))
-                assert_true(abs(b1) > abs(b), String(k, " ", j))
+                assert_true(abs(a1) > abs(a), String(t"{k} {j}"))
+                assert_true(abs(b1) > abs(b), String(t"{k} {j}"))
         # the middle ring goes to the side that reaches it first
         var mid = abs(phi[mesh.vertex((n // 2) * m + j)])
         var before = abs(phi[mesh.vertex((n // 2 - 1) * m + j)])
@@ -685,7 +692,7 @@ def test_errors_and_unreached_components() raises:
     var two = make_manifold_surface_mesh_and_geometry(faces, ps)
     var d = fmm_distance(two, [InitialDistance(two.mesh().vertex(0))])
     assert_equal(d[two.mesh().vertex(1)], 1.0)
-    assert_equal(d[two.mesh().vertex(4)], inf[DType.float64]())
+    assert_equal(d[two.mesh().vertex(4)], inf[.float64]())
     var grid = _grid(6, 0.2)
     ref mesh = grid.mesh()
     with assert_raises(contains="share a face"):
@@ -704,6 +711,26 @@ def test_errors_and_unreached_components() raises:
     var quad = make_manifold_surface_mesh_and_geometry(quads, qs)
     with assert_raises(contains="triangle"):
         _ = fmm_distance(quad, [InitialDistance(quad.mesh().vertex(0))])
+
+
+def test_rejects_sources_off_the_mesh() raises:
+    """A source out of range, or deleted, raises."""
+    var geom = _grid(7, 0.2)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    for bad in [
+        SurfacePoint(dead),
+        SurfacePoint(Vertex(1_000_000)),
+        SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
+    ]:
+        with assert_raises(contains="there is no element"):
+            _ = fmm_distance(geom, [InitialDistance(bad)])
 
 
 def main() raises:

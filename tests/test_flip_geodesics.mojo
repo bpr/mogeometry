@@ -4,7 +4,7 @@
 # copy of its code), its GoogleTest cases, and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import cos, inf, sin, sqrt
+from std.math import cos, inf, sin
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
@@ -21,11 +21,9 @@ from mogeometry import (
     EdgeLengthGeometry,
     Face,
     FlipEdgeNetwork,
-    FlipPathSegment,
     Halfedge,
     ManifoldSurfaceMesh,
     Quantity,
-    SegmentAngleType,
     SurfacePoint,
     SurfacePointType,
     Vector3,
@@ -65,7 +63,7 @@ own tests: 6e-11 after 15 edges)."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Lines(Movable):
@@ -187,33 +185,34 @@ def _check_point(
     var message = String(label, ": ", actual_in, " vs ", expected_in)
     assert_equal(actual.type, expected.type, message)
     var d = 0.0
-    if expected.type == SurfacePointType.VERTEX:
-        assert_equal(actual.vertex.index(), expected.vertex.index(), message)
-    elif expected.type == SurfacePointType.EDGE:
-        assert_equal(actual.edge.index(), expected.edge.index(), message)
-        d = abs(actual.t_edge - expected.t_edge)
-    else:
-        assert_equal(actual.face.index(), expected.face.index(), message)
-        for c in range(3):
-            d = max(d, abs(actual.face_coords[c] - expected.face_coords[c]))
+    match expected.type:
+        case .VERTEX:
+            assert_equal(
+                actual.vertex.index(), expected.vertex.index(), message
+            )
+        case .EDGE:
+            assert_equal(actual.edge.index(), expected.edge.index(), message)
+            d = abs(actual.t_edge - expected.t_edge)
+        case _:
+            assert_equal(actual.face.index(), expected.face.index(), message)
+            for c in range(3):
+                d = max(d, abs(actual.face_coords[c] - expected.face_coords[c]))
     var r = d / EPS
     worst.point = max(worst.point, r)
     if r > POINT_TOLERANCE:
-        raise Error(String(message, ": off by ", r, " roundoffs"))
+        raise Error(t"{message}: off by {r} roundoffs")
 
 
 def _check_angle(
     actual: Float64, expected: Float64, mut worst: Worst, label: String
 ) raises:
-    if expected == inf[DType.float64]():
+    if expected == inf[.float64]():
         assert_equal(actual, expected, label)
         return
     var r = abs(actual - expected) / (2 * PI * EPS)
     worst.angle = max(worst.angle, r)
     if r > ANGLE_TOLERANCE:
-        raise Error(
-            String(label, ": ", actual, " vs ", expected, ", ", r, " roundoffs")
-        )
+        raise Error(t"{label}: {actual} vs {expected}, {r} roundoffs")
 
 
 def _check_length(
@@ -226,9 +225,7 @@ def _check_length(
     var r = abs(actual - expected) / (scale * EPS)
     worst.length = max(worst.length, r)
     if r > LENGTH_TOLERANCE:
-        raise Error(
-            String(label, ": ", actual, " vs ", expected, ", ", r, " roundoffs")
-        )
+        raise Error(t"{label}: {actual} vs {expected}, {r} roundoffs")
 
 
 def _mesh_and_lengths(
@@ -284,10 +281,10 @@ def _check_input(net: FlipEdgeNetwork, mut lines: Lines, label: String) raises:
         var x = lines.next()
         assert_equal(net.paths()[p].is_closed, x[1] == "1", label)
         var hes = net.paths()[p].get_halfedge_list()
-        assert_equal(len(hes), atol(x[2]), String(label, ": input size"))
+        assert_equal(len(hes), atol(x[2]), String(t"{label}: input size"))
         for k in range(len(hes)):
             assert_equal(
-                hes[k].index(), atol(x[3 + k]), String(label, ": input")
+                hes[k].index(), atol(x[3 + k]), String(t"{label}: input")
             )
 
 
@@ -319,9 +316,11 @@ def _check_result(
     )
     w = lines.next()
     assert_equal(w[0], "counts", label)
-    assert_equal(net.n_flips(), atol(w[1]), String(label, ": flips"))
-    assert_equal(net.n_shorten_iters(), atol(w[2]), String(label, ": iters"))
-    assert_equal(net.tri.mesh().n_vertices(), atol(w[3]), String(label, ": nV"))
+    assert_equal(net.n_flips(), atol(w[1]), String(t"{label}: flips"))
+    assert_equal(net.n_shorten_iters(), atol(w[2]), String(t"{label}: iters"))
+    assert_equal(
+        net.tri.mesh().n_vertices(), atol(w[3]), String(t"{label}: nV")
+    )
     w = lines.next()
     assert_equal(w[0], "paths", label)
     assert_equal(len(net.paths()), atol(w[1]), label)
@@ -329,7 +328,7 @@ def _check_result(
         var x = lines.next()
         assert_equal(net.paths()[p].is_closed, x[1] == "1", label)
         var hes = net.paths()[p].get_halfedge_list()
-        assert_equal(len(hes), atol(x[2]), String(label, ": path size"))
+        assert_equal(len(hes), atol(x[2]), String(t"{label}: path size"))
         for k in range(len(hes)):
             var y = lines.next()
             var h = hes[k]
@@ -352,7 +351,7 @@ def _check_result(
     for p in range(len(polylines)):
         var x = lines.next()
         var l = String(label, ": polyline ", p)
-        assert_equal(len(polylines[p]), atol(x[1]), String(l, " size"))
+        assert_equal(len(polylines[p]), atol(x[1]), String(t"{l} size"))
         var k = 2
         for i in range(len(polylines[p])):
             _check_point(
@@ -373,87 +372,94 @@ def _replay(
     label: String,
 ) raises:
     var kind = w[1]
-    if kind == "dijkstra":
-        var o = FlipEdgeNetwork.construct_from_dijkstra_path(
-            input, Vertex(atol(w[2])), Vertex(atol(w[3]))
-        )
-        var net = o.take()
-        _check_input(net, lines, label)
-        net.iterative_shorten()
-        _check_result(net, lines, scale, worst, label)
-    elif kind == "piecewise":
-        var o = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
-            input, _vertices(_ints(w, 4)), w[3] == "1", w[2] == "1"
-        )
-        if lines.peek() == "null":
-            assert_false(Bool(o), label)
-            _ = lines.next()
-            return
-        var net = o.take()
-        _check_input(net, lines, label)
-        net.iterative_shorten()
-        _check_result(net, lines, scale, worst, label)
-    elif kind == "edge_set":
-        var pts = _ints(w, 2)
-        var in_path = EdgeData[Bool](input.mesh(), False)
-        for k in range(1, len(pts)):
-            for h in shortest_edge_path(input, Vertex(pts[0]), Vertex(pts[k])):
-                in_path[input.mesh().edge(h)] = True
-        var net = FlipEdgeNetwork.construct_from_edge_set(
-            input, in_path, VertexData[Bool](input.mesh(), False)
-        )
-        _check_input(net, lines, label)
-        net.iterative_shorten()
-        _check_result(net, lines, scale, worst, label)
-    elif kind == "limit":
-        var o = FlipEdgeNetwork.construct_from_dijkstra_path(
-            input, Vertex(atol(w[2])), Vertex(atol(w[3]))
-        )
-        var net = o.take()
-        _check_input(net, lines, label)
-        net.iterative_shorten(atol(w[4]), _bits(w[5]))
-        _check_result(net, lines, scale, worst, label)
-    elif kind == "delaunay" or kind == "refine":
-        var o = FlipEdgeNetwork.construct_from_dijkstra_path(
-            input, Vertex(atol(w[2])), Vertex(atol(w[3]))
-        )
-        var net = o.take()
-        _check_input(net, lines, label)
-        net.iterative_shorten()
-        if kind == "delaunay":
-            net.make_delaunay()
-        else:
-            net.delaunay_refine(inf[DType.float64](), atol(w[4]))
-        _check_result(net, lines, scale, worst, label)
-        net.iterative_shorten()
-        _check_result(net, lines, scale, worst, String(label, " again"))
-    elif kind == "bezier":
-        var o = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
-            input, _vertices(_ints(w, 3)), False, True
-        )
-        var net = o.take()
-        _check_input(net, lines, label)
-        net.bezier_subdivide(atol(w[2]))
-        _check_result(net, lines, scale, worst, label)
-    elif kind == "rewind":
-        var o = FlipEdgeNetwork.construct_from_dijkstra_path(
-            input, Vertex(atol(w[2])), Vertex(atol(w[3]))
-        )
-        var net = o.take()
-        net.set_support_rewinding(True)
-        _check_input(net, lines, label)
-        net.iterative_shorten()
-        net.rewind()
-        var x = lines.next()
-        assert_equal(x[0], "original", label)
-        assert_equal(net.intrinsic_tri_is_original(), x[1] == "1", label)
-        net.reinitialize_path(
-            [shortest_edge_path(input, Vertex(atol(w[4])), Vertex(atol(w[5])))]
-        )
-        net.iterative_shorten()
-        _check_result(net, lines, scale, worst, label)
-    else:
-        raise Error(String("unknown query ", kind))
+    match kind:
+        case "dijkstra":
+            var o = FlipEdgeNetwork.construct_from_dijkstra_path(
+                input, Vertex(atol(w[2])), Vertex(atol(w[3]))
+            )
+            var net = o.take()
+            _check_input(net, lines, label)
+            net.iterative_shorten()
+            _check_result(net, lines, scale, worst, label)
+        case "piecewise":
+            var o = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
+                input, _vertices(_ints(w, 4)), w[3] == "1", w[2] == "1"
+            )
+            if lines.peek() == "null":
+                assert_false(Bool(o), label)
+                _ = lines.next()
+                return
+            var net = o.take()
+            _check_input(net, lines, label)
+            net.iterative_shorten()
+            _check_result(net, lines, scale, worst, label)
+        case "edge_set":
+            var pts = _ints(w, 2)
+            var in_path = EdgeData[Bool](input.mesh(), False)
+            for k in range(1, len(pts)):
+                for h in shortest_edge_path(
+                    input, Vertex(pts[0]), Vertex(pts[k])
+                ):
+                    in_path[input.mesh().edge(h)] = True
+            var net = FlipEdgeNetwork.construct_from_edge_set(
+                input, in_path, VertexData[Bool](input.mesh(), False)
+            )
+            _check_input(net, lines, label)
+            net.iterative_shorten()
+            _check_result(net, lines, scale, worst, label)
+        case "limit":
+            var o = FlipEdgeNetwork.construct_from_dijkstra_path(
+                input, Vertex(atol(w[2])), Vertex(atol(w[3]))
+            )
+            var net = o.take()
+            _check_input(net, lines, label)
+            net.iterative_shorten(atol(w[4]), _bits(w[5]))
+            _check_result(net, lines, scale, worst, label)
+        case "delaunay" | "refine":
+            var o = FlipEdgeNetwork.construct_from_dijkstra_path(
+                input, Vertex(atol(w[2])), Vertex(atol(w[3]))
+            )
+            var net = o.take()
+            _check_input(net, lines, label)
+            net.iterative_shorten()
+            if kind == "delaunay":
+                net.make_delaunay()
+            else:
+                net.delaunay_refine(inf[.float64](), atol(w[4]))
+            _check_result(net, lines, scale, worst, label)
+            net.iterative_shorten()
+            _check_result(net, lines, scale, worst, String(label, " again"))
+        case "bezier":
+            var o = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
+                input, _vertices(_ints(w, 3)), False, True
+            )
+            var net = o.take()
+            _check_input(net, lines, label)
+            net.bezier_subdivide(atol(w[2]))
+            _check_result(net, lines, scale, worst, label)
+        case "rewind":
+            var o = FlipEdgeNetwork.construct_from_dijkstra_path(
+                input, Vertex(atol(w[2])), Vertex(atol(w[3]))
+            )
+            var net = o.take()
+            net.set_support_rewinding(True)
+            _check_input(net, lines, label)
+            net.iterative_shorten()
+            net.rewind()
+            var x = lines.next()
+            assert_equal(x[0], "original", label)
+            assert_equal(net.intrinsic_tri_is_original(), x[1] == "1", label)
+            net.reinitialize_path(
+                [
+                    shortest_edge_path(
+                        input, Vertex(atol(w[4])), Vertex(atol(w[5]))
+                    )
+                ]
+            )
+            net.iterative_shorten()
+            _check_result(net, lines, scale, worst, label)
+        case _:
+            raise Error(t"unknown query {kind}")
 
 
 def test_matches_geometry_central() raises:
@@ -521,17 +527,19 @@ def test_construct_and_shorten() raises:
             Vertex(n // 3),
             Vertex(2 * n // 3),
         ]
-        var p = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
+        var open = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
             geom, waypoints, False
         )
-        assert_true(Bool(p))
-        assert_true(p.value().paths()[0].size() > 0)
-        var c = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
+        guard case .some(ref open_net) = open else:
+            raise Error("no path through the waypoints")
+        assert_true(open_net.paths()[0].size() > 0)
+        var closed = FlipEdgeNetwork.construct_from_piecewise_dijkstra_path(
             geom, waypoints, True
         )
-        assert_true(Bool(c))
-        assert_equal(len(c.value().paths()), 1)
-        assert_true(c.value().paths()[0].is_closed)
+        guard case .some(ref closed_net) = closed else:
+            raise Error("no loop through the waypoints")
+        assert_equal(len(closed_net.paths()), 1)
+        assert_true(closed_net.paths()[0].is_closed)
 
 
 def _overlap_mesh() raises -> VertexPositionGeometry:
@@ -672,7 +680,7 @@ def test_blocked_bend_straightens_on_its_clear_side() raises:
     net.iterative_shorten()
     net.validate()
     assert_almost_equal(net.length(), 4.089884, atol=1e-6, rtol=0)
-    assert_equal(net.min_angle(), inf[DType.float64]())
+    assert_equal(net.min_angle(), inf[.float64]())
     var a = net.paths()[0].get_halfedge_list()
     assert_equal(len(a), 1)
     assert_equal(net.tri.mesh().vertex(a[0]).index(), 0)
@@ -745,10 +753,10 @@ def test_refinement_keeps_the_path() raises:
     # polyline
     var after = net.path_to_3d(net.get_path_polyline(), geom.vertex_positions())
     for q in after[0]:
-        var d = inf[DType.float64]()
+        var d = inf[.float64]()
         for k in range(len(before[0]) - 1):
             d = min(d, _segment_distance(q, before[0][k], before[0][k + 1]))
-        assert_true(d < 1e-12, String("off the path by ", d))
+        assert_true(d < 1e-12, String(t"off the path by {d}"))
 
 
 def test_rewind() raises:
@@ -835,14 +843,7 @@ def test_bezier_in_the_plane() raises:
             assert_true(
                 (marked[3 * k] - expected).norm() < 1e-12,
                 String(
-                    "round ",
-                    rounds,
-                    " point ",
-                    k,
-                    ": ",
-                    marked[3 * k],
-                    " vs ",
-                    expected,
+                    t"round {rounds} point {k}: {marked[3 * k]} vs {expected}"
                 ),
             )
 
@@ -892,6 +893,25 @@ def test_errors() raises:
     var net = p.take()
     with assert_raises():
         net.rewind()  # rewinding was not enabled
+
+
+def test_rejects_halfedges_off_the_mesh() raises:
+    """A path halfedge out of range raises, and so do marked vertices of
+    another mesh."""
+    var geom = _flat_grid(7)
+    var he = geom.mesh().halfedge(Vertex(24))
+    for bad in [Halfedge(-1), Halfedge(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = FlipEdgeNetwork(geom, [[bad]])
+        var net = FlipEdgeNetwork(geom, [[he]])
+        with assert_raises(contains="there is no element"):
+            net.add_path([bad])
+        net.set_support_rewinding(True)
+        with assert_raises(contains="there is no element"):
+            net.reinitialize_path([[bad]])
+    var other = _flat_grid(5)
+    with assert_raises(contains="expected a container"):
+        _ = FlipEdgeNetwork(geom, [[he]], VertexData[Bool](other.mesh(), False))
 
 
 def main() raises:

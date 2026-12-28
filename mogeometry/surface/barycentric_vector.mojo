@@ -65,7 +65,7 @@ struct BarycentricVectorType(Equatable, ImplicitlyCopyable, Writable):
     """Represents the kind of element a `BarycentricVector` lies in."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime FACE = BarycentricVectorType(0)
@@ -119,12 +119,13 @@ struct BarycentricVectorType(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self._code == 0:
-            writer.write("Face")
-        elif self._code == 1:
-            writer.write("Edge")
-        else:
-            writer.write("Vertex")
+        match self._code:
+            case 0:
+                writer.write("Face")
+            case 1:
+                writer.write("Edge")
+            case _:
+                writer.write("Vertex")
 
 
 def _lengths(
@@ -260,13 +261,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         var f = shared_face(mesh, a, b)
         if f == Face():
             raise Error(
-                String(
-                    "BarycentricVector: the points ",
-                    a,
-                    " and ",
-                    b,
-                    " share no face",
-                )
+                t"BarycentricVector: the points {a} and {b} share no face"
             )
         return Self(
             f, b.in_face(mesh, f).face_coords - a.in_face(mesh, f).face_coords
@@ -300,9 +295,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
                 coords[k] = -1.0
                 return Self(f, coords * sign)
             k += 1
-        raise Error(
-            String("BarycentricVector: the halfedge ", he, " is not in ", f)
-        )
+        raise Error(t"BarycentricVector: the halfedge {he} is not in {f}")
 
     # ===------------------------------------------------------------------=== #
     # Operator dunders
@@ -416,27 +409,29 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        comptime T = BarycentricVectorType
-        if self.type == T.FACE:
-            writer.write(
-                "[BarycentricVector: type=Face, face= ",
-                self.face,
-                " face_coords= ",
-                self.face_coords,
-                "]",
-            )
-        elif self.type == T.EDGE:
-            writer.write(
-                "[BarycentricVector: type=Edge, edge= ",
-                self.edge,
-                " edge_coords= ",
-                self.edge_coords,
-                "]",
-            )
-        else:
-            writer.write(
-                "[BarycentricVector: type=Vertex, vertex= ", self.vertex, "]"
-            )
+        match self.type:
+            case .FACE:
+                writer.write(
+                    "[BarycentricVector: type=Face, face= ",
+                    self.face,
+                    " face_coords= ",
+                    self.face_coords,
+                    "]",
+                )
+            case .EDGE:
+                writer.write(
+                    "[BarycentricVector: type=Edge, edge= ",
+                    self.edge,
+                    " edge_coords= ",
+                    self.edge_coords,
+                    "]",
+                )
+            case _:
+                writer.write(
+                    "[BarycentricVector: type=Vertex, vertex= ",
+                    self.vertex,
+                    "]",
+                )
 
     # ===------------------------------------------------------------------=== #
     # Methods
@@ -481,32 +476,32 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         Raises:
             Error: If the vector is not in or on `f`.
         """
-        comptime T = BarycentricVectorType
-        if self.type == T.FACE:
-            if self.face == f:
-                return self
-        elif self.type == T.EDGE:
-            var c = self.edge_coords
-            var he = mesh.halfedge(f)
-            if self.edge == mesh.edge(he):
-                if mesh.orientation(he):
-                    return Self(f, Vector3(c.x, c.y, 0.0))
-                return Self(f, Vector3(c.y, c.x, 0.0))
-            he = mesh.next(he)
-            if self.edge == mesh.edge(he):
-                if mesh.orientation(he):
-                    return Self(f, Vector3(0.0, c.x, c.y))
-                return Self(f, Vector3(0.0, c.y, c.x))
-            he = mesh.next(he)
-            if self.edge == mesh.edge(he):
-                if mesh.orientation(he):
-                    return Self(f, Vector3(c.y, 0.0, c.x))
-                return Self(f, Vector3(c.x, 0.0, c.y))
-        else:
-            for v in mesh.adjacent_vertices(f):
-                if v == self.vertex:
-                    return Self(f, Vector3.zero())
-        raise Error(String("BarycentricVector ", self, " is not on ", f))
+        match self.type:
+            case .FACE:
+                if self.face == f:
+                    return self
+            case .EDGE:
+                var c = self.edge_coords
+                var he = mesh.halfedge(f)
+                if self.edge == mesh.edge(he):
+                    if mesh.orientation(he):
+                        return Self(f, Vector3(c.x, c.y, 0.0))
+                    return Self(f, Vector3(c.y, c.x, 0.0))
+                he = mesh.next(he)
+                if self.edge == mesh.edge(he):
+                    if mesh.orientation(he):
+                        return Self(f, Vector3(0.0, c.x, c.y))
+                    return Self(f, Vector3(0.0, c.y, c.x))
+                he = mesh.next(he)
+                if self.edge == mesh.edge(he):
+                    if mesh.orientation(he):
+                        return Self(f, Vector3(c.y, 0.0, c.x))
+                    return Self(f, Vector3(c.x, 0.0, c.y))
+            case _:
+                for v in mesh.adjacent_vertices(f):
+                    if v == self.vertex:
+                        return Self(f, Vector3.zero())
+        raise Error(t"BarycentricVector {self} is not on {f}")
 
     def in_edge(self, mesh: ManifoldSurfaceMesh, e: Edge) raises -> Self:
         """Returns the same vector as an edge vector along `e`.
@@ -531,7 +526,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
                 or mesh.second_vertex(e) == self.vertex
             ):
                 return Self(e, Vector2.zero())
-        raise Error(String("BarycentricVector ", self, " is not on ", e))
+        raise Error(t"BarycentricVector {self} is not on {e}")
 
     def validate(self) raises:
         """Checks that the vector has an element and finite coordinates
@@ -540,39 +535,40 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         Raises:
             Error: If it does not.
         """
-        comptime T = BarycentricVectorType
-        if self.type == T.FACE:
-            if self.face == Face():
-                raise Error("BarycentricVector: a face vector with no face")
-            if not self.face_coords.is_finite():
-                raise Error(
-                    "BarycentricVector: a face vector with non-finite coords"
-                )
-            if abs(self.face_coords.sum()) > 1e-5:
-                raise Error(
-                    String(
-                        "BarycentricVector: face coords ",
-                        self.face_coords,
-                        " do not sum to 0",
+        match self.type:
+            case .FACE:
+                if self.face == Face():
+                    raise Error("BarycentricVector: a face vector with no face")
+                if not self.face_coords.is_finite():
+                    raise Error(
+                        "BarycentricVector: a face vector with non-finite"
+                        " coords"
                     )
-                )
-        elif self.type == T.EDGE:
-            if self.edge == Edge():
-                raise Error("BarycentricVector: an edge vector with no edge")
-            if not self.edge_coords.is_finite():
-                raise Error(
-                    "BarycentricVector: an edge vector with non-finite coords"
-                )
-            if abs(self.edge_coords.sum()) > 1e-5:
-                raise Error(
-                    String(
-                        "BarycentricVector: edge coords ",
-                        self.edge_coords,
-                        " do not sum to 0",
+                if abs(self.face_coords.sum()) > 1e-5:
+                    raise Error(
+                        t"BarycentricVector: face coords {self.face_coords} do"
+                        t" not sum to 0"
                     )
-                )
-        elif self.vertex == Vertex():
-            raise Error("BarycentricVector: a vertex vector with no vertex")
+            case .EDGE:
+                if self.edge == Edge():
+                    raise Error(
+                        "BarycentricVector: an edge vector with no edge"
+                    )
+                if not self.edge_coords.is_finite():
+                    raise Error(
+                        "BarycentricVector: an edge vector with non-finite"
+                        " coords"
+                    )
+                if abs(self.edge_coords.sum()) > 1e-5:
+                    raise Error(
+                        t"BarycentricVector: edge coords {self.edge_coords} do"
+                        t" not sum to 0"
+                    )
+            case _:
+                if self.vertex == Vertex():
+                    raise Error(
+                        "BarycentricVector: a vertex vector with no vertex"
+                    )
 
     def normalized_displacement(self) -> Self:
         """Returns the vector with its coordinates shifted to sum to zero.
@@ -699,13 +695,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         var f = self.shared_face(mesh, other)
         if f == Face():
             raise Error(
-                String(
-                    "BarycentricVector.dot: ",
-                    self,
-                    " and ",
-                    other,
-                    " share no face",
-                )
+                t"BarycentricVector.dot: {self} and {other} share no face"
             )
         var u = self.in_face(mesh, f).face_coords
         var v = other.in_face(mesh, f).face_coords
@@ -902,49 +892,52 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         Returns:
             The face (the first found), or the null `Face()`.
         """
-        comptime T = BarycentricVectorType
-        if self.type == T.FACE:
-            if other.type == T.FACE:
-                if self.face == other.face:
-                    return self.face
-            elif other.type == T.EDGE:
-                for e in mesh.adjacent_edges(self.face):
-                    if e == other.edge:
-                        return self.face
-            else:
-                for v in mesh.adjacent_vertices(self.face):
-                    if v == other.vertex:
-                        return self.face
-        elif self.type == T.EDGE:
-            if other.type == T.FACE:
-                for e in mesh.adjacent_edges(other.face):
-                    if e == self.edge:
-                        return other.face
-            elif other.type == T.EDGE:
-                for f in mesh.adjacent_faces(self.edge):
-                    for e in mesh.adjacent_edges(f):
-                        if e == other.edge:
-                            return f
-            else:
-                for f in mesh.adjacent_faces(self.edge):
-                    for v in mesh.adjacent_vertices(f):
-                        if v == other.vertex:
-                            return f
-        else:
-            if other.type == T.FACE:
-                for v in mesh.adjacent_vertices(other.face):
-                    if v == self.vertex:
-                        return other.face
-            elif other.type == T.EDGE:
-                for f in mesh.adjacent_faces(other.edge):
-                    for v in mesh.adjacent_vertices(f):
-                        if v == self.vertex:
-                            return f
-            else:
-                for f in mesh.adjacent_faces(self.vertex):
-                    for v in mesh.adjacent_vertices(f):
-                        if v == other.vertex:
-                            return f
+        match self.type:
+            case .FACE:
+                match other.type:
+                    case .FACE:
+                        if self.face == other.face:
+                            return self.face
+                    case .EDGE:
+                        for e in mesh.adjacent_edges(self.face):
+                            if e == other.edge:
+                                return self.face
+                    case _:
+                        for v in mesh.adjacent_vertices(self.face):
+                            if v == other.vertex:
+                                return self.face
+            case .EDGE:
+                match other.type:
+                    case .FACE:
+                        for e in mesh.adjacent_edges(other.face):
+                            if e == self.edge:
+                                return other.face
+                    case .EDGE:
+                        for f in mesh.adjacent_faces(self.edge):
+                            for e in mesh.adjacent_edges(f):
+                                if e == other.edge:
+                                    return f
+                    case _:
+                        for f in mesh.adjacent_faces(self.edge):
+                            for v in mesh.adjacent_vertices(f):
+                                if v == other.vertex:
+                                    return f
+            case _:
+                match other.type:
+                    case .FACE:
+                        for v in mesh.adjacent_vertices(other.face):
+                            if v == self.vertex:
+                                return other.face
+                    case .EDGE:
+                        for f in mesh.adjacent_faces(other.edge):
+                            for v in mesh.adjacent_vertices(f):
+                                if v == self.vertex:
+                                    return f
+                    case _:
+                        for f in mesh.adjacent_faces(self.vertex):
+                            for v in mesh.adjacent_vertices(f):
+                                if v == other.vertex:
+                                    return f
         return Face()
 
     def shared_edge(self, mesh: ManifoldSurfaceMesh, other: Self) -> Edge:
@@ -1064,8 +1057,4 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             var u = self.in_face(mesh, f).face_coords
             var w = other.in_face(mesh, f).face_coords
             return Self(f, u + w if sign > 0 else u - w)
-        raise Error(
-            String(
-                "BarycentricVector: ", self, " and ", other, " share no face"
-            )
-        )
+        raise Error(t"BarycentricVector: {self} and {other} share no face")

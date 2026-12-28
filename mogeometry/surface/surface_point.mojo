@@ -43,6 +43,7 @@ from mogeometry.surface.halfedge_element_types import (
     VertexData,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.vector3 import Vector3
 
 
@@ -50,7 +51,7 @@ struct SurfacePointType(Equatable, ImplicitlyCopyable, Writable):
     """Selects which kind of element a `SurfacePoint` lies in."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime VERTEX = SurfacePointType(0)
@@ -104,12 +105,13 @@ struct SurfacePointType(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self._code == 0:
-            writer.write("Vertex")
-        elif self._code == 1:
-            writer.write("Edge")
-        else:
-            writer.write("Face")
+        match self._code:
+            case 0:
+                writer.write("Vertex")
+            case 1:
+                writer.write("Edge")
+            case _:
+                writer.write("Face")
 
 
 struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
@@ -147,7 +149,7 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         self.type = SurfacePointType.VERTEX
         self.vertex = Vertex()
         self.edge = Edge()
-        self.t_edge = nan[DType.float64]()
+        self.t_edge = nan[.float64]()
         self.face = Face()
         self.face_coords = Vector3.undefined()
 
@@ -225,11 +227,16 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         """
         if self.type != other.type:
             return False
-        if self.type == SurfacePointType.VERTEX:
-            return self.vertex == other.vertex
-        elif self.type == SurfacePointType.EDGE:
-            return self.edge == other.edge and self.t_edge == other.t_edge
-        return self.face == other.face and self.face_coords == other.face_coords
+        match self.type:
+            case .VERTEX:
+                return self.vertex == other.vertex
+            case .EDGE:
+                return self.edge == other.edge and self.t_edge == other.t_edge
+            case _:
+                return (
+                    self.face == other.face
+                    and self.face_coords == other.face_coords
+                )
 
     # ===------------------------------------------------------------------=== #
     # Trait implementations
@@ -242,26 +249,27 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self.type == SurfacePointType.VERTEX:
-            writer.write(
-                "[SurfacePoint: type=Vertex, vertex= ", self.vertex, "]"
-            )
-        elif self.type == SurfacePointType.EDGE:
-            writer.write(
-                "[SurfacePoint: type=Edge, edge= ",
-                self.edge,
-                " t_edge= ",
-                self.t_edge,
-                "]",
-            )
-        else:
-            writer.write(
-                "[SurfacePoint: type=Face, face= ",
-                self.face,
-                " face_coords= ",
-                self.face_coords,
-                "]",
-            )
+        match self.type:
+            case .VERTEX:
+                writer.write(
+                    "[SurfacePoint: type=Vertex, vertex= ", self.vertex, "]"
+                )
+            case .EDGE:
+                writer.write(
+                    "[SurfacePoint: type=Edge, edge= ",
+                    self.edge,
+                    " t_edge= ",
+                    self.t_edge,
+                    "]",
+                )
+            case _:
+                writer.write(
+                    "[SurfacePoint: type=Face, face= ",
+                    self.face,
+                    " face_coords= ",
+                    self.face_coords,
+                    "]",
+                )
 
     # ===------------------------------------------------------------------=== #
     # Methods
@@ -280,26 +288,28 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         Returns:
             The face point.
         """
-        if self.type == SurfacePointType.VERTEX:
-            var he = mesh.halfedge(self.vertex)
-            var f = mesh.face(he)
-            var target = mesh.halfedge(f)
-            if he == target:
-                return Self(f, Vector3(1.0, 0.0, 0.0))
-            if mesh.next(he) == target:
-                return Self(f, Vector3(0.0, 0.0, 1.0))
-            return Self(f, Vector3(0.0, 1.0, 0.0))
-        elif self.type == SurfacePointType.EDGE:
-            var he = mesh.halfedge(self.edge)
-            var f = mesh.face(he)
-            var target = mesh.halfedge(f)
-            var t = self.t_edge
-            if he == target:
-                return Self(f, Vector3(1.0 - t, t, 0.0))
-            if mesh.next(he) == target:
-                return Self(f, Vector3(t, 0.0, 1.0 - t))
-            return Self(f, Vector3(0.0, 1.0 - t, t))
-        return self
+        match self.type:
+            case .VERTEX:
+                var he = mesh.halfedge(self.vertex)
+                var f = mesh.face(he)
+                var target = mesh.halfedge(f)
+                if he == target:
+                    return Self(f, Vector3(1.0, 0.0, 0.0))
+                if mesh.next(he) == target:
+                    return Self(f, Vector3(0.0, 0.0, 1.0))
+                return Self(f, Vector3(0.0, 1.0, 0.0))
+            case .EDGE:
+                var he = mesh.halfedge(self.edge)
+                var f = mesh.face(he)
+                var target = mesh.halfedge(f)
+                var t = self.t_edge
+                if he == target:
+                    return Self(f, Vector3(1.0 - t, t, 0.0))
+                if mesh.next(he) == target:
+                    return Self(f, Vector3(t, 0.0, 1.0 - t))
+                return Self(f, Vector3(0.0, 1.0 - t, t))
+            case _:
+                return self
 
     def in_face(self, mesh: ManifoldSurfaceMesh, f: Face) raises -> Self:
         """Returns the same point as a point in face `f`.
@@ -314,32 +324,32 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         Raises:
             Error: If the point is not in or on `f`.
         """
-        if self.type == SurfacePointType.VERTEX:
-            var he = mesh.halfedge(f)
-            for i in range(3):
-                if mesh.vertex(he) == self.vertex:
-                    var bary = Vector3.zero()
-                    bary[i] = 1.0
-                    return Self(f, bary)
-                he = mesh.next(he)
-        elif self.type == SurfacePointType.EDGE:
-            var t = self.t_edge
-            for target in mesh.adjacent_halfedges(self.edge):
-                var i = 0
-                for he in mesh.adjacent_halfedges(f):
-                    if he == target:
+        match self.type:
+            case .VERTEX:
+                var he = mesh.halfedge(f)
+                for i in range(3):
+                    if mesh.vertex(he) == self.vertex:
                         var bary = Vector3.zero()
-                        bary[i] = 1.0 - t
-                        bary[(i + 1) % 3] = t
+                        bary[i] = 1.0
                         return Self(f, bary)
-                    i += 1
-                # along the other halfedge
-                t = 1.0 - t
-        elif self.face == f:
-            return self
-        raise Error(
-            String("SurfacePoint ", self, " not adjacent to target face ", f)
-        )
+                    he = mesh.next(he)
+            case .EDGE:
+                var t = self.t_edge
+                for target in mesh.adjacent_halfedges(self.edge):
+                    var i = 0
+                    for he in mesh.adjacent_halfedges(f):
+                        if he == target:
+                            var bary = Vector3.zero()
+                            bary[i] = 1.0 - t
+                            bary[(i + 1) % 3] = t
+                            return Self(f, bary)
+                        i += 1
+                    # along the other halfedge
+                    t = 1.0 - t
+            case _:
+                if self.face == f:
+                    return self
+        raise Error(t"SurfacePoint {self} not adjacent to target face {f}")
 
     def in_edge(self, mesh: ManifoldSurfaceMesh, e: Edge) raises -> Self:
         """Returns the same point as a point along edge `e`.
@@ -362,9 +372,7 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
                 return Self(e, 1.0)
         elif self.type == SurfacePointType.EDGE and self.edge == e:
             return self
-        raise Error(
-            String("SurfacePoint ", self, " not adjacent to target edge ", e)
-        )
+        raise Error(t"SurfacePoint {self} not adjacent to target edge {e}")
 
     def nearest_vertex(self, mesh: ManifoldSurfaceMesh) -> Vertex:
         """Returns the vertex nearest the point, by its coordinates.
@@ -377,20 +385,22 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         Returns:
             The vertex.
         """
-        if self.type == SurfacePointType.VERTEX:
-            return self.vertex
-        elif self.type == SurfacePointType.EDGE:
-            var he = mesh.halfedge(self.edge)
-            if self.t_edge < 0.5:
-                return mesh.vertex(he)
-            return mesh.vertex(mesh.twin(he))
-        var c = self.face_coords
-        var he = mesh.halfedge(self.face)
-        if c.x >= c.y and c.x >= c.z:
-            return mesh.vertex(he)
-        if c.y >= c.x and c.y >= c.z:
-            return mesh.vertex(mesh.next(he))
-        return mesh.vertex(mesh.next(mesh.next(he)))
+        match self.type:
+            case .VERTEX:
+                return self.vertex
+            case .EDGE:
+                var he = mesh.halfedge(self.edge)
+                if self.t_edge < 0.5:
+                    return mesh.vertex(he)
+                return mesh.vertex(mesh.twin(he))
+            case _:
+                var c = self.face_coords
+                var he = mesh.halfedge(self.face)
+                if c.x >= c.y and c.x >= c.z:
+                    return mesh.vertex(he)
+                if c.y >= c.x and c.y >= c.z:
+                    return mesh.vertex(mesh.next(he))
+                return mesh.vertex(mesh.next(mesh.next(he)))
 
     def interpolate(
         self, mesh: ManifoldSurfaceMesh, data: VertexData[Float64]
@@ -404,19 +414,21 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         Returns:
             The interpolated value.
         """
-        if self.type == SurfacePointType.VERTEX:
-            return data[self.vertex]
-        elif self.type == SurfacePointType.EDGE:
-            var he = mesh.halfedge(self.edge)
-            var tail = data[mesh.vertex(he)]
-            var tip = data[mesh.vertex(mesh.twin(he))]
-            return (1.0 - self.t_edge) * tail + self.t_edge * tip
-        var he = mesh.halfedge(self.face)
-        var a = data[mesh.vertex(he)]
-        var b = data[mesh.vertex(mesh.next(he))]
-        var c = data[mesh.vertex(mesh.next(mesh.next(he)))]
-        var w = self.face_coords
-        return (w.x * a) + (w.y * b) + (w.z * c)
+        match self.type:
+            case .VERTEX:
+                return data[self.vertex]
+            case .EDGE:
+                var he = mesh.halfedge(self.edge)
+                var tail = data[mesh.vertex(he)]
+                var tip = data[mesh.vertex(mesh.twin(he))]
+                return (1.0 - self.t_edge) * tail + self.t_edge * tip
+            case _:
+                var he = mesh.halfedge(self.face)
+                var a = data[mesh.vertex(he)]
+                var b = data[mesh.vertex(mesh.next(he))]
+                var c = data[mesh.vertex(mesh.next(mesh.next(he)))]
+                var w = self.face_coords
+                return (w.x * a) + (w.y * b) + (w.z * c)
 
     def interpolate(
         self, mesh: ManifoldSurfaceMesh, data: VertexData[Vector3]
@@ -431,19 +443,21 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         Returns:
             The interpolated vector.
         """
-        if self.type == SurfacePointType.VERTEX:
-            return data[self.vertex]
-        elif self.type == SurfacePointType.EDGE:
-            var he = mesh.halfedge(self.edge)
-            var tail = data[mesh.vertex(he)]
-            var tip = data[mesh.vertex(mesh.twin(he))]
-            return (1.0 - self.t_edge) * tail + self.t_edge * tip
-        var he = mesh.halfedge(self.face)
-        var a = data[mesh.vertex(he)]
-        var b = data[mesh.vertex(mesh.next(he))]
-        var c = data[mesh.vertex(mesh.next(mesh.next(he)))]
-        var w = self.face_coords
-        return (w.x * a) + (w.y * b) + (w.z * c)
+        match self.type:
+            case .VERTEX:
+                return data[self.vertex]
+            case .EDGE:
+                var he = mesh.halfedge(self.edge)
+                var tail = data[mesh.vertex(he)]
+                var tip = data[mesh.vertex(mesh.twin(he))]
+                return (1.0 - self.t_edge) * tail + self.t_edge * tip
+            case _:
+                var he = mesh.halfedge(self.face)
+                var a = data[mesh.vertex(he)]
+                var b = data[mesh.vertex(mesh.next(he))]
+                var c = data[mesh.vertex(mesh.next(mesh.next(he)))]
+                var w = self.face_coords
+                return (w.x * a) + (w.y * b) + (w.z * c)
 
     def validate(self) raises:
         """Checks that the point is valid.
@@ -456,50 +470,62 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
             Error: If the point is invalid.
         """
         comptime EPS = 1e-4
-        if self.type == SurfacePointType.VERTEX:
-            if not self.vertex.is_valid():
-                raise Error(
-                    "surface point with type VERTEX has invalid vertex ref"
-                )
-        elif self.type == SurfacePointType.EDGE:
-            if not self.edge.is_valid():
-                raise Error("surface point with type EDGE has invalid edge ref")
-            if not isfinite(self.t_edge):
-                raise Error(
-                    "surface point with type EDGE has non-finite t_edge"
-                )
-            if self.t_edge < -EPS or self.t_edge > 1.0 + EPS:
-                raise Error(
-                    String(
-                        "surface point with type EDGE has t_edge outside of",
-                        " [0,1] = ",
-                        self.t_edge,
+        match self.type:
+            case .VERTEX:
+                if not self.vertex.is_valid():
+                    raise Error(
+                        "surface point with type VERTEX has invalid vertex ref"
                     )
-                )
-        else:
-            var c = self.face_coords
-            if not self.face.is_valid():
-                raise Error("surface point with type FACE has invalid face ref")
-            if not c.is_finite():
-                raise Error(
-                    "surface point with type FACE has non-finite face coords"
-                )
-            if c.x < -EPS or c.y < -EPS or c.z < -EPS:
-                raise Error(
-                    String(
-                        "surface point with type FACE has negative bary",
-                        " coord ",
-                        c,
+            case .EDGE:
+                if not self.edge.is_valid():
+                    raise Error(
+                        "surface point with type EDGE has invalid edge ref"
                     )
-                )
-            if c.x + c.y + c.z > 1.0 + EPS:
-                raise Error(
-                    String(
-                        "surface point with type FACE has bary coord that",
-                        " sum to > 1 ",
-                        c,
+                if not isfinite(self.t_edge):
+                    raise Error(
+                        "surface point with type EDGE has non-finite t_edge"
                     )
-                )
+                if self.t_edge < -EPS or self.t_edge > 1.0 + EPS:
+                    raise Error(
+                        t"surface point with type EDGE has t_edge outside of"
+                        t" [0,1] = {self.t_edge}"
+                    )
+            case _:
+                var c = self.face_coords
+                if not self.face.is_valid():
+                    raise Error(
+                        "surface point with type FACE has invalid face ref"
+                    )
+                if not c.is_finite():
+                    raise Error(
+                        "surface point with type FACE has non-finite face"
+                        " coords"
+                    )
+                if c.x < -EPS or c.y < -EPS or c.z < -EPS:
+                    raise Error(
+                        t"surface point with type FACE has negative bary"
+                        t" coord {c}"
+                    )
+                if c.x + c.y + c.z > 1.0 + EPS:
+                    raise Error(
+                        t"surface point with type FACE has bary coord that sum"
+                        t" to > 1 {c}"
+                    )
+
+
+def _check_point(
+    mesh: ManifoldSurfaceMesh, p: SurfacePoint, caller: StaticString
+) raises:
+    """Raises unless a point is at an element of a mesh
+    (`_check_element()`), naming the function `caller`. The coordinates are
+    `SurfacePoint.validate()`'s to check."""
+    match p.type:
+        case .VERTEX:
+            _check_element(mesh, p.vertex, caller)
+        case .EDGE:
+            _check_element(mesh, p.edge, caller)
+        case _:
+            _check_element(mesh, p.face, caller)
 
 
 # ===----------------------------------------------------------------------=== #
@@ -570,24 +596,31 @@ def check_adjacent(
     Returns:
         True if they are adjacent.
     """
-    comptime T = SurfacePointType
-    if a.type == T.VERTEX:
-        if b.type == T.VERTEX:
-            return _vertex_vertex(mesh, a.vertex, b.vertex)
-        elif b.type == T.EDGE:
-            return _vertex_edge(mesh, a.vertex, b.edge)
-        return _vertex_face(mesh, a.vertex, b.face)
-    elif a.type == T.EDGE:
-        if b.type == T.VERTEX:
-            return _vertex_edge(mesh, b.vertex, a.edge)
-        elif b.type == T.EDGE:
-            return _edge_edge(mesh, a.edge, b.edge)
-        return _edge_face(mesh, a.edge, b.face)
-    if b.type == T.VERTEX:
-        return _vertex_face(mesh, b.vertex, a.face)
-    elif b.type == T.EDGE:
-        return _edge_face(mesh, b.edge, a.face)
-    return a.face == b.face
+    match a.type:
+        case .VERTEX:
+            match b.type:
+                case .VERTEX:
+                    return _vertex_vertex(mesh, a.vertex, b.vertex)
+                case .EDGE:
+                    return _vertex_edge(mesh, a.vertex, b.edge)
+                case _:
+                    return _vertex_face(mesh, a.vertex, b.face)
+        case .EDGE:
+            match b.type:
+                case .VERTEX:
+                    return _vertex_edge(mesh, b.vertex, a.edge)
+                case .EDGE:
+                    return _edge_edge(mesh, a.edge, b.edge)
+                case _:
+                    return _edge_face(mesh, a.edge, b.face)
+        case _:
+            match b.type:
+                case .VERTEX:
+                    return _vertex_face(mesh, b.vertex, a.face)
+                case .EDGE:
+                    return _edge_face(mesh, b.edge, a.face)
+                case _:
+                    return a.face == b.face
 
 
 def on_same_element(a: SurfacePoint, b: SurfacePoint) -> Bool:
@@ -603,11 +636,13 @@ def on_same_element(a: SurfacePoint, b: SurfacePoint) -> Bool:
     """
     if a.type != b.type:
         return False
-    if a.type == SurfacePointType.VERTEX:
-        return a.vertex == b.vertex
-    elif a.type == SurfacePointType.EDGE:
-        return a.edge == b.edge
-    return a.face == b.face
+    match a.type:
+        case .VERTEX:
+            return a.vertex == b.vertex
+        case .EDGE:
+            return a.edge == b.edge
+        case _:
+            return a.face == b.face
 
 
 def shared_face(
@@ -624,16 +659,18 @@ def shared_face(
     Returns:
         The face, or the null `Face()` if there is none.
     """
-    if a.type == SurfacePointType.VERTEX:
-        for f in mesh.adjacent_faces(a.vertex):
-            if check_adjacent(mesh, SurfacePoint(f, Vector3.zero()), b):
-                return f
-    elif a.type == SurfacePointType.EDGE:
-        for f in mesh.adjacent_faces(a.edge):
-            if check_adjacent(mesh, SurfacePoint(f, Vector3.zero()), b):
-                return f
-    elif check_adjacent(mesh, a, b):
-        return a.face
+    match a.type:
+        case .VERTEX:
+            for f in mesh.adjacent_faces(a.vertex):
+                if check_adjacent(mesh, SurfacePoint(f, Vector3.zero()), b):
+                    return f
+        case .EDGE:
+            for f in mesh.adjacent_faces(a.edge):
+                if check_adjacent(mesh, SurfacePoint(f, Vector3.zero()), b):
+                    return f
+        case _:
+            if check_adjacent(mesh, a, b):
+                return a.face
     return Face()
 
 

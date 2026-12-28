@@ -6,13 +6,19 @@
 
 from std.math import isfinite, sqrt
 from std.memory import bitcast
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import (
+    TestSuite,
+    assert_equal,
+    assert_raises,
+    assert_true,
+)
 
 from molina import real_vector
 
 from mogeometry import (
     EdgeData,
     EdgeLengthGeometry,
+    Face,
     FlipType,
     HeatMethodDistanceSolver,
     ManifoldSurfaceMesh,
@@ -21,7 +27,6 @@ from mogeometry import (
     SurfacePointType,
     Vector3,
     Vertex,
-    VertexData,
     VertexPositionGeometry,
     check_adjacent,
     flip_to_delaunay,
@@ -45,7 +50,7 @@ comptime EPS = 2.220446049250313e-16
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -148,74 +153,75 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                c.faces = _face_lines(lines, i, atol(x[1]))
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    c.faces = _face_lines(lines, i, atol(x[1]))
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
+                case "mollify":
+                    c.mollify.append(
+                        Mollify(_bits(x[1]), atol(x[2]), _strided(x, 2))
                     )
-            elif x[0] == "mollify":
-                c.mollify.append(
-                    Mollify(_bits(x[1]), atol(x[2]), _strided(x, 2))
-                )
-            elif x[0] == "idt":
-                var r = Idt(
-                    FlipType.EUCLIDEAN if x[1]
-                    == "euclidean" else FlipType.HYPERBOLIC
-                )
-                if x[2] == "threw":
-                    r.threw = True
-                else:
-                    r.n_flips = atol(x[2])
-                    var y = lines[i].split(" ")  # flipped STRIDE F
+                case "idt":
+                    var r = Idt(
+                        FlipType.EUCLIDEAN if x[1]
+                        == "euclidean" else FlipType.HYPERBOLIC
+                    )
+                    if x[2] == "threw":
+                        r.threw = True
+                    else:
+                        r.n_flips = atol(x[2])
+                        var y = lines[i].split(" ")  # flipped STRIDE F
+                        i += 1
+                        r.stride = atol(y[1])
+                        r.faces = _face_lines(lines, i, atol(y[2]))
+                        var z = lines[i].split(" ")  # lengths STRIDE N ...
+                        i += 1
+                        r.lengths = _strided(z, 1)
+                    c.idt.append(r^)
+                case "case":
+                    var d = DistCase(_bits(x[1]), atol(x[2]) == 1)
+                    var k = 4
+                    for _ in range(atol(x[3])):
+                        var kind = String(x[k])
+                        var index = atol(x[k + 1])
+                        k += 2
+                        var coords = Vector3.zero()
+                        if kind == "e":
+                            coords = Vector3(_bits(x[k]), 0.0, 0.0)
+                            k += 1
+                        elif kind == "f":
+                            coords = Vector3(
+                                _bits(x[k]), _bits(x[k + 1]), _bits(x[k + 2])
+                            )
+                            k += 3
+                        d.sources.append(Source(kind, index, coords))
+                    var y = lines[i].split(" ")
                     i += 1
-                    r.stride = atol(y[1])
-                    r.faces = _face_lines(lines, i, atol(y[2]))
-                    var z = lines[i].split(" ")  # lengths STRIDE N ...
-                    i += 1
-                    r.lengths = _strided(z, 1)
-                c.idt.append(r^)
-            elif x[0] == "case":
-                var d = DistCase(_bits(x[1]), atol(x[2]) == 1)
-                var k = 4
-                for _ in range(atol(x[3])):
-                    var kind = String(x[k])
-                    var index = atol(x[k + 1])
-                    k += 2
-                    var coords = Vector3.zero()
-                    if kind == "e":
-                        coords = Vector3(_bits(x[k]), 0.0, 0.0)
-                        k += 1
-                    elif kind == "f":
-                        coords = Vector3(
-                            _bits(x[k]), _bits(x[k + 1]), _bits(x[k + 2])
-                        )
-                        k += 3
-                    d.sources.append(Source(kind, index, coords))
-                var y = lines[i].split(" ")
-                i += 1
-                if y[0] == "threw":
-                    d.threw = True
-                else:
-                    d.stride = atol(y[1])
-                    d.dist = _strided(y, 1)
-                c.cases.append(d^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                    if y[0] == "threw":
+                        d.threw = True
+                    else:
+                        d.stride = atol(y[1])
+                        d.dist = _strided(y, 1)
+                    c.cases.append(d^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -231,12 +237,13 @@ def _points(
 ) -> List[SurfacePoint]:
     var out = List[SurfacePoint]()
     for s in sources:
-        if s.kind == "v":
-            out.append(SurfacePoint(mesh.vertex(s.index)))
-        elif s.kind == "e":
-            out.append(SurfacePoint(mesh.edge(s.index), s.coords.x))
-        else:
-            out.append(SurfacePoint(mesh.face(s.index), s.coords))
+        match s.kind:
+            case "v":
+                out.append(SurfacePoint(mesh.vertex(s.index)))
+            case "e":
+                out.append(SurfacePoint(mesh.edge(s.index), s.coords.x))
+            case _:
+                out.append(SurfacePoint(mesh.face(s.index), s.coords))
     return out^
 
 
@@ -291,8 +298,8 @@ def test_distance_matches_geometry_central() raises:
             assert_equal(j, len(d.dist), c.name)
             assert_true(
                 worst <= DISTANCE_TOLERANCE,
-                String(c.name, " t ", d.t_coef, " robust ", d.robust, ": ")
-                + String(worst, " roundoffs"),
+                String(t"{c.name} t {d.t_coef} robust {d.robust}: ")
+                + String(t"{worst} roundoffs"),
             )
     assert_equal(n_threw, 2)
 
@@ -310,7 +317,7 @@ def _compare_lengths(
         if k % stride == 0:
             assert_true(
                 _roundoffs(got[e], want[j]) <= 16.0,
-                String(what, " edge ", e, ": ", got[e], " vs ", want[j]),
+                String(t"{what} edge {e}: {got[e]} vs {want[j]}"),
             )
             j += 1
         k += 1
@@ -324,7 +331,7 @@ def test_mollify_matches_geometry_central() raises:
         var geom = _geometry(c)
         geom.require[Quantity.EDGE_LENGTHS]()
         for m in c.mollify:
-            var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+            var lengths = geom.edge_lengths().copy()
             mollify_intrinsic(geom.mesh(), lengths, m.factor)
             _compare_lengths(
                 geom.mesh(), lengths, m.stride, m.lengths, c.name + " mollify"
@@ -340,8 +347,8 @@ def test_delaunay_flips_match_geometry_central() raises:
         var geom = _geometry(c)
         geom.require[Quantity.EDGE_LENGTHS]()
         for r in c.idt:
-            var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
-            var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+            var mesh = geom.mesh().copy()
+            var lengths = geom.edge_lengths().copy()
             var n = flip_to_delaunay(mesh, lengths, r.flip_type)
             var what = String(c.name, " ", r.flip_type)
             if r.threw:
@@ -353,7 +360,7 @@ def test_delaunay_flips_match_geometry_central() raises:
             var faces = mesh.get_face_vertex_list()
             var j = 0
             for k in range(0, len(faces), r.stride):
-                assert_true(faces[k] == r.faces[j], String(what, " face ", k))
+                assert_true(faces[k] == r.faces[j], String(t"{what} face {k}"))
                 j += 1
             assert_equal(j, len(r.faces), what)
             _compare_lengths(mesh, lengths, r.stride, r.lengths, what)
@@ -368,7 +375,7 @@ def _check_delaunay(
     for e in g.mesh().edges():
         if not g.mesh().is_boundary(e):
             assert_true(
-                g.edge_cotan_weights()[e] >= -1e-6, String(what, " edge ", e)
+                g.edge_cotan_weights()[e] >= -1e-6, String(t"{what} edge {e}")
             )
 
 
@@ -457,7 +464,7 @@ def test_distance_flat_grid() raises:
     the finer grid is 3.7% (observed)."""
     var coarse = _flat_error(21)
     var fine = _flat_error(41)
-    assert_true(fine[1] < coarse[1] / 1.5, String(coarse[1], " ", fine[1]))
+    assert_true(fine[1] < coarse[1] / 1.5, String(t"{coarse[1]} {fine[1]}"))
     assert_true(fine[0] < 0.04, String(fine[0]))
 
 
@@ -488,8 +495,8 @@ def test_robust_on_delaunay_mesh_is_plain() raises:
     var geom = _flat_grid(9, 0.125)
     geom.require[Quantity.EDGE_LENGTHS]()
     var lengths = EdgeLengthGeometry(
-        ManifoldSurfaceMesh(copy=geom.mesh()),
-        EdgeData[Float64](copy=geom.edge_lengths()),
+        geom.mesh().copy(),
+        geom.edge_lengths().copy(),
     )
     var v = geom.mesh().vertex(20)
     var plain = HeatMethodDistanceSolver(lengths).compute_distance(lengths, v)
@@ -558,6 +565,8 @@ def test_solver_errors() raises:
     assert_true(raised)
     # an unshifted solve from a hand-made right-hand side
     var rhs = real_vector(25)
+    # SAFETY: `rhs`, and so `raw` below, has an entry for each of the grid's 25
+    # vertices.
     rhs.unsafe_set(12, 1.0)
     var raw = solver.compute_distance_rhs(rhs)
     var d = solver.compute_distance(geom, geom.mesh().vertex(12))
@@ -586,14 +595,14 @@ def test_mollify_degenerate() raises:
     )
     geom.require[Quantity.EDGE_LENGTHS]()
     ref mesh = geom.mesh()
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var lengths = geom.edge_lengths().copy()
     mollify_intrinsic_absolute(mesh, lengths, 0.25)
     var total = 0.0
     for e in mesh.edges():
         assert_equal(lengths[e], geom.edge_lengths()[e] + 0.25)
         total += lengths[e]
     assert_equal(total, 4.75)
-    var again = EdgeData[Float64](copy=lengths)
+    var again = lengths.copy()
     mollify_intrinsic_absolute(mesh, again, 0.25)
     for e in mesh.edges():
         assert_equal(again[e], lengths[e])
@@ -614,8 +623,8 @@ def test_flip_to_delaunay_flat() raises:
         ],
     )
     geom.require[Quantity.EDGE_LENGTHS]()
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var mesh = geom.mesh().copy()
+    var lengths = geom.edge_lengths().copy()
     assert_equal(flip_to_delaunay(mesh, lengths), 1)
     var diagonal = mesh.connecting_edge(mesh.vertex(1), mesh.vertex(3))
     assert_true(diagonal.is_valid())
@@ -746,6 +755,28 @@ def test_surface_point_adjacency() raises:
     assert_true(not shared_edge(mesh, pa, pf).is_valid())
     assert_true(not shared_edge(mesh, pa, far).is_valid())
     assert_true(SurfacePoint().type == SurfacePointType.VERTEX)
+
+
+def test_rejects_sources_off_the_mesh() raises:
+    """A source out of range, or deleted, raises (the dense index of a
+    deleted vertex is -1)."""
+    var geom = _flat_grid(7, 0.25)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    var solver = HeatMethodDistanceSolver(geom)
+    for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = solver.compute_distance(geom, bad)
+    with assert_raises(contains="there is no element"):
+        _ = solver.compute_distance(
+            geom, [SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5))]
+        )
 
 
 def main() raises:

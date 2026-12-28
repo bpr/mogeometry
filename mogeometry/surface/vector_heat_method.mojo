@@ -58,6 +58,7 @@ var log2 = solver.compute_log_map(geom, v, LogMapStrategy.AFFINE_LOCAL)
 """
 
 from std.math import cos, hypot, isfinite, nan, pi, sin
+from std.os import abort
 
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
@@ -71,8 +72,13 @@ from mogeometry.surface.halfedge_element_types import (
 )
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
-from mogeometry.surface.surface_point import SurfacePoint, SurfacePointType
+from mogeometry.surface.surface_point import (
+    SurfacePoint,
+    SurfacePointType,
+    _check_point,
+)
 from mogeometry.utilities.disjoint_sets import DisjointSets
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.linear_algebra_utilities import CholeskyOrLU
 from mogeometry.utilities.vector2 import Vector2
 
@@ -82,7 +88,7 @@ struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
     log map."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime VECTOR_HEAT = LogMapStrategy(0)
@@ -139,12 +145,13 @@ struct LogMapStrategy(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self._code == 0:
-            writer.write("vector_heat")
-        elif self._code == 1:
-            writer.write("affine_local")
-        else:
-            writer.write("affine_adaptive")
+        match self._code:
+            case 0:
+                writer.write("vector_heat")
+            case 1:
+                writer.write("affine_local")
+            case _:
+                writer.write("affine_adaptive")
 
 
 struct _Poisson(Movable):
@@ -213,6 +220,8 @@ struct _Poisson(Movable):
         """Returns the solution of `L x = rhs` (rhs projected onto `L`'s range:
         its mean removed per component) that is zero at the grounded
         vertices."""
+        # SAFETY: `b` has `n` entries, and the solvers pass a `rhs` with one
+        # per vertex, which is `n`. `ground` holds vertices below `n`.
         var n = len(self.component)
         var sums = List[Float64](length=len(self.size), fill=0.0)
         for i in range(n):
@@ -250,11 +259,14 @@ def _vertex_components(
 
 def _complex_at(z: RealArray, i: Int) -> Vector2:
     """Returns entry `i` of a complex vector in real form."""
+    # SAFETY: The caller passes `i` in `[0, z.size / 2)`.
     return Vector2(z.unsafe_get(2 * i), z.unsafe_get(2 * i + 1))
 
 
 def _add_complex(mut z: RealArray, i: Int, value: Vector2):
     """Adds `value` to entry `i` of a complex vector in real form."""
+    # SAFETY: The callers pass `i` in `[0, z.size / 2)`: the dense index of a
+    # vertex of the mesh.
     z.unsafe_set(2 * i, z.unsafe_get(2 * i) + value.x)
     z.unsafe_set(2 * i + 1, z.unsafe_get(2 * i + 1) + value.y)
 
@@ -302,7 +314,7 @@ def _add_block(
     (tail, tip) block, for the affine map `T` that multiplies by the
     complex number `linear` and then adds `translation` (homogeneous
     coordinates: `[[a, -b, t.x], [b, a, t.y], [0, 0, 1]]`)."""
-    var transport = SIMD[DType.float64, 16](0.0)
+    var transport = SIMD[.float64, 16](0.0)
     transport[0] = linear.x
     transport[1] = -linear.y
     transport[2] = translation.x
@@ -381,6 +393,8 @@ struct VectorHeatMethodSolver(Movable):
         var diag = geom.vertex_lumped_mass_matrix().diagonal()
         self._mass = List[Float64](capacity=self._n_vertices)
         for i in range(self._n_vertices):
+            # SAFETY: The mass matrix is square, with a row per vertex, so its
+            # diagonal has `_n_vertices` entries.
             self._mass.append(diag.unsafe_get(i))
         self._scalar_heat = None
         self._vector_heat = None
@@ -413,8 +427,9 @@ struct VectorHeatMethodSolver(Movable):
             The extended values (NaN everywhere if there are no sources).
 
         Raises:
-            Error: If the lists differ in length, or the geometry has
-                another number of vertices.
+            Error: If the lists differ in length, the geometry has another
+                number of vertices, or a source is not a vertex of the mesh (out
+                of range or deleted).
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -442,28 +457,29 @@ struct VectorHeatMethodSolver(Movable):
             The extended values (NaN everywhere if there are no sources).
 
         Raises:
-            Error: If the lists differ in length, or the geometry has
-                another number of vertices.
+            Error: If the lists differ in length, the geometry has another
+                number of vertices, or a source is at an element the mesh does
+                not have (out of range or deleted).
         """
         if len(sources) != len(values):
             raise Error(
-                String(
-                    "VectorHeatMethodSolver.extend_scalar: ",
-                    len(sources),
-                    " sources and ",
-                    len(values),
-                    " values",
-                )
+                t"VectorHeatMethodSolver.extend_scalar: {len(sources)} sources"
+                t" and {len(values)} values"
             )
         self._check(geom)
         if len(sources) == 0:
-            return VertexData[Float64](geom.mesh(), nan[DType.float64]())
+            return VertexData[Float64](geom.mesh(), nan[.float64]())
+        for ref p in sources:
+            _check_point(geom.mesh(), p, "VectorHeatMethodSolver.extend_scalar")
         self._ensure_scalar_heat(geom)
         geom.require[Quantity.VERTEX_INDICES]()
         ref mesh = geom.mesh()
         ref index = geom.vertex_indices()
         var data_rhs = real_vector(self._n_vertices)
         var indicator_rhs = real_vector(self._n_vertices)
+        # SAFETY: Both vectors have an entry per vertex of the mesh (`_check()`
+        # compared the counts), and `index` numbers the vertices of a face,
+        # which are live, below that.
         for k in range(len(sources)):
             var fp = sources[k].in_some_face(mesh)
             var he = mesh.halfedge(fp.face)
@@ -473,12 +489,15 @@ struct VectorHeatMethodSolver(Movable):
                 data_rhs.unsafe_set(i, data_rhs.unsafe_get(i) + w * values[k])
                 indicator_rhs.unsafe_set(i, indicator_rhs.unsafe_get(i) + w)
                 he = mesh.next(he)
-        ref heat = self._scalar_heat.value()
+        guard case .some(ref heat) = self._scalar_heat else:
+            abort("_ensure_scalar_heat() built the system")
         var data = heat.solve(data_rhs)
         var indicator = heat.solve(indicator_rhs)
         var out = VertexData[Float64](mesh, 0.0)
         for v in mesh.vertices():
             var i = index[v]
+            # SAFETY: The solutions have an entry per vertex, and `v` is live,
+            # so its dense index is below that.
             out[v] = data.unsafe_get(i) / indicator.unsafe_get(i)
         geom.unrequire[Quantity.VERTEX_INDICES]()
         return out^
@@ -502,8 +521,9 @@ struct VectorHeatMethodSolver(Movable):
             of the source vector's length.
 
         Raises:
-            Error: If the vector is zero or not finite, or the geometry
-                has another number of vertices.
+            Error: If the vector is zero or not finite, the geometry has another
+                number of vertices, or a source is not a vertex of the mesh (out
+                of range or deleted).
         """
         return self.transport_tangent_vectors(
             geom, [SurfacePoint(source)], [vector]
@@ -529,7 +549,8 @@ struct VectorHeatMethodSolver(Movable):
 
         Raises:
             Error: If the lists differ in length, a vector is zero or not
-                finite, or the geometry has another number of vertices.
+                finite, the geometry has another number of vertices, or a source
+                is not a vertex of the mesh (out of range or deleted).
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -564,32 +585,30 @@ struct VectorHeatMethodSolver(Movable):
 
         Raises:
             Error: If the lists differ in length, a vector is zero or not
-                finite, or the geometry has another number of vertices.
+                finite, the geometry has another number of vertices, or a source
+                is at an element the mesh does not have (out of range or
+                deleted).
         """
         if len(sources) != len(vectors):
             raise Error(
-                String(
-                    "VectorHeatMethodSolver.transport_tangent_vectors: ",
-                    len(sources),
-                    " sources and ",
-                    len(vectors),
-                    " vectors",
-                )
+                t"VectorHeatMethodSolver.transport_tangent_vectors:"
+                t" {len(sources)} sources and {len(vectors)} vectors"
             )
         self._check(geom)
         if len(sources) == 0:
             return VertexData[Vector2](geom.mesh(), Vector2.undefined())
+        for ref p in sources:
+            _check_point(
+                geom.mesh(),
+                p,
+                "VectorHeatMethodSolver.transport_tangent_vectors",
+            )
         for k in range(len(vectors)):
             var n2 = vectors[k].norm2()
             if not (n2 > 0) or not isfinite(n2):
                 raise Error(
-                    String(
-                        "VectorHeatMethodSolver.transport_tangent_vectors:",
-                        " source vector ",
-                        k,
-                        " is ",
-                        vectors[k],
-                    )
+                    t"VectorHeatMethodSolver.transport_tangent_vectors: source"
+                    t" vector {k} is {vectors[k]}"
                 )
         var single = len(sources) == 1
         self._ensure_vector_heat(geom)
@@ -614,7 +633,9 @@ struct VectorHeatMethodSolver(Movable):
             dense.append(geom.vertex_indices()[v])
         geom.unrequire[Quantity.VERTEX_INDICES]()
 
-        var solution = self._vector_heat.value().solve(rhs)
+        guard case .some(ref vector_heat) = self._vector_heat else:
+            abort("_ensure_vector_heat() built the system")
+        var solution = vector_heat.solve(rhs)
 
         var out = VertexData[Vector2](geom.mesh(), Vector2.zero())
         if single:
@@ -654,10 +675,14 @@ struct VectorHeatMethodSolver(Movable):
             (zero at the source).
 
         Raises:
-            Error: If the geometry has another number of vertices, or a
-                system does not factor.
+            Error: If the geometry has another number of vertices, a system does
+                not factor, or the source is not a vertex of the mesh (out of
+                range or deleted).
         """
         self._check(geom)
+        _check_element(
+            geom.mesh(), source, "VectorHeatMethodSolver.compute_log_map"
+        )
         if strategy == LogMapStrategy.AFFINE_LOCAL:
             return self._log_map_affine_local(geom, source)
         if strategy == LogMapStrategy.AFFINE_ADAPTIVE:
@@ -687,13 +712,17 @@ struct VectorHeatMethodSolver(Movable):
             source's vertex, edge (its halfedge's direction), or face.
 
         Raises:
-            Error: If the geometry has another number of vertices, or a
-                system does not factor.
+            Error: If the geometry has another number of vertices, a system does
+                not factor, or the source is at an element the mesh does not
+                have (out of range or deleted).
         """
         comptime Q = Quantity
         if source.type == SurfacePointType.VERTEX:
             return self.compute_log_map(geom, source.vertex, strategy)
         self._check(geom)
+        _check_point(
+            geom.mesh(), source, "VectorHeatMethodSolver.compute_log_map"
+        )
         # the rotations into the edge's or face's basis, before the log
         # maps (which require and unrequire)
         var corners = List[Vertex]()
@@ -750,7 +779,9 @@ struct VectorHeatMethodSolver(Movable):
         self._check(geom)
         self._ensure_scalar_heat(geom)
         var b = _gather(geom, rhs)
-        var x = self._scalar_heat.value().solve(b)
+        guard case .some(ref scalar_heat) = self._scalar_heat else:
+            abort("_ensure_scalar_heat() built the system")
+        var x = scalar_heat.solve(b)
         return _scatter(geom, x)
 
     def vector_diffuse(
@@ -777,7 +808,9 @@ struct VectorHeatMethodSolver(Movable):
         var b = real_vector(2 * self._n_vertices)
         for v in mesh.vertices():
             _add_complex(b, index[v], rhs[v])
-        var x = self._vector_heat.value().solve(b)
+        guard case .some(ref vector_heat) = self._vector_heat else:
+            abort("_ensure_vector_heat() built the system")
+        var x = vector_heat.solve(b)
         var out = VertexData[Vector2](mesh, Vector2.zero())
         for v in mesh.vertices():
             out[v] = _complex_at(x, index[v])
@@ -807,7 +840,9 @@ struct VectorHeatMethodSolver(Movable):
         self._check(geom)
         self._ensure_poisson(geom)
         var b = _gather(geom, rhs)
-        var x = self._poisson.value().solve(b)
+        guard case .some(ref poisson) = self._poisson else:
+            abort("_ensure_poisson() built the system")
+        var x = poisson.solve(b)
         return _scatter(geom, x)
 
     # ===------------------------------------------------------------------=== #
@@ -819,12 +854,8 @@ struct VectorHeatMethodSolver(Movable):
         var n = geom.mesh().n_vertices()
         if n != self._n_vertices:
             raise Error(
-                String(
-                    "VectorHeatMethodSolver: built on ",
-                    self._n_vertices,
-                    " vertices, given a geometry with ",
-                    n,
-                )
+                t"VectorHeatMethodSolver: built on {self._n_vertices} vertices,"
+                t" given a geometry with {n}"
             )
 
     def _ensure_scalar_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
@@ -943,18 +974,23 @@ struct VectorHeatMethodSolver(Movable):
         # the source, normalized
         var radial_rhs = real_vector(2 * n)
         _add_vertex_outward_ball(geom, source, radial_rhs)
-        ref vector_heat = self._vector_heat.value()
+        guard case .some(ref vector_heat) = self._vector_heat else:
+            abort("_ensure_vector_heat() built the system")
         var radial = vector_heat.solve(radial_rhs)
         for i in range(n):
             var z = _normalized(_complex_at(radial, i))
+            # SAFETY: `radial` has `2 n` entries.
             radial.unsafe_set(2 * i, z.x)
             radial.unsafe_set(2 * i + 1, z.y)
+        # SAFETY: `radial` has `2 n` entries, and `src` is below `n`: the source
+        # is a vertex of the mesh (`compute_log_map()` checks it).
         radial.unsafe_set(2 * src, 0.0)
         radial.unsafe_set(2 * src + 1, 0.0)
 
         # the horizontal field: the source's first basis vector,
         # transported
         var horizontal_rhs = real_vector(2 * n)
+        # SAFETY: As for `radial` above.
         horizontal_rhs.unsafe_set(2 * src, 1.0)
         var horizontal = vector_heat.solve(horizontal_rhs)
 
@@ -972,8 +1008,13 @@ struct VectorHeatMethodSolver(Movable):
             var at_edge = 0.5 * (at_tail + tip_at_tail)
             var along = at_edge.dot(vectors[he])
             var w = weights[mesh.edge(he)]
+            # SAFETY: `divergence` has an entry per vertex, and a live
+            # halfedge's tail is live, with a dense index below `n`.
             divergence.unsafe_set(i, divergence.unsafe_get(i) + -w * along)
-        var distance = self._poisson.value().solve(divergence)
+        guard case .some(ref poisson) = self._poisson else:
+            abort("_ensure_poisson() built the system")
+        var distance = poisson.solve(divergence)
+        # SAFETY: `distance` has `n` entries, and `src` is below `n`, as above.
         var shift = 0.0 - distance.unsafe_get(src)
 
         var out = VertexData[Vector2](mesh, Vector2.zero())
@@ -982,6 +1023,8 @@ struct VectorHeatMethodSolver(Movable):
             var direction = _complex_at(radial, i) / _normalized(
                 _complex_at(horizontal, i)
             )
+            # SAFETY: `distance` has `n` entries, and `v` is live, so `i` is
+            # below `n`.
             out[v] = direction * (distance.unsafe_get(i) + shift)
         geom.unrequire[Q.FACE_AREAS]()
         geom.unrequire[Q.EDGE_LENGTHS]()
@@ -1006,11 +1049,18 @@ struct VectorHeatMethodSolver(Movable):
         ref index = geom.vertex_indices()
         # the source's origin, (0, 0) in homogeneous coordinates
         var rhs = real_vector(3 * self._n_vertices)
+        # SAFETY: `rhs` has three entries per vertex, and the source is a vertex
+        # of the mesh (`compute_log_map()` checks it), so its dense index is
+        # below `_n_vertices`.
         rhs.unsafe_set(3 * index[source] + 2, 1.0)
-        var solution = self._affine_heat.value().solve(rhs)
+        guard case .some(ref affine_heat) = self._affine_heat else:
+            abort("_ensure_affine_heat() built the system")
+        var solution = affine_heat.solve(rhs)
         var out = VertexData[Vector2](mesh, Vector2.zero())
         for v in mesh.vertices():
             var i = index[v]
+            # SAFETY: The solution has three entries per vertex, and `v` is
+            # live, so `i` is below `_n_vertices`.
             var coord = Vector2(
                 solution.unsafe_get(3 * i), solution.unsafe_get(3 * i + 1)
             )
@@ -1063,11 +1113,16 @@ struct VectorHeatMethodSolver(Movable):
         )
         var solver = SparseLU(op)
         var rhs = real_vector(3 * self._n_vertices)
+        # SAFETY: `rhs` has three entries per vertex, and the source is a vertex
+        # of the mesh (`compute_log_map()` checks it), so its dense index is
+        # below `_n_vertices`.
         rhs.unsafe_set(3 * index[source] + 2, 1.0)
         var solution = solver.solve(rhs)
         var out = VertexData[Vector2](mesh, Vector2.zero())
         for v in mesh.vertices():
             var i = index[v]
+            # SAFETY: The solution has three entries per vertex, and `v` is
+            # live, so `i` is below `_n_vertices`.
             var coord = Vector2(
                 solution.unsafe_get(3 * i), solution.unsafe_get(3 * i + 1)
             )
@@ -1088,6 +1143,8 @@ def _gather(
     ref mesh = geom.mesh()
     var out = real_vector(mesh.n_vertices())
     for v in mesh.vertices():
+        # SAFETY: `out` has an entry per vertex, and the live vertices' dense
+        # indices are below that.
         out.unsafe_set(geom.vertex_indices()[v], data[v])
     geom.unrequire[Quantity.VERTEX_INDICES]()
     return out^
@@ -1101,6 +1158,8 @@ def _scatter(
     ref mesh = geom.mesh()
     var out = VertexData[Float64](mesh, 0.0)
     for v in mesh.vertices():
+        # SAFETY: The callers pass a solution with an entry per vertex, and the
+        # live vertices' dense indices are below that.
         out[v] = x.unsafe_get(geom.vertex_indices()[v])
     geom.unrequire[Quantity.VERTEX_INDICES]()
     return out^

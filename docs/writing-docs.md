@@ -1,9 +1,9 @@
 # Writing code and doc strings
 
 mogeometry follows the Mojo standard library's
-[style guide](https://github.com/martinvuyk/mojo/blob/main/mojo/stdlib/docs/style-guide.md)
+[style guide](https://github.com/modular/modular/blob/main/Mojo/docs/contributing/stdlib/code-style.md)
 and its
-[doc string style guide](https://github.com/martinvuyk/mojo/blob/main/mojo/stdlib/docs/docstring-style-guide.md).
+[doc string style guide](https://github.com/modular/modular/blob/main/Mojo/docs/contributing/stdlib/docstring-style-guide.md).
 This file restates the rules that matter here, with this project's
 examples, and adds what is specific to a port of geometry-central. Where
 it is silent, the guides decide. Their stdlib-only rules (the Modular
@@ -46,8 +46,8 @@ alias, function, and method (dunders included) needs one.
 ## Code
 
 - `mojo format` (`pixi run format`) is the formatting.
-- Explicit copies use the copy initializer, `List[Int](copy=values)`,
-  `VertexData[Float64](copy=distances)`, not `.copy()`. A new struct is
+- Explicit copies are `values.copy()`, not the copy initializer,
+  `List[Int](copy=values)`. A new struct is
   `Copyable` but not `ImplicitlyCopyable` unless copying it is O(1).
 - Import each name you use, from the module that defines it, sorted;
   no `import *`.
@@ -56,11 +56,11 @@ alias, function, and method (dunders included) needs one.
 
   ```mojo
   # ===------------------------------------------------------------------=== #
-  # Aliases
+  # Comptime members
   # ===------------------------------------------------------------------=== #
   ```
 
-  Aliases; Fields; Life cycle methods (`__init__`, the copy and move
+  Comptime members; Fields; Life cycle methods (`__init__`, the copy and move
   initializers, `__del__`); Factory methods (`@staticmethod`); Operator
   dunders (indexing, iteration, containment, arithmetic); Trait
   implementations (`__len__`, `__bool__`, `write_to`, ...); Methods.

@@ -50,11 +50,11 @@ from std.sys import argv
 from std.time import perf_counter_ns
 
 from mogeometry import (
-    PI,
     GeodesicAlgorithmExact,
     HeatMethodDistanceSolver,
     InitialDistance,
     ManifoldSurfaceMesh,
+    PI,
     Point,
     PointCloud,
     PointCloudHeatSolver,
@@ -221,19 +221,20 @@ def main() raises:
     var i = 1
     while i < len(args):
         var a = String(args[i])
-        if a == "--torus-faces" and i + 1 < len(args):
-            i += 1
-            torus_faces = atol(args[i])
-        elif a == "--exact-faces" and i + 1 < len(args):
-            i += 1
-            exact_faces = atol(args[i])
-        elif a == "--points" and i + 1 < len(args):
-            i += 1
-            points = atol(args[i])
-        elif a == "--exact-files":
-            exact_files = True
-        else:
-            files.append(a)
+        match a:
+            case "--torus-faces" if i + 1 < len(args):
+                i += 1
+                torus_faces = atol(args[i])
+            case "--exact-faces" if i + 1 < len(args):
+                i += 1
+                exact_faces = atol(args[i])
+            case "--points" if i + 1 < len(args):
+                i += 1
+                points = atol(args[i])
+            case "--exact-files":
+                exact_files = True
+            case _:
+                files.append(a)
         i += 1
     var sink = 0.0
     if torus_faces > 0:

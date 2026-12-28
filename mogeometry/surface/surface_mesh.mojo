@@ -65,12 +65,12 @@ Without positions, which faces stay glued at an edge of three or more is
 decided by halfedge order and orientation alone; with them
 (`separate_nonmanifold_edges(positions)`), by the faces' angles around the
 edge and their orientations: two closed surfaces touching along an edge
-come apart, two cavities are joined. A duplicated face (a face listed twice) stays
-glued to its copy along its boundary edges, pointing the same way, which no
-reorientation repairs (`separate_unoriented_edges()` would cut it off along
+come apart, two cavities are joined. A duplicated face (a face listed twice)
+stays glued to its copy along its boundary edges, pointing the same way, which
+no reorientation repairs (`separate_unoriented_edges()` would cut it off along
 them): strip duplicate faces from the face list first
-(`SimplePolygonMesh.strip_duplicate_faces()`, as the readers' `repair`
-option does).
+(`SimplePolygonMesh.strip_duplicate_faces()`, as the readers' `repair` option
+does).
 
 Examples:
 
@@ -99,20 +99,17 @@ from mogeometry.surface.halfedge_element_types import (
     Vertex,
     VertexData,
 )
-from mogeometry.surface.manifold_surface_mesh import (
-    FaceSide,
-    ManifoldSurfaceMesh,
-)
+from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from std.math import atan2
 
 from mogeometry.utilities.disjoint_sets import DisjointSets
 from mogeometry.utilities.element import (
-    INVALID_IND,
-    MESH_CHECKS,
-    MESH_INDEX,
     ElementHandle,
     ElementKind,
     ElementMesh,
+    INVALID_IND,
+    MESH_CHECKS,
+    MESH_INDEX,
     MeshTag,
 )
 from mogeometry.utilities.vector3 import Vector3
@@ -133,7 +130,7 @@ def _fnv1a(hash: UInt64, x: Int) -> UInt64:
     return h
 
 
-@always_inline
+@inline(.always)
 def _as[
     other: Int, //, kind: Int
 ](e: ElementHandle[other]) -> ElementHandle[kind]:
@@ -242,7 +239,7 @@ struct SurfaceNavigationIterator[
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime Element = Self.NavigatorType.Element
@@ -298,7 +295,7 @@ struct SurfaceNavigationIterator[
         Returns:
             A copy of the iterator.
         """
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         """Returns the next element of the walk.
@@ -307,7 +304,7 @@ struct SurfaceNavigationIterator[
             The element.
 
         Raises:
-            StopIteration: When the walk is back at its first state.
+            Error: StopIteration: When the walk is back at its first state.
         """
         if self._done:
             raise StopIteration()
@@ -362,12 +359,13 @@ struct SurfaceVertexOutgoingNavigator[kind: Int](SurfaceNavigator):
         Returns:
             The element of `kind`.
         """
-        comptime if Self.kind == ElementKind.CORNER:
-            return _as[Self.kind](mesh.corner(self.he))
-        elif Self.kind == ElementKind.FACE:
-            return _as[Self.kind](mesh.face(self.he))
-        else:
-            return _as[Self.kind](self.he)
+        comptime match Self.kind:
+            case ElementKind.CORNER:
+                return _as[Self.kind](mesh.corner(self.he))
+            case ElementKind.FACE:
+                return _as[Self.kind](mesh.face(self.he))
+            case _:
+                return _as[Self.kind](self.he)
 
     def same(self, other: Self) -> Bool:
         """Returns whether two states are at the same halfedge.
@@ -612,14 +610,15 @@ struct SurfaceFaceNavigator[kind: Int](SurfaceNavigator):
         Returns:
             The element of `kind`.
         """
-        comptime if Self.kind == ElementKind.CORNER:
-            return _as[Self.kind](mesh.corner(self.he))
-        elif Self.kind == ElementKind.EDGE:
-            return _as[Self.kind](mesh.edge(self.he))
-        elif Self.kind == ElementKind.VERTEX:
-            return _as[Self.kind](mesh.vertex(self.he))
-        else:
-            return _as[Self.kind](self.he)
+        comptime match Self.kind:
+            case ElementKind.CORNER:
+                return _as[Self.kind](mesh.corner(self.he))
+            case ElementKind.EDGE:
+                return _as[Self.kind](mesh.edge(self.he))
+            case ElementKind.VERTEX:
+                return _as[Self.kind](mesh.vertex(self.he))
+            case _:
+                return _as[Self.kind](self.he)
 
     def same(self, other: Self) -> Bool:
         """Returns whether two states are at the same halfedge.
@@ -734,7 +733,7 @@ struct SurfaceElementRange[kind: Int](Copyable, Iterator):
         Returns:
             A copy of the iterator.
         """
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         """Returns the next element.
@@ -743,7 +742,7 @@ struct SurfaceElementRange[kind: Int](Copyable, Iterator):
             Its handle.
 
         Raises:
-            StopIteration: After the last one.
+            Error: StopIteration: After the last one.
         """
         if self._i >= self._end:
             raise StopIteration()
@@ -851,20 +850,13 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             ref poly = polygons[f]
             if len(poly) < 3:
                 raise Error(
-                    String(
-                        "SurfaceMesh: face ",
-                        f,
-                        " has degree ",
-                        len(poly),
-                        "; faces must have degree >= 3",
-                    )
+                    t"SurfaceMesh: face {f} has degree {len(poly)}; faces must"
+                    t" have degree >= 3"
                 )
             hash = _fnv1a(hash, len(poly))
             for v in poly:
                 if v < 0:
-                    raise Error(
-                        String("SurfaceMesh: negative vertex index ", v)
-                    )
+                    raise Error(t"SurfaceMesh: negative vertex index {v}")
                 n_vertices = max(n_vertices, v)
                 hash = _fnv1a(hash, v)
             n_slots += len(poly)
@@ -899,7 +891,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 used[poly[k]] = True
         for v in range(n_vertices):
             if not used[v]:
-                raise Error(String("SurfaceMesh: unreferenced vertex ", v))
+                raise Error(t"SurfaceMesh: unreferenced vertex {v}")
 
         # == Edges: the halfedges sorted by (lower, higher) end, by two
         # stable counting sorts, so each edge's run is in halfedge order
@@ -1041,16 +1033,8 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 var x = values[i]
                 if x < 0 or x >= size:
                     raise Error(
-                        String(
-                            "SurfaceMesh: raw ",
-                            what,
-                            "[",
-                            i,
-                            "] = ",
-                            x,
-                            " is out of range (a general mesh has no",
-                            " deleted elements)",
-                        )
+                        t"SurfaceMesh: raw {what}[{i}] = {x} is out of range (a"
+                        t" general mesh has no deleted elements)"
                     )
                 out.append(_Index(x))
             return out^
@@ -1104,7 +1088,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             return self.n_faces()
         return 0
 
-    @always_inline
+    @inline(.always)
     def mesh_tag(self) -> Int:
         """Returns the mesh's tag (`MeshTag`), which its handles carry in
         debug builds.
@@ -1427,7 +1411,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Halfedges ---
 
-    @always_inline
+    @inline(.always)
     def sibling(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge around `h`'s edge (`h` itself on a
         boundary edge).
@@ -1440,7 +1424,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._halfedge_at(Int(self._he_sibling[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def twin(self, h: Halfedge) -> Halfedge:
         """Returns `sibling(h)`, as geometry-central's `twin()` does on a
         general mesh.
@@ -1453,7 +1437,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.sibling(h)
 
-    @always_inline
+    @inline(.always)
     def next(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge around `h`'s face.
 
@@ -1465,7 +1449,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._halfedge_at(Int(self._he_next[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def vertex(self, h: Halfedge) -> Vertex:
         """Returns the vertex `h` leaves (its tail).
 
@@ -1477,7 +1461,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._vertex_at(Int(self._he_vertex[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def tail_vertex(self, h: Halfedge) -> Vertex:
         """Returns the vertex `h` leaves.
 
@@ -1489,7 +1473,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.vertex(h)
 
-    @always_inline
+    @inline(.always)
     def tip_vertex(self, h: Halfedge) -> Vertex:
         """Returns the vertex `h` points to.
 
@@ -1501,7 +1485,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self.vertex(self.next(h))
 
-    @always_inline
+    @inline(.always)
     def next_outgoing_neighbor(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge in the outgoing list of `h`'s tail.
 
@@ -1513,7 +1497,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._halfedge_at(Int(self._he_out_next[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def next_incoming_neighbor(self, h: Halfedge) -> Halfedge:
         """Returns the next halfedge in the incoming list of `h`'s tip.
 
@@ -1525,7 +1509,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._halfedge_at(Int(self._he_in_next[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def edge(self, h: Halfedge) -> Edge:
         """Returns `h`'s edge.
 
@@ -1537,7 +1521,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return Edge(index=Int(self._he_edge[self._check(h)]), tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def face(self, h: Halfedge) -> Face:
         """Returns `h`'s face.
 
@@ -1549,7 +1533,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._face_at(Int(self._he_face[self._check(h)]))
 
-    @always_inline
+    @inline(.always)
     def corner(self, h: Halfedge) -> Corner:
         """Returns the corner where `h` leaves its tail (same index).
 
@@ -1638,7 +1622,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Vertices ---
 
-    @always_inline
+    @inline(.always)
     def halfedge(self, v: Vertex) -> Halfedge:
         """Returns an outgoing halfedge of `v`.
 
@@ -1854,7 +1838,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Edges ---
 
-    @always_inline
+    @inline(.always)
     def halfedge(self, e: Edge) -> Halfedge:
         """Returns the halfedge that gives `e` its direction.
 
@@ -2058,7 +2042,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Faces ---
 
-    @always_inline
+    @inline(.always)
     def halfedge(self, f: Face) -> Halfedge:
         """Returns a halfedge of `f`.
 
@@ -3245,21 +3229,22 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def _index_size[kind: Int](self) -> Int:
         """Returns one past the largest valid index of a kind of handle."""
-        comptime if kind == ElementKind.VERTEX:
-            return len(self._v_halfedge)
-        elif kind == ElementKind.HALFEDGE or kind == ElementKind.CORNER:
-            return len(self._he_next)
-        elif kind == ElementKind.EDGE:
-            return len(self._e_halfedge)
-        elif kind == ElementKind.FACE:
-            return len(self._f_halfedge)
-        else:
-            return 0
+        comptime match kind:
+            case ElementKind.VERTEX:
+                return len(self._v_halfedge)
+            case ElementKind.HALFEDGE | ElementKind.CORNER:
+                return len(self._he_next)
+            case ElementKind.EDGE:
+                return len(self._e_halfedge)
+            case ElementKind.FACE:
+                return len(self._f_halfedge)
+            case _:
+                return 0
 
-    @always_inline
+    @inline(.always)
     def _check[kind: Int](self, e: ElementHandle[kind]) -> Int:
         """Returns the handle's index, asserting (in debug builds) that it
         belongs to this mesh."""
@@ -3276,17 +3261,17 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             )
         return e.index()
 
-    @always_inline
+    @inline(.always)
     def _halfedge_at(self, i: Int) -> Halfedge:
         """Returns the halfedge with index `i`, tagged with this mesh."""
         return Halfedge(index=i, tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def _vertex_at(self, i: Int) -> Vertex:
         """Returns the vertex with index `i`, tagged with this mesh."""
         return Vertex(index=i, tag=self._tag)
 
-    @always_inline
+    @inline(.always)
     def _face_at(self, i: Int) -> Face:
         """Returns the face with index `i`, tagged with this mesh."""
         return Face(index=i, tag=self._tag)

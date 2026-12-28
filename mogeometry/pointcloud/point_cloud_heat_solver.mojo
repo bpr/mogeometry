@@ -11,15 +11,14 @@ log map, and signed distance on a point cloud, by the heat method.
 Every query runs on the point cloud's tufted triangulation
 (`PointQuantity.TUFTED_TRIANGULATION`): distance is the mesh heat method
 on it (`HeatMethodDistanceSolver`, built on the cover and folded onto
-the points, with the cloud's `laplacian()`, which it requires), scalar extension two heat solves, transport the vector
-heat method with the point cloud's connection Laplacian (Sharp, Soliman,
-and Crane, "The Vector Heat Method", 2019), the log map the transport of
-the source's neighbors' directions times the distance, and signed
-distance the heat method for generalized signed distance (Feng and
-Crane, "A Heat Method for Generalized Signed Distance", 2024) with
-curves through points. The time is `t_coef` times the cover's mean edge
-length squared. The solver factors each system the first time a query
-needs it.
+the points, with the cloud's `laplacian()`, which it requires), scalar extension
+two heat solves, transport the vector heat method with the point cloud's
+connection Laplacian (Sharp, Soliman, and Crane, "The Vector Heat Method",
+2019), the log map the transport of the source's neighbors' directions times the
+distance, and signed distance the heat method for generalized signed distance
+(Feng and Crane, "A Heat Method for Generalized Signed Distance", 2024) with
+curves through points. The time is `t_coef` times the cover's mean edge length
+squared. The solver factors each system the first time a query needs it.
 
 *Differences from geometry-central:*
 
@@ -53,7 +52,6 @@ var logmap = solver.compute_log_map(geom, source)
 ```
 """
 
-from std.math import isfinite
 
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
@@ -69,6 +67,7 @@ from mogeometry.surface.signed_heat_method import (
     SignedHeatOptions,
 )
 from mogeometry.utilities.disjoint_sets import DisjointSets
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
@@ -134,12 +133,8 @@ struct PointCloudHeatSolver(Movable):
     def _check(self, geom: PointPositionGeometry) raises:
         if geom.cloud().n_points() != self._n:
             raise Error(
-                String(
-                    "PointCloudHeatSolver: built on ",
-                    self._n,
-                    " points, given a geometry with ",
-                    geom.cloud().n_points(),
-                )
+                t"PointCloudHeatSolver: built on {self._n} points, given a"
+                t" geometry with {geom.cloud().n_points()}"
             )
 
     def _ensure_heat(mut self, mut geom: PointPositionGeometry) raises:
@@ -174,6 +169,8 @@ struct PointCloudHeatSolver(Movable):
         var d = m.diagonal()
         var mass2 = List[Float64](capacity=2 * self._n)
         for i in range(self._n):
+            # SAFETY: the mass matrix, and so its diagonal, has a row per point,
+            # and `_check()` found the cloud to have `_n` points.
             mass2.append(d.unsafe_get(i))
             mass2.append(d.unsafe_get(i))
         var op = CSRMatrix.diag(mass2) + geom.connection_laplacian() * (
@@ -200,8 +197,8 @@ struct PointCloudHeatSolver(Movable):
             The distance at each point (0 at the source).
 
         Raises:
-            Error: If the geometry has another number of points, or a
-                system does not factor.
+            Error: If the geometry has another number of points, a system does
+                not factor, or a source is not a point of the cloud.
         """
         return self.compute_distance(geom, [source])
 
@@ -221,14 +218,21 @@ struct PointCloudHeatSolver(Movable):
             The distance at each point.
 
         Raises:
-            Error: If the geometry has another number of points, there are
-                no sources, or a system does not factor.
+            Error: If the geometry has another number of points, there are no
+                sources, a system does not factor, or a source is not a point of
+                the cloud.
         """
         self._check(geom)
         if len(sources) == 0:
             raise Error("PointCloudHeatSolver: must have at least one source")
+        for p in sources:
+            _check_element(
+                geom.cloud(), p, "PointCloudHeatSolver.compute_distance"
+            )
         self._ensure_heat(geom)
         var rhs = real_vector(self._n)
+        # SAFETY: `rhs` and `dist` have an entry per point, and the sources are
+        # points of the cloud (checked above).
         for p in sources:
             rhs.unsafe_set(p.index(), rhs.unsafe_get(p.index()) + 1.0)
         var dist = self._heat[0].compute_distance_rhs(rhs)
@@ -238,6 +242,8 @@ struct PointCloudHeatSolver(Movable):
         var shift = -(at_sources / Float64(len(sources)))
         var out = PointData[Float64](geom.cloud(), 0.0)
         for p in geom.cloud().points():
+            # SAFETY: `p` is a point of the cloud, and `dist` has an entry per
+            # point.
             out[p] = dist.unsafe_get(p.index()) + shift
         return out^
 
@@ -262,33 +268,36 @@ struct PointCloudHeatSolver(Movable):
             The extended values.
 
         Raises:
-            Error: If the geometry has another number of points, there are
-                no sources or not one value per source, or a system does not
-                factor.
+            Error: If the geometry has another number of points, there are no
+                sources or not one value per source, a system does not factor,
+                or a source is not a point of the cloud.
         """
         self._check(geom)
         if len(sources) == 0:
             raise Error("PointCloudHeatSolver: must have at least one source")
+        for p in sources:
+            _check_element(
+                geom.cloud(), p, "PointCloudHeatSolver.extend_scalars"
+            )
         if len(values) != len(sources):
             raise Error(
-                String(
-                    "PointCloudHeatSolver.extend_scalars: ",
-                    len(values),
-                    " values for ",
-                    len(sources),
-                    " sources",
-                )
+                t"PointCloudHeatSolver.extend_scalars: {len(values)} values for"
+                t" {len(sources)} sources"
             )
         self._ensure_heat(geom)
         var rhs_vals = real_vector(self._n)
         var rhs_ones = real_vector(self._n)
         for i in range(len(sources)):
+            # SAFETY: both vectors have an entry per point, and the sources are
+            # points of the cloud (checked above).
             rhs_ones.unsafe_set(sources[i].index(), 1.0)
             rhs_vals.unsafe_set(sources[i].index(), values[i])
         var interp_vals = self._heat[0].heat_solve(rhs_vals)
         var interp_ones = self._heat[0].heat_solve(rhs_ones)
         var out = PointData[Float64](geom.cloud(), 0.0)
         for p in geom.cloud().points():
+            # SAFETY: `p` is a point of the cloud, and both solutions have an
+            # entry per point.
             out[p] = interp_vals.unsafe_get(p.index()) / interp_ones.unsafe_get(
                 p.index()
             )
@@ -317,8 +326,8 @@ struct PointCloudHeatSolver(Movable):
             source's.
 
         Raises:
-            Error: If the geometry has another number of points, or a
-                system does not factor.
+            Error: If the geometry has another number of points, a system does
+                not factor, or a source is not a point of the cloud.
         """
         return self.transport_tangent_vectors(geom, [source], [vector])
 
@@ -344,22 +353,23 @@ struct PointCloudHeatSolver(Movable):
             The vector at each point, in its tangent basis.
 
         Raises:
-            Error: If the geometry has another number of points, there are
-                no sources or not one vector per source, or a system does
-                not factor.
+            Error: If the geometry has another number of points, there are no
+                sources or not one vector per source, a system does not factor,
+                or a source is not a point of the cloud.
         """
         self._check(geom)
         if len(sources) == 0:
             raise Error("PointCloudHeatSolver: must have at least one source")
+        for p in sources:
+            _check_element(
+                geom.cloud(),
+                p,
+                "PointCloudHeatSolver.transport_tangent_vectors",
+            )
         if len(vectors) != len(sources):
             raise Error(
-                String(
-                    "PointCloudHeatSolver.transport_tangent_vectors: ",
-                    len(vectors),
-                    " vectors for ",
-                    len(sources),
-                    " sources",
-                )
+                t"PointCloudHeatSolver.transport_tangent_vectors:"
+                t" {len(vectors)} vectors for {len(sources)} sources"
             )
         self._ensure_vector(geom)
         var n = self._n
@@ -368,6 +378,8 @@ struct PointCloudHeatSolver(Movable):
         var first_norm = vectors[0].norm()
         for i in range(len(sources)):
             var k = sources[i].index()
+            # SAFETY: `rhs` has two entries per point, and the sources are
+            # points of the cloud (checked above).
             rhs.unsafe_set(2 * k, rhs.unsafe_get(2 * k) + vectors[i].x)
             rhs.unsafe_set(2 * k + 1, rhs.unsafe_get(2 * k + 1) + vectors[i].y)
             var this_norm = vectors[i].norm()
@@ -376,6 +388,7 @@ struct PointCloudHeatSolver(Movable):
         var packed = self._vector[0].solve(rhs)
         var dirs = List[Vector2](capacity=n)
         for i in range(n):
+            # SAFETY: `packed` has `2 * n` entries, as `rhs` has.
             dirs.append(
                 Vector2(
                     packed.unsafe_get(2 * i), packed.unsafe_get(2 * i + 1)
@@ -389,11 +402,14 @@ struct PointCloudHeatSolver(Movable):
             var rhs_norm = real_vector(n)
             var rhs_ones = real_vector(n)
             for i in range(len(sources)):
+                # SAFETY: both vectors have an entry per point, and the sources
+                # are points of the cloud (checked above).
                 rhs_ones.unsafe_set(sources[i].index(), 1.0)
                 rhs_norm.unsafe_set(sources[i].index(), vectors[i].norm())
             var interp_norm = self._heat[0].heat_solve(rhs_norm)
             var interp_ones = self._heat[0].heat_solve(rhs_ones)
             for i in range(n):
+                # SAFETY: both solutions have `n` entries.
                 dirs[i] = dirs[i] * (
                     interp_norm.unsafe_get(i) / interp_ones.unsafe_get(i)
                 )
@@ -421,10 +437,13 @@ struct PointCloudHeatSolver(Movable):
             The log map at each point, in the source's tangent basis.
 
         Raises:
-            Error: If the geometry has another number of points, or a
-                system does not factor.
+            Error: If the geometry has another number of points, a system does
+                not factor, or a source is not a point of the cloud.
         """
         self._check(geom)
+        _check_element(
+            geom.cloud(), source, "PointCloudHeatSolver.compute_log_map"
+        )
         self._ensure_heat(geom)
         self._ensure_vector(geom)
         var n = self._n
@@ -435,6 +454,8 @@ struct PointCloudHeatSolver(Movable):
         var neigh = geom.neighbors().neighbors[source]
         var coords = geom.tangent_coordinates()[source]
         for i_n in range(len(neigh)):
+            # SAFETY: the neighbors are points of the cloud, and both vectors
+            # have an entry per point.
             rhs_x.unsafe_set(neigh[i_n].index(), coords[i_n].x)
             rhs_y.unsafe_set(neigh[i_n].index(), coords[i_n].y)
         geom.unrequire[PointQuantity.NEIGHBORS]()
@@ -444,6 +465,8 @@ struct PointCloudHeatSolver(Movable):
         var dist = self.compute_distance(geom, source)
         var out = PointData[Vector2](geom.cloud(), Vector2(0.0, 0.0))
         for p in geom.cloud().points():
+            # SAFETY: `p` is a point of the cloud, and both solutions have an
+            # entry per point.
             var i = p.index()
             out[p] = (
                 Vector2(dir_x.unsafe_get(i), dir_y.unsafe_get(i)).normalize()
@@ -483,12 +506,24 @@ struct PointCloudHeatSolver(Movable):
             The signed distance at each point.
 
         Raises:
-            Error: If the geometry has another number of points, there are
-                no curves, or a system does not factor.
+            Error: If the geometry has another number of points, there are no
+                curves, a system does not factor, a curve's point is not a
+                point of the cloud, or `cloud_normals` does not have a value per
+                point.
         """
         self._check(geom)
         if len(curves) == 0:
             raise Error("PointCloudHeatSolver: must have at least one source")
+        cloud_normals._check_size(
+            geom.cloud(), "PointCloudHeatSolver.compute_signed_distance"
+        )
+        for ref curve in curves:
+            for p in curve:
+                _check_element(
+                    geom.cloud(),
+                    p,
+                    "PointCloudHeatSolver.compute_signed_distance",
+                )
         self._ensure_vector(geom)
         var n = self._n
         geom.require[PointQuantity.TANGENT_BASIS]()
@@ -515,6 +550,8 @@ struct PointCloudHeatSolver(Movable):
                     )
                     var in_plane = normal.cross(tangent)
                     var k = v.index()
+                    # SAFETY: `x0` has two entries per point, and the curves'
+                    # points are points of the cloud (checked above).
                     x0.unsafe_set(
                         2 * k,
                         x0.unsafe_get(2 * k) + basis.basis_x.dot(in_plane),
@@ -550,10 +587,13 @@ struct PointCloudHeatSolver(Movable):
             var lhs = CSRMatrix.bmat(blocks)
             var rhs = real_vector(2 * n + n_constraints)
             for i in range(2 * n):
+                # SAFETY: `x0` has `2 * n` entries, and `rhs` as many and more.
                 rhs.unsafe_set(i, x0.unsafe_get(i))
             var soln = SparseLU(lhs).solve(rhs)
             xt = real_vector(2 * n)
             for i in range(2 * n):
+                # SAFETY: `xt` has `2 * n` entries, and `soln`, as long as
+                # `rhs`, more.
                 xt.unsafe_set(i, soln.unsafe_get(i))
 
         # == Normalize in each face of the cover and take the divergence
@@ -568,6 +608,8 @@ struct PointCloudHeatSolver(Movable):
             for v in mesh.adjacent_vertices(f):
                 var k = parents[v.index()]
                 var basis = geom.tangent_basis()[k]
+                # SAFETY: `xt` has two entries per point, and a cover vertex's
+                # parent `k` is a point.
                 grad += (
                     xt.unsafe_get(2 * k) * basis.basis_x
                     + xt.unsafe_get(2 * k + 1) * basis.basis_y
@@ -581,6 +623,8 @@ struct PointCloudHeatSolver(Movable):
                 var b = parents[mesh.tip_vertex(he).index()]
                 var he_vec = geom.positions()[b] - geom.positions()[a]
                 var val = cot * he_vec.dot(grad)
+                # SAFETY: `div` has an entry per point, and the parents `a` and
+                # `b` are points.
                 div.unsafe_set(a, div.unsafe_get(a) + val)
                 div.unsafe_set(b, div.unsafe_get(b) - val)
         cover.geometry.unrequire[Quantity.HALFEDGE_COTAN_WEIGHTS]()
@@ -592,62 +636,70 @@ struct PointCloudHeatSolver(Movable):
         var phi: RealArray
         var constraint = options.level_set_constraint
         var soft = options.soft_level_set_weight
-        if constraint == LevelSetConstraint.NONE:
-            self._ensure_heat(geom)
-            phi = self._heat[0].poisson_solve(div)
-            _shift_to_curves(phi, geom, curves)
-        elif constraint == LevelSetConstraint.ZERO_SET and soft < 0.0:
-            # every curve point held at zero
-            var on_curve = List[Bool](length=n, fill=False)
-            for ref curve in curves:
-                for p in curve:
-                    on_curve[p.index()] = True
-            var keep = List[Int]()
-            for i in range(n):
-                if not on_curve[i]:
-                    keep.append(i)
-            phi = real_vector(n)
-            if len(keep) > 0:
-                var aa = (
-                    l.select(keep, keep) + CSRMatrix.identity(len(keep)) * 1e-8
-                )
-                var rhs = real_vector(len(keep))
-                for i in range(len(keep)):
-                    rhs.unsafe_set(i, div.unsafe_get(keep[i]))
-                var sol = SparseCholesky(aa).solve(rhs)
-                for i in range(len(keep)):
-                    phi.unsafe_set(keep[i], sol.unsafe_get(i))
-        else:
-            # rows of A: each node at zero (ZERO_SET), or each node at its
-            # curve's first node's level (MULTIPLE)
-            var multiple = constraint == LevelSetConstraint.MULTIPLE
-            var a_rows = List[Int]()
-            var a_cols = List[Int]()
-            var a_vals = List[Float64]()
-            var m = 0
-            for ref curve in curves:
-                var n_nodes = len(curve)
-                if n_nodes == 0:
-                    continue
-                var closed = n_nodes > 1 and curve[0] == curve[n_nodes - 1]
-                var upper = n_nodes - 1 if closed else n_nodes
-                var first = 1 if multiple else 0
-                for i in range(first, upper):
-                    a_rows.append(m)
-                    a_cols.append(curve[i].index())
-                    a_vals.append(-1.0 if multiple else 1.0)
-                    if multiple:
-                        a_rows.append(m)
-                        a_cols.append(curve[0].index())
-                        a_vals.append(1.0)
-                    m += 1
-            var a = CSRMatrix.from_coo(m, n, a_rows, a_cols, a_vals)
-            phi = _grounded_solve(l, a, div, soft, not multiple)
-            if multiple:
+        match constraint:
+            case LevelSetConstraint.NONE:
+                self._ensure_heat(geom)
+                phi = self._heat[0].poisson_solve(div)
                 _shift_to_curves(phi, geom, curves)
+            case LevelSetConstraint.ZERO_SET if soft < 0.0:
+                # every curve point held at zero
+                var on_curve = List[Bool](length=n, fill=False)
+                for ref curve in curves:
+                    for p in curve:
+                        on_curve[p.index()] = True
+                var keep = List[Int]()
+                for i in range(n):
+                    if not on_curve[i]:
+                        keep.append(i)
+                phi = real_vector(n)
+                if len(keep) > 0:
+                    var aa = (
+                        l.select(keep, keep)
+                        + CSRMatrix.identity(len(keep)) * 1e-8
+                    )
+                    var rhs = real_vector(len(keep))
+                    for i in range(len(keep)):
+                        # SAFETY: `keep` holds indices of points, `div` has an
+                        # entry per point, and `rhs` one per entry of `keep`.
+                        rhs.unsafe_set(i, div.unsafe_get(keep[i]))
+                    var sol = SparseCholesky(aa).solve(rhs)
+                    for i in range(len(keep)):
+                        # SAFETY: `phi` has an entry per point, and `sol` one
+                        # per entry of `keep`, as `rhs` has.
+                        phi.unsafe_set(keep[i], sol.unsafe_get(i))
+            case _:
+                # rows of A: each node at zero (ZERO_SET), or each node at its
+                # curve's first node's level (MULTIPLE)
+                var multiple = constraint == LevelSetConstraint.MULTIPLE
+                var a_rows = List[Int]()
+                var a_cols = List[Int]()
+                var a_vals = List[Float64]()
+                var m = 0
+                for ref curve in curves:
+                    var n_nodes = len(curve)
+                    if n_nodes == 0:
+                        continue
+                    var closed = n_nodes > 1 and curve[0] == curve[n_nodes - 1]
+                    var upper = n_nodes - 1 if closed else n_nodes
+                    var first = 1 if multiple else 0
+                    for i in range(first, upper):
+                        a_rows.append(m)
+                        a_cols.append(curve[i].index())
+                        a_vals.append(-1.0 if multiple else 1.0)
+                        if multiple:
+                            a_rows.append(m)
+                            a_cols.append(curve[0].index())
+                            a_vals.append(1.0)
+                        m += 1
+                var a = CSRMatrix.from_coo(m, n, a_rows, a_cols, a_vals)
+                phi = _grounded_solve(l, a, div, soft, not multiple)
+                if multiple:
+                    _shift_to_curves(phi, geom, curves)
 
         var out = PointData[Float64](geom.cloud(), 0.0)
         for p in geom.cloud().points():
+            # SAFETY: `p` is a point of the cloud, and `phi` has an entry per
+            # point.
             out[p] = phi.unsafe_get(p.index())
         return out^
 
@@ -666,6 +718,8 @@ def _shift_to_curves(
             var a = curve[i]
             var b = curve[i + 1]
             var length = (geom.positions()[b] - geom.positions()[a]).norm()
+            # SAFETY: `phi` has an entry per point, and the curves' points are
+            # points of the cloud (`compute_signed_distance()` checks them).
             shift += (
                 length
                 * 0.5
@@ -676,6 +730,7 @@ def _shift_to_curves(
         return
     shift /= total
     for i in range(len(phi)):
+        # SAFETY: `i` is below the length of `phi`.
         phi.unsafe_set(i, phi.unsafe_get(i) - shift)
 
 
@@ -706,6 +761,7 @@ def _grounded_solve(
     var counts = List[Int](length=n, fill=0)
     for i in range(n):
         var r = dj.find(i)
+        # SAFETY: the caller's `rhs` has an entry per row of `l`, `n` in all.
         sums[r] += rhs.unsafe_get(i)
         counts[r] += 1
         if not pinned[r] and not seen[r]:
@@ -714,6 +770,7 @@ def _grounded_solve(
     var b = real_vector(n)
     for i in range(n):
         var r = dj.find(i)
+        # SAFETY: `rhs`, as above, and `b` have `n` entries.
         var x = rhs.unsafe_get(i)
         if not pinned[r]:
             x -= sums[r] / Float64(counts[r])
@@ -731,6 +788,8 @@ def _grounded_solve(
     var l_k = l.select(keep, keep)
     var b_k = real_vector(len(keep))
     for i in range(len(keep)):
+        # SAFETY: `keep` holds indices below `n`, the length of `b`, and `b_k`
+        # has an entry per entry of `keep`.
         b_k.unsafe_set(i, b.unsafe_get(keep[i]))
     var sol: RealArray
     if soft >= 0.0:
@@ -743,8 +802,12 @@ def _grounded_solve(
         blocks.append([Optional(a_k.copy()), Optional[CSRMatrix](None)])
         var rhs_full = real_vector(len(keep) + m)
         for i in range(len(keep)):
+            # SAFETY: `b_k` has an entry per entry of `keep`, and `rhs_full` as
+            # many and more.
             rhs_full.unsafe_set(i, b_k.unsafe_get(i))
         sol = SparseLU(CSRMatrix.bmat(blocks)).solve(rhs_full)
     for i in range(len(keep)):
+        # SAFETY: `phi` has `n` entries, above every index in `keep`, and `sol`
+        # at least one per entry of `keep`.
         phi.unsafe_set(keep[i], sol.unsafe_get(i))
     return phi^

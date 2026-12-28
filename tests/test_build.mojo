@@ -14,11 +14,13 @@ def test_molina_solves() raises:
     var vals: List[Float64] = [2, -1, -1, 2, -1, -1, 2]
     var A = CSRMatrix.from_coo(3, 3, rows, cols, vals)
     var b = real_vector(3)
+    # SAFETY: `b` has 3 entries.
     b.unsafe_set(0, 1)
     b.unsafe_set(2, 1)
     var x = SparseCholesky(A).solve(b)
     assert_equal(len(x), 3)
     for i in range(3):
+        # SAFETY: `x` has 3 entries, as just checked.
         assert_almost_equal(x.unsafe_get(i), 1, atol=1e-15, rtol=0)
 
 

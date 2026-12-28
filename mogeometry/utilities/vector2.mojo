@@ -156,7 +156,7 @@ struct Vector2(
         Returns:
             `(inf, inf)`.
         """
-        var i = inf[DType.float64]()
+        var i = inf[.float64]()
         return Self(i, i)
 
     @staticmethod
@@ -167,7 +167,7 @@ struct Vector2(
         Returns:
             `(nan, nan)`.
         """
-        var n = nan[DType.float64]()
+        var n = nan[.float64]()
         return Self(n, n)
 
     # ===------------------------------------------------------------------=== #

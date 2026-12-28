@@ -54,7 +54,7 @@ struct ElementOrder(Equatable, ImplicitlyCopyable, Writable):
     """Names an order to number a mesh's elements in."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime INPUT = ElementOrder(0)
@@ -110,12 +110,13 @@ struct ElementOrder(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self == Self.SPATIAL:
-            writer.write("spatial")
-        elif self == Self.RCM:
-            writer.write("rcm")
-        else:
-            writer.write("input")
+        match self:
+            case Self.SPATIAL:
+                writer.write("spatial")
+            case Self.RCM:
+                writer.write("rcm")
+            case _:
+                writer.write("input")
 
 
 struct ElementRenumbering(Copyable, Movable):
@@ -161,13 +162,8 @@ def element_renumbering(
         for v in poly:
             if v < 0 or v >= n:
                 raise Error(
-                    String(
-                        "element_renumbering: vertex index ",
-                        v,
-                        " out of range for ",
-                        n,
-                        " vertices",
-                    )
+                    t"element_renumbering: vertex index {v} out of range for"
+                    t" {n} vertices"
                 )
     var nf = len(polygons)
     if order == ElementOrder.INPUT or n == 0:
@@ -249,7 +245,7 @@ def _radix_order(keys: List[UInt64]) -> List[Int]:
     return idx^
 
 
-@always_inline
+@inline(.always)
 def _spread(v: UInt64) -> UInt64:
     """Returns the low 21 bits of `v` spread out to every third bit."""
     var x = v & 0x1FFFFF
@@ -289,7 +285,7 @@ def _morton_order(positions: List[Vector3]) -> List[Int]:
     return _radix_order(keys)
 
 
-@always_inline
+@inline(.always)
 def _finite(p: Vector3) -> Bool:
     """Returns whether every coordinate is finite."""
     var s = p.x + p.y + p.z
@@ -313,7 +309,7 @@ struct _Graph(Movable):
         for i in range(n):
             count[i + 1] += count[i]
         var raw = List[Int](length=count[n], fill=0)
-        var fill = List[Int](copy=count)
+        var fill = count.copy()
         for ref poly in polygons:
             var d = len(poly)
             for k in range(d):
@@ -342,7 +338,7 @@ struct _Graph(Movable):
                     self.adj.append(raw[k])
             self.start.append(len(self.adj))
 
-    @always_inline
+    @inline(.always)
     def degree(self, v: Int) -> Int:
         return self.start[v + 1] - self.start[v]
 

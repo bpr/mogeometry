@@ -31,10 +31,12 @@ its own.
   stays within 80 columns. Use vertical whitespace only to separate
   logical sections.
 - **Names.** `PascalCase`: structs, traits, enums, unions, type
-  parameters and parameter packs, `comptime` type aliases and type
-  generators, local `comptime` types. `snake_case`: functions, methods,
-  fields, arguments, value and origin parameters, enum and union cases,
-  and `comptime` values and value generators. C FFI bindings may keep
+  parameters and parameter packs, function-type parameters
+  (`Cond: def() -> Bool`), `comptime` type aliases and type generators
+  (in structs too), local `comptime` types. `snake_case`: functions,
+  methods, fields, arguments, value and origin parameters, thin function
+  parameters, enum and union cases, and `comptime` values and value
+  generators. C FFI bindings may keep
   the C spelling.
 - **Type parameters.** Short conventional names (`T`, `U`, `V`; `K`
   and `V` for maps; `E` for errors; `Ts` for a pack) unless several of
@@ -85,18 +87,16 @@ Bazel.
 ## This project
 
 [`docs/writing-docs.md`](../../../docs/writing-docs.md) restates the
-guides for this project and wins where it differs. It was written from
-an older guide (its links point at a fork), so these differ from the
-current one:
+guides for this project and wins where it differs:
 
-- **Copies use the copy initializer,** `List[Int](copy=values)`, not
-  `.copy()`.
 - **Parameter names are descriptive,** not single letters:
   `[ElementType: Copyable]`, `[GeometryType: IntrinsicGeometry]`.
 - **Module-level `comptime` values are `SCREAMING_SNAKE_CASE`**
-  (`GEODESIC_INF`); local ones are `snake_case`.
-- **The first banner section is "Aliases",** and private methods go
-  last under "Private methods".
+  (`GEODESIC_INF`); local ones are `snake_case`. The user decided that public
+  names like these stay: the rule is mostly for internal code, and names
+  that match an external API may be excepted. Existing internal ones are
+  not renamed either unless the user asks.
+- **Private methods go last,** under "Private methods".
 - **The library raises plain `Error`.** No API declares a typed error
   yet. Keep existing APIs as they are, and ask the user before
   introducing a typed error. The typed `assert_raises` overloads can't
@@ -117,8 +117,8 @@ Also from that file and [AGENTS.md](../../../AGENTS.md):
 ## Refreshing the guide
 
 `references/code-style.md` is the upstream
-[`code-style.md`](https://github.com/modular/modular/blob/main/Mojo/docs/contributing/stdlib/code-style.md) at modular/modular `88c25bf02d9`
-(2026-12-16), unchanged. To update it, from the repository root:
+[`code-style.md`](https://github.com/modular/modular/blob/main/Mojo/docs/contributing/stdlib/code-style.md) at modular/modular `30aec897270`
+(2026-12-27), unchanged. To update it, from the repository root:
 
 ```sh
 git -C ~/src/mojo/repos/modular fetch origin main

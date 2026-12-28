@@ -19,11 +19,11 @@ from std.testing import (
 )
 
 from mogeometry import (
-    MESH_CHECKS,
     Corner,
     Edge,
     Face,
     Halfedge,
+    MESH_CHECKS,
     ManifoldSurfaceMesh,
     MeshFileType,
     Quantity,
@@ -88,7 +88,7 @@ def _cases() raises -> List[Case]:
             if len(words) == 0:
                 continue
             if words[0] != "case":
-                raise Error("unexpected line: " + String(lines[i - 1]))
+                raise Error(t"unexpected line: {lines[i - 1]}")
             var c = Case(String(words[1]))
             var n_faces = atol(lines[i].split()[1])
             i += 1
@@ -114,11 +114,11 @@ def _cases() raises -> List[Case]:
                 for k in range(2, len(w)):
                     xs.append(atol(w[k]))
                 if len(xs) != atol(w[1]):
-                    raise Error("bad array length: " + String(w[0]))
+                    raise Error(t"bad array length: {w[0]}")
                 c.ops[len(c.ops) - 1].arrays[String(w[0])] = xs^
             out.append(c^)
     if len(out) == 0:
-        raise Error("no cases in " + REFERENCE)
+        raise Error(t"no cases in {REFERENCE}")
     return out^
 
 
@@ -312,39 +312,19 @@ def _compare(
         if entry.key == "parents" or entry.key == skip:
             continue
         if entry.key not in got:
-            raise Error("the test computes no array " + entry.key)
+            raise Error(t"the test computes no array {entry.key}")
         ref mine = got[entry.key]
         ref want = entry.value
         if len(mine) != len(want):
             raise Error(
-                String(
-                    name,
-                    " after ",
-                    op.name(),
-                    ": ",
-                    entry.key,
-                    " has ",
-                    len(mine),
-                    " entries, geometry-central's ",
-                    len(want),
-                )
+                t"{name} after {op.name()}: {entry.key} has {len(mine)}"
+                t" entries, geometry-central's {len(want)}"
             )
         for i in range(len(want)):
             if mine[i] != want[i]:
                 raise Error(
-                    String(
-                        name,
-                        " after ",
-                        op.name(),
-                        ": ",
-                        entry.key,
-                        "[",
-                        i,
-                        "] is ",
-                        mine[i],
-                        ", geometry-central's is ",
-                        want[i],
-                    )
+                    t"{name} after {op.name()}: {entry.key}[{i}] is {mine[i]},"
+                    t" geometry-central's is {want[i]}"
                 )
 
 
@@ -370,45 +350,54 @@ def test_reference_scripts() raises:
                 elif name == "to_manifold":
                     assert_equal(op.arg(0), 1, c.name)
                 continue
-            if name == "build":
-                pass
-            elif name == "flip":
-                var r = mesh.flip(mesh.edge(op.arg(0)), op.arg(1) == 1)
-                assert_equal(Int(r), op.arg(2), c.name + ": flip result")
-            elif name == "invert":
-                mesh.invert_orientation(mesh.face(op.arg(0)))
-            elif name == "duplicate":
-                var g = mesh.duplicate_face(mesh.face(op.arg(0)))
-                assert_equal(g.index(), op.arg(1), c.name + ": new face")
-            elif name == "separate_to_new_edge":
-                var e = mesh.separate_to_new_edge(
-                    mesh.halfedge(op.arg(0)), mesh.halfedge(op.arg(1))
-                )
-                assert_equal(e.index(), op.arg(2), c.name + ": new edge")
-            elif name == "separate_edges":
-                mesh.separate_nonmanifold_edges()
-            elif name == "orient":
-                mesh.greedily_orient_faces()
-            elif name == "separate_vertices":
-                var parents = mesh.separate_nonmanifold_vertices()
-                ref want = op.arrays["parents"]
-                assert_equal(len(want), mesh.n_vertices(), c.name)
-                for v in mesh.vertices():
+            match name:
+                case "build":
+                    pass
+                case "flip":
+                    var r = mesh.flip(mesh.edge(op.arg(0)), op.arg(1) == 1)
                     assert_equal(
-                        parents[v].index(), want[v.index()], c.name + ": parent"
+                        Int(r), op.arg(2), String(t"{c.name}: flip result")
                     )
-            elif name == "to_manifold":
-                if op.arg(0) == 1:
-                    with assert_raises():
-                        _ = mesh.to_manifold_mesh()
-                else:
-                    _compare(
-                        c.name, op, _manifold_state(mesh.to_manifold_mesh())
+                case "invert":
+                    mesh.invert_orientation(mesh.face(op.arg(0)))
+                case "duplicate":
+                    var g = mesh.duplicate_face(mesh.face(op.arg(0)))
+                    assert_equal(
+                        g.index(), op.arg(1), String(t"{c.name}: new face")
                     )
-                n_ops += 1
-                continue
-            else:
-                raise Error("unknown op " + name)
+                case "separate_to_new_edge":
+                    var e = mesh.separate_to_new_edge(
+                        mesh.halfedge(op.arg(0)), mesh.halfedge(op.arg(1))
+                    )
+                    assert_equal(
+                        e.index(), op.arg(2), String(t"{c.name}: new edge")
+                    )
+                case "separate_edges":
+                    mesh.separate_nonmanifold_edges()
+                case "orient":
+                    mesh.greedily_orient_faces()
+                case "separate_vertices":
+                    var parents = mesh.separate_nonmanifold_vertices()
+                    ref want = op.arrays["parents"]
+                    assert_equal(len(want), mesh.n_vertices(), c.name)
+                    for v in mesh.vertices():
+                        assert_equal(
+                            parents[v].index(),
+                            want[v.index()],
+                            String(t"{c.name}: parent"),
+                        )
+                case "to_manifold":
+                    if op.arg(0) == 1:
+                        with assert_raises():
+                            _ = mesh.to_manifold_mesh()
+                    else:
+                        _compare(
+                            c.name, op, _manifold_state(mesh.to_manifold_mesh())
+                        )
+                    n_ops += 1
+                    continue
+                case _:
+                    raise Error(t"unknown op {name}")
             _compare(c.name, op, _state(mesh))
             n_ops += 1
     print("  steps compared:", n_ops)
@@ -794,9 +783,8 @@ struct _Soup(Copyable, Movable):
         `x + 2y + 4z` the vertex `shared[i]` if given."""
         var idx = List[Int]()
         for i in range(8):
-            var s = shared.get(i)
-            if s:
-                idx.append(s.value())
+            if case .some(s) = shared.get(i):
+                idx.append(s)
             else:
                 idx.append(len(self.positions))
                 self.positions.append(

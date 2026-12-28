@@ -3,7 +3,7 @@
 # geometry-central (tests/data/stripe_patterns/) and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import cos, floor, sin, sqrt
+from std.math import cos, floor, sin
 from std.memory import bitcast
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
@@ -19,7 +19,6 @@ from mogeometry import (
     Vector3,
     VertexData,
     VertexPositionGeometry,
-    compute_face_index,
     compute_smoothest_vertex_direction_field,
     compute_stripe_pattern,
     compute_stripe_pattern_polylines,
@@ -39,7 +38,7 @@ comptime PI = 3.141592653589793
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Lines(Copyable, Movable):
@@ -130,57 +129,58 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var line = String(lines[i])
             var x = line.split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "query":
-                c.queries.append(Query(String(x[1])))
-            elif x[0] == "field":
-                ref q = c.queries[len(c.queries) - 1]
-                for k in range(atol(x[1]) // 2):
-                    q.field.append(
-                        Vector2(_bits(x[2 + 2 * k]), _bits(x[3 + 2 * k]))
-                    )
-            elif x[0] == "frequencies":
-                ref q = c.queries[len(c.queries) - 1]
-                for k in range(atol(x[1])):
-                    q.frequencies.append(_bits(x[2 + k]))
-            elif x[0] == "values":
-                ref q = c.queries[len(c.queries) - 1]
-                for k in range(atol(x[1])):
-                    q.values.append(_bits(x[2 + k]))
-            elif x[0] == "stripe":
-                c.queries[len(c.queries) - 1].stripe = _pairs(line)
-            elif x[0] == "branch":
-                c.queries[len(c.queries) - 1].branch = _pairs(line)
-            elif x[0] == "lines":
-                c.queries[len(c.queries) - 1].lines.append(_lines(line))
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "query":
+                    c.queries.append(Query(String(x[1])))
+                case "field":
+                    ref q = c.queries[len(c.queries) - 1]
+                    for k in range(atol(x[1]) // 2):
+                        q.field.append(
+                            Vector2(_bits(x[2 + 2 * k]), _bits(x[3 + 2 * k]))
+                        )
+                case "frequencies":
+                    ref q = c.queries[len(c.queries) - 1]
+                    for k in range(atol(x[1])):
+                        q.frequencies.append(_bits(x[2 + k]))
+                case "values":
+                    ref q = c.queries[len(c.queries) - 1]
+                    for k in range(atol(x[1])):
+                        q.values.append(_bits(x[2 + k]))
+                case "stripe":
+                    c.queries[len(c.queries) - 1].stripe = _pairs(line)
+                case "branch":
+                    c.queries[len(c.queries) - 1].branch = _pairs(line)
+                case "lines":
+                    c.queries[len(c.queries) - 1].lines.append(_lines(line))
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -548,7 +548,7 @@ def test_plane_waves_on_a_flat_cylinder() raises:
                     worst = max(worst, abs(got - sign * want))
                 else:
                     worst = max(worst, abs(got) - abs(want))
-        assert_true(worst < 1e-12, String("kind ", kind, ": ", worst))
+        assert_true(worst < 1e-12, String(t"kind {kind}: {worst}"))
 
 
 def test_ring_stripes_on_a_flat_cylinder() raises:
@@ -565,7 +565,7 @@ def test_ring_stripes_on_a_flat_cylinder() raises:
     for s in lines.segments:
         var a = lines.points[s.first].z
         var b = lines.points[s.second].z
-        assert_true(abs(a - b) < 1e-12, String(a, " ", b))
+        assert_true(abs(a - b) < 1e-12, String(t"{a} {b}"))
     for d in _degrees(lines):
         assert_equal(d, 2)
     # the heights: 2 pi f z + phase = 0 mod 2 pi, one phase for all
@@ -602,7 +602,7 @@ def test_scale_invariance() raises:
         var cmp = _compare(
             geom.mesh(), other.values, pattern.values, pattern.field_indices
         )
-        assert_true(cmp.within_face < 1e-9, String(s, " ", cmp.within_face))
+        assert_true(cmp.within_face < 1e-9, String(t"{s} {cmp.within_face}"))
         assert_true(cmp.offset_spread < 1e-9, String(s))
 
 
@@ -675,8 +675,8 @@ def test_two_components() raises:
             j += 1
             k += 1
         assert_equal(k, nf)
-        assert_true(within < 1e-9, String(copy, " ", within))
-        assert_true(hi - lo < 1e-9, String(copy, " ", hi - lo))
+        assert_true(within < 1e-9, String(t"{copy} {within}"))
+        assert_true(hi - lo < 1e-9, String(t"{copy} {hi - lo}"))
 
 
 def test_polylines_on_singular_meshes() raises:
@@ -706,7 +706,7 @@ def test_polylines_on_singular_meshes() raises:
         ends_joined += 1 if d == 1 else 0
     for s in joined.segments:
         assert_true(s.first != s.second)
-    assert_true(ends_joined < ends_open, String(ends_joined, " ", ends_open))
+    assert_true(ends_joined < ends_open, String(t"{ends_joined} {ends_open}"))
 
 
 def test_errors() raises:

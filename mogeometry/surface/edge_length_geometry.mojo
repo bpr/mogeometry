@@ -16,7 +16,7 @@ cache.
 *Differences from geometry-central:* see `base_geometry_interface`; the
 geometry owns its mesh, and geometry-central's `copy()` and
 `reinterpret_to` are replaced by Mojo's copy initializer
-(`EdgeLengthGeometry(copy=geom)`, which keeps the computed quantities).
+(`geom.copy()`, which keeps the computed quantities).
 
 Examples:
 
@@ -35,7 +35,7 @@ from mogeometry.surface.base_geometry_interface import (
     GeometryCache,
     GeometryLevel,
     Quantity,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.halfedge_element_types import (
     Corner,
@@ -120,7 +120,7 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         Returns:
             A reference to it.
         """
-        return widen[origin](self._mesh)
+        return unsafe_widen[origin](self._mesh)
 
     def _cache(ref self) -> ref[self] GeometryCache:
         """Returns the stored quantities.
@@ -128,6 +128,8 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         Returns:
             A reference to the cache.
         """
+        # SAFETY: `self._c` is a field of `self`, so it lives as long as `self`
+        # does.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
     def _sync_input(mut self) raises:
@@ -136,6 +138,8 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: `_init_input()`, which every constructor calls, stores the
+        # input, and `refresh()` and `purge()` never drop it.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
 
     def _compute[quantity: Int](mut self) raises:
@@ -209,6 +213,9 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: `_init_input()`, which every constructor calls, stores the
+        # input, and `refresh()` and `purge()` never drop it. `self._c` is a
+        # field of `self`, so the reference may have its origin.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
         self._c.input_changed = True
         return Pointer(
@@ -313,8 +320,10 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         he = self._mesh.next(he)
         debug_assert[assert_mode="safe"](
             he == h,
-            "halfedge_cotan_weight: expected a triangle, found a face of",
-            " another degree",
+            (
+                "halfedge_cotan_weight: expected a triangle, found a face of"
+                " another degree"
+            ),
         )
         var area = self.face_area(self._mesh.face(he))
         var cot = (-l_ij * l_ij + l_jk * l_jk + l_ki * l_ki) / (4.0 * area)
@@ -380,7 +389,9 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         self._c.computed |= UInt64(1) << UInt64(Quantity.EDGE_LENGTHS)
         self._c.counts[Quantity.EDGE_LENGTHS] = 1
 
-    @always_inline
+    @inline(.always)
     def _length(self, h: Halfedge) -> Float64:
         """Returns the length of a halfedge's edge."""
+        # SAFETY: The constructors store the input (`_init_input()`), and
+        # nothing drops it.
         return self._c.edge_lengths.unsafe_value()[self._mesh.edge(h)]

@@ -56,7 +56,6 @@ from mogeometry.surface.halfedge_element_types import (
     Face,
     FaceData,
     Halfedge,
-    Vertex,
     VertexData,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
@@ -74,12 +73,18 @@ from mogeometry.surface.surface_point import (
 from mogeometry.surface.vertex_position_geometry import VertexPositionGeometry
 from mogeometry.utilities.vector3 import Vector3
 
+comptime _NO_MESH: StaticString = (
+    "the common subdivision mesh has not been constructed: call"
+    " construct_mesh()"
+)
+"""The error of reading the subdivision mesh before it is built."""
+
 
 struct CSIntersectionType(Equatable, ImplicitlyCopyable, Writable):
     """Selects what kind of point of the common subdivision a point is."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime VERTEX_VERTEX = CSIntersectionType(0)
@@ -227,8 +232,8 @@ struct CommonSubdivision(Copyable, Movable):
             mesh_a: Mesh `A`.
             mesh_b: Mesh `B`.
         """
-        self.mesh_a = ManifoldSurfaceMesh(copy=mesh_a)
-        self.mesh_b = ManifoldSurfaceMesh(copy=mesh_b)
+        self.mesh_a = mesh_a.copy()
+        self.mesh_b = mesh_b.copy()
         self.points = List[CommonSubdivisionPoint]()
         self.points_along_a = EdgeData[List[Int]](mesh_a, List[Int]())
         self.points_along_b = EdgeData[List[Int]](mesh_b, List[Int]())
@@ -415,14 +420,11 @@ struct CommonSubdivision(Copyable, Movable):
         Raises:
             Error: If `construct_mesh()` has not built it.
         """
-        if not self._mesh:
-            raise Error(
-                "the common subdivision mesh has not been constructed: call"
-                " construct_mesh()"
-            )
-        return Pointer(to=self._mesh.value()).unsafe_origin_cast[
-            origin_of(self)
-        ]()[]
+        guard case .some(ref mesh) = self._mesh else:
+            raise Error(_NO_MESH)
+        # SAFETY: the mesh is part of `self`, so it lives as long as the
+        # reference's origin, `self`.
+        return Pointer(to=mesh).unsafe_origin_cast[origin_of(self)]()[]
 
     def construct_mesh(
         mut self, triangulate: Bool = True, skip_if_built: Bool = True
@@ -457,27 +459,28 @@ struct CommonSubdivision(Copyable, Movable):
         Raises:
             Error: If the mesh was not built.
         """
-        _ = self.mesh()
-        var face_a = FaceData[Face](self._mesh.value(), Face())
-        var face_b = FaceData[Face](self._mesh.value(), Face())
+        guard case .some(ref mesh) = self._mesh else:
+            raise Error(_NO_MESH)
+        var face_a = FaceData[Face](mesh, Face())
+        var face_b = FaceData[Face](mesh, Face())
         var faces = List[Face]()
-        for f in self._mesh.value().faces():
+        for f in mesh.faces():
             faces.append(f)
             face_a[f] = self.source_face_a[f.index()]
             face_b[f] = self.source_face_b[f.index()]
         for f in faces:
-            var new_faces = self._mesh.value().triangulate(f)
-            face_a.sync(self._mesh.value())
-            face_b.sync(self._mesh.value())
+            var new_faces = mesh.triangulate(f)
+            face_a.sync(mesh)
+            face_b.sync(mesh)
             for g in new_faces:
                 face_a[g] = face_a[f]
                 face_b[g] = face_b[f]
-        self._mesh.value().compress()
-        face_a.sync(self._mesh.value())
-        face_b.sync(self._mesh.value())
+        mesh.compress()
+        face_a.sync(mesh)
+        face_b.sync(mesh)
         self.source_face_a = List[Face]()
         self.source_face_b = List[Face]()
-        for f in self._mesh.value().faces():
+        for f in mesh.faces():
             self.source_face_a.append(face_a[f])
             self.source_face_b.append(face_b[f])
 
@@ -716,7 +719,7 @@ struct CommonSubdivision(Copyable, Movable):
             Error: If the mesh was not built.
         """
         var geom = VertexPositionGeometry(
-            ManifoldSurfaceMesh(copy=self.mesh()),
+            self.mesh().copy(),
             self.interpolate_across_a(positions_a),
         )
         geom.require[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
@@ -738,7 +741,7 @@ struct CommonSubdivision(Copyable, Movable):
             Error: If the mesh was not built.
         """
         var geom = VertexPositionGeometry(
-            ManifoldSurfaceMesh(copy=self.mesh()),
+            self.mesh().copy(),
             self.interpolate_across_b(positions_b),
         )
         geom.require[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
@@ -760,7 +763,7 @@ struct CommonSubdivision(Copyable, Movable):
             Error: If the mesh was not built.
         """
         var geom = EdgeLengthGeometry(
-            ManifoldSurfaceMesh(copy=self.mesh()),
+            self.mesh().copy(),
             self.interpolate_edge_lengths_a(lengths_a),
         )
         geom.require[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
@@ -782,7 +785,7 @@ struct CommonSubdivision(Copyable, Movable):
             Error: If the mesh was not built.
         """
         var geom = EdgeLengthGeometry(
-            ManifoldSurfaceMesh(copy=self.mesh()),
+            self.mesh().copy(),
             self.interpolate_edge_lengths_b(lengths_b),
         )
         geom.require[Quantity.VERTEX_GALERKIN_MASS_MATRIX]()
@@ -815,25 +818,26 @@ struct CommonSubdivision(Copyable, Movable):
             ref point = self.points[self.source_points[v.index()]]
             var p = point.pos_a if on_a else point.pos_b
             var i = cs_index[v]
-            if p.type == SurfacePointType.VERTEX:
-                rows.append(i)
-                cols.append(src_index[p.vertex])
-                vals.append(1.0)
-            elif p.type == SurfacePointType.EDGE:
-                var he = src.halfedge(p.edge)
-                rows.append(i)
-                cols.append(src_index[src.vertex(he)])
-                vals.append(1.0 - p.t_edge)
-                rows.append(i)
-                cols.append(src_index[src.tip_vertex(he)])
-                vals.append(p.t_edge)
-            else:
-                var he = src.halfedge(p.face)
-                for k in range(3):
+            match p.type:
+                case .VERTEX:
+                    rows.append(i)
+                    cols.append(src_index[p.vertex])
+                    vals.append(1.0)
+                case .EDGE:
+                    var he = src.halfedge(p.edge)
                     rows.append(i)
                     cols.append(src_index[src.vertex(he)])
-                    vals.append(p.face_coords[k])
-                    he = src.next(he)
+                    vals.append(1.0 - p.t_edge)
+                    rows.append(i)
+                    cols.append(src_index[src.tip_vertex(he)])
+                    vals.append(p.t_edge)
+                case _:
+                    var he = src.halfedge(p.face)
+                    for k in range(3):
+                        rows.append(i)
+                        cols.append(src_index[src.vertex(he)])
+                        vals.append(p.face_coords[k])
+                        he = src.next(he)
         return CSRMatrix.from_coo(
             mesh.n_vertices(), src.n_vertices(), rows, cols, vals
         )
@@ -943,17 +947,18 @@ struct CommonSubdivision(Copyable, Movable):
                 search = p
                 best = k
         var candidates = List[Face]()
-        if search.type == SurfacePointType.VERTEX:
-            for g in self.mesh_a.adjacent_faces(search.vertex):
-                candidates.append(g)
-        elif search.type == SurfacePointType.EDGE:
-            var h = self.mesh_a.halfedge(search.edge)
-            if self.mesh_a.is_interior(h):
-                candidates.append(self.mesh_a.face(h))
-            if self.mesh_a.is_interior(self.mesh_a.twin(h)):
-                candidates.append(self.mesh_a.face(self.mesh_a.twin(h)))
-        else:
-            candidates.append(search.face)
+        match search.type:
+            case .VERTEX:
+                for g in self.mesh_a.adjacent_faces(search.vertex):
+                    candidates.append(g)
+            case .EDGE:
+                var h = self.mesh_a.halfedge(search.edge)
+                if self.mesh_a.is_interior(h):
+                    candidates.append(self.mesh_a.face(h))
+                if self.mesh_a.is_interior(self.mesh_a.twin(h)):
+                    candidates.append(self.mesh_a.face(self.mesh_a.twin(h)))
+            case _:
+                candidates.append(search.face)
         for g in candidates:
             var good = True
             var test = SurfacePoint(g, Vector3.zero())
@@ -1112,7 +1117,7 @@ def slice_nicely_ordered_face(
     return faces^
 
 
-@always_inline
+@inline(.always)
 def _rev(p: List[Int], a: Int) -> Int:
     """Returns the `a`-th point from a side's end."""
     return p[len(p) - 1 - a]

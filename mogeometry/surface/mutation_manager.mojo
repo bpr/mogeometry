@@ -543,9 +543,8 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         Returns:
             True unless the constraint forbids it.
         """
-        if not self.repositionable_vertices:
+        guard case .some(ref d) = self.repositionable_vertices else:
             return True
-        ref d = self.repositionable_vertices.value()
         if v.index() >= len(d.raw()):
             return d.default()
         return d[v]
@@ -670,9 +669,8 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         Returns:
             True unless the constraint forbids it.
         """
-        if not self.splittable_faces:
+        guard case .some(ref d) = self.splittable_faces else:
             return True
-        ref d = self.splittable_faces.value()
         if f.index() >= len(d.raw()):
             return d.default()
         return d[f]
@@ -690,16 +688,16 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             Error: If `MeshData.sync()` does (another mesh, too many
                 compressions since the last sync).
         """
-        if self.repositionable_vertices:
-            self.repositionable_vertices.value().sync(mesh)
-        if self.splittable_edges:
-            self.splittable_edges.value().sync(mesh)
-        if self.collapsible_edges:
-            self.collapsible_edges.value().sync(mesh)
-        if self.flippable_edges:
-            self.flippable_edges.value().sync(mesh)
-        if self.splittable_faces:
-            self.splittable_faces.value().sync(mesh)
+        if case .some(ref d) = self.repositionable_vertices:
+            d.sync(mesh)
+        if case .some(ref d) = self.splittable_edges:
+            d.sync(mesh)
+        if case .some(ref d) = self.collapsible_edges:
+            d.sync(mesh)
+        if case .some(ref d) = self.flippable_edges:
+            d.sync(mesh)
+        if case .some(ref d) = self.splittable_faces:
+            d.sync(mesh)
 
     # Moving a vertex
 
@@ -1130,15 +1128,15 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         self.sync(mesh)
         var e1 = mesh.edge(front)
         var e2 = mesh.edge(back)
-        if self.splittable_edges:
-            self.splittable_edges.value()[e1] = kept.splittable
-            self.splittable_edges.value()[e2] = kept.splittable
-        if self.collapsible_edges:
-            self.collapsible_edges.value()[e1] = kept.collapsible
-            self.collapsible_edges.value()[e2] = kept.collapsible
-        if self.flippable_edges:
-            self.flippable_edges.value()[e1] = kept.flippable
-            self.flippable_edges.value()[e2] = kept.flippable
+        if case .some(ref d) = self.splittable_edges:
+            d[e1] = kept.splittable
+            d[e2] = kept.splittable
+        if case .some(ref d) = self.collapsible_edges:
+            d[e1] = kept.collapsible
+            d[e2] = kept.collapsible
+        if case .some(ref d) = self.flippable_edges:
+            d[e1] = kept.flippable
+            d[e2] = kept.flippable
         self.policy.after_edge_split(mesh, front, back, t)
         return back
 
@@ -1183,9 +1181,8 @@ def _ends(mut geom: VertexPositionGeometry, e: Edge) raises -> _Ends:
 def _edge_allowed(data: Optional[EdgeData[Bool]], e: Edge) -> Bool:
     """Returns true if the constraint is unset, else its value at `e` (its
     default past the container's end)."""
-    if not data:
+    guard case .some(ref d) = data else:
         return True
-    ref d = data.value()
     if e.index() >= len(d.raw()):
         return d.default()
     return d[e]
@@ -1195,10 +1192,6 @@ def _check_bary(mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]) raises:
     """Raises unless `bary` has one weight per vertex of `f`."""
     if len(bary) != mesh.degree(f):
         raise Error(
-            String(
-                "MutationManager.split_face: ",
-                len(bary),
-                " weights for a face of degree ",
-                mesh.degree(f),
-            )
+            t"MutationManager.split_face: {len(bary)} weights for a face of"
+            t" degree {mesh.degree(f)}"
         )

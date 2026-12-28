@@ -68,12 +68,7 @@ quadric_error_simplify(geom, 1e-4)
 
 from std.math import isfinite, sqrt
 
-from mogeometry.surface.halfedge_element_types import (
-    Edge,
-    Face,
-    Halfedge,
-    Vertex,
-)
+from mogeometry.surface.halfedge_element_types import Edge, Vertex
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.mutation_manager import (
     MutationManager,
@@ -287,15 +282,15 @@ struct _SymmetricEigen(Movable):
     """Holds the eigenvalues and eigenvectors of a quadric's matrix, by the
     cyclic Jacobi iteration."""
 
-    var values: SIMD[DType.float64, 4]
+    var values: SIMD[.float64, 4]
     """The eigenvalues (the first three lanes)."""
-    var vectors: SIMD[DType.float64, 16]
+    var vectors: SIMD[.float64, 16]
     """The eigenvectors, as the columns of a row-major 3 by 3 matrix (the
     first nine lanes)."""
 
     def __init__(out self, q: Quadric):
         """Diagonalizes the quadric's matrix."""
-        var a = SIMD[DType.float64, 16](0.0)
+        var a = SIMD[.float64, 16](0.0)
         a[0] = q.a_xx
         a[1] = q.a_xy
         a[2] = q.a_xz
@@ -305,7 +300,7 @@ struct _SymmetricEigen(Movable):
         a[6] = q.a_xz
         a[7] = q.a_yz
         a[8] = q.a_zz
-        self.vectors = SIMD[DType.float64, 16](0.0)
+        self.vectors = SIMD[.float64, 16](0.0)
         self.vectors[0] = 1.0
         self.vectors[4] = 1.0
         self.vectors[8] = 1.0
@@ -317,7 +312,7 @@ struct _SymmetricEigen(Movable):
             _rotate(a, self.vectors, 0, 1)
             _rotate(a, self.vectors, 0, 2)
             _rotate(a, self.vectors, 1, 2)
-        self.values = SIMD[DType.float64, 4](0.0)
+        self.values = SIMD[.float64, 4](0.0)
         self.values[0] = a[0]
         self.values[1] = a[4]
         self.values[2] = a[8]
@@ -330,8 +325,8 @@ struct _SymmetricEigen(Movable):
 
 
 def _rotate(
-    mut a: SIMD[DType.float64, 16],
-    mut v: SIMD[DType.float64, 16],
+    mut a: SIMD[.float64, 16],
+    mut v: SIMD[.float64, 16],
     p: Int,
     q: Int,
 ):

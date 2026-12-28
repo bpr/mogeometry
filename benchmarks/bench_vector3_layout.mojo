@@ -5,7 +5,7 @@
 # the geometry-central contributors); see NOTICE.
 # ===----------------------------------------------------------------------=== #
 """Measures which `Vector3` layout is faster: three `Float64` fields, or
-a `SIMD[DType.float64, 4]` (the layout experiment of docs/plan.md,
+a `SIMD[.float64, 4]` (the layout experiment of docs/plan.md,
 Performance experiments).
 
 Two parts, on a torus of 1M triangles (500K vertices), in grid order and
@@ -20,7 +20,7 @@ with its vertices and faces randomly relabeled:
   and the storage, on the real `ManifoldSurfaceMesh`:
   - `fields`: three `Float64` fields (as `Vector3` was), in a list
     (24 bytes per position);
-  - `simd`: a `SIMD[DType.float64, 4]` (32 bytes per position);
+  - `simd`: a `SIMD[.float64, 4]` (32 bytes per position);
   - `fields-soa`, `simd-soa`: the positions as three lists of `Float64`
     (structure of arrays), loaded into each vector type.
 
@@ -43,8 +43,8 @@ from std.random import random_ui64, seed
 from std.time import perf_counter_ns
 
 from mogeometry import (
-    PI,
     ManifoldSurfaceMesh,
+    PI,
     Vector3,
     VertexData,
     compute_edge_cotan_weights_from_positions,
@@ -107,34 +107,34 @@ struct Fields(TrivialRegisterPassable, Vec):
     var y: Float64
     var z: Float64
 
-    @always_inline
+    @inline(.always)
     @staticmethod
     def make(x: Float64, y: Float64, z: Float64) -> Self:
         return Self(x, y, z)
 
-    @always_inline
+    @inline(.always)
     def __add__(self, v: Self) -> Self:
         return Self(self.x + v.x, self.y + v.y, self.z + v.z)
 
-    @always_inline
+    @inline(.always)
     def __sub__(self, v: Self) -> Self:
         return Self(self.x - v.x, self.y - v.y, self.z - v.z)
 
-    @always_inline
+    @inline(.always)
     def __mul__(self, s: Float64) -> Self:
         return Self(self.x * s, self.y * s, self.z * s)
 
-    @always_inline
+    @inline(.always)
     def __iadd__(mut self, v: Self):
         self.x += v.x
         self.y += v.y
         self.z += v.z
 
-    @always_inline
+    @inline(.always)
     def dot(self, v: Self) -> Float64:
         return self.x * v.x + self.y * v.y + self.z * v.z
 
-    @always_inline
+    @inline(.always)
     def cross(self, v: Self) -> Self:
         return Self(
             self.y * v.z - self.z * v.y,
@@ -142,11 +142,11 @@ struct Fields(TrivialRegisterPassable, Vec):
             self.x * v.y - self.y * v.x,
         )
 
-    @always_inline
+    @inline(.always)
     def norm(self) -> Float64:
         return sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
 
-    @always_inline
+    @inline(.always)
     def unit(self) -> Self:
         return self * (1.0 / self.norm())
 
@@ -158,35 +158,35 @@ struct Fields(TrivialRegisterPassable, Vec):
 struct Simd(TrivialRegisterPassable, Vec):
     """`(x, y, z, 0)` in one SIMD register; sums add x, y, z in order."""
 
-    var v: SIMD[DType.float64, 4]
+    var v: SIMD[.float64, 4]
 
-    @always_inline
+    @inline(.always)
     @staticmethod
     def make(x: Float64, y: Float64, z: Float64) -> Self:
-        return Self(SIMD[DType.float64, 4](x, y, z, 0.0))
+        return Self(SIMD[.float64, 4](x, y, z, 0.0))
 
-    @always_inline
+    @inline(.always)
     def __add__(self, v: Self) -> Self:
         return Self(self.v + v.v)
 
-    @always_inline
+    @inline(.always)
     def __sub__(self, v: Self) -> Self:
         return Self(self.v - v.v)
 
-    @always_inline
+    @inline(.always)
     def __mul__(self, s: Float64) -> Self:
         return Self(self.v * s)
 
-    @always_inline
+    @inline(.always)
     def __iadd__(mut self, v: Self):
         self.v += v.v
 
-    @always_inline
+    @inline(.always)
     def dot(self, v: Self) -> Float64:
         var p = self.v * v.v
         return p[0] + p[1] + p[2]
 
-    @always_inline
+    @inline(.always)
     def cross(self, v: Self) -> Self:
         var a = self.v
         var b = v.v
@@ -195,11 +195,11 @@ struct Simd(TrivialRegisterPassable, Vec):
             - a.shuffle[2, 0, 1, 3]() * b.shuffle[1, 2, 0, 3]()
         )
 
-    @always_inline
+    @inline(.always)
     def norm(self) -> Float64:
         return sqrt(self.dot(self))
 
-    @always_inline
+    @inline(.always)
     def unit(self) -> Self:
         return self * (1.0 / self.norm())
 
@@ -235,14 +235,14 @@ struct Points[VectorType: Vec, soa: Bool](Movable):
         for i in range(len(ps)):
             self.set(i, Self.VectorType.make(ps[i].x, ps[i].y, ps[i].z))
 
-    @always_inline
+    @inline(.always)
     def get(self, i: Int) -> Self.VectorType:
         comptime if Self.soa:
             return Self.VectorType.make(self.xs[i], self.ys[i], self.zs[i])
         else:
             return self.aos[i]
 
-    @always_inline
+    @inline(.always)
     def set(mut self, i: Int, v: Self.VectorType):
         comptime if Self.soa:
             var p = v.xyz()
@@ -252,7 +252,7 @@ struct Points[VectorType: Vec, soa: Bool](Movable):
         else:
             self.aos[i] = v
 
-    @always_inline
+    @inline(.always)
     def add(mut self, i: Int, v: Self.VectorType):
         comptime if Self.soa:
             var p = v.xyz()
@@ -276,7 +276,7 @@ struct Points[VectorType: Vec, soa: Bool](Movable):
 # ===----------------------------------------------------------------------=== #
 
 
-@always_inline
+@inline(.always)
 def _cot[
     VectorType: Vec, soa: Bool
 ](mesh: ManifoldSurfaceMesh, p: Points[VectorType, soa], h0: Int) -> Float64:
@@ -432,7 +432,7 @@ struct Torus(Movable):
         var perm_f = _permutation(len(tris), shuffle)
         var faces = List[List[Int]](length=len(tris), fill=List[Int]())
         for f in range(len(tris)):
-            faces[perm_f[f]] = List[Int](copy=tris[f])
+            faces[perm_f[f]] = tris[f].copy()
         self.mesh = ManifoldSurfaceMesh(faces)
 
 

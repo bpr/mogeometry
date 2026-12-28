@@ -853,7 +853,8 @@ measure and where; the result and the decision go in AGENTS.md
   until `unrequire`. MojoDEC caches nothing; here the cache is the
   library's API, so port it, with the dependency graph between
   quantities explicit. *Decided: the geometry owns its mesh; generic
-  `require[Quantity.X]()`; staleness checked in debug builds*
+  `require[Quantity.X]()`; staleness checked in debug builds, presence in
+  every build*
   (AGENTS.md, Architecture).
 - **Implicit twins.** *Decided: two mesh types, the algorithms on the
   manifold one* (AGENTS.md, Architecture). `ManifoldSurfaceMesh` stores

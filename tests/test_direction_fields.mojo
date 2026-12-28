@@ -39,7 +39,7 @@ comptime EPS = 2.220446049250313e-16
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Field(Copyable, Movable):
@@ -88,53 +88,56 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
+                        )
+                case "field":
+                    var fd = Field(String(x[1]), atol(x[2]))
                     var y = lines[i].split(" ")
                     i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
-                        )
-                    )
-            elif x[0] == "field":
-                var fd = Field(String(x[1]), atol(x[2]))
-                var y = lines[i].split(" ")
-                i += 1
-                if y[0] == "threw":
-                    fd.threw = True
-                else:
-                    fd.stride = atol(y[1])
-                    for j in range(atol(y[2])):
-                        fd.vecs.append(
-                            Vector2(_bits(y[3 + 2 * j]), _bits(y[4 + 2 * j]))
-                        )
-                    var z = lines[i].split(" ")
-                    i += 1
-                    for j in range(atol(z[1])):
-                        fd.index.append(
-                            (atol(z[2 + 2 * j]), atol(z[3 + 2 * j]))
-                        )
-                c.fields.append(fd^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                    if y[0] == "threw":
+                        fd.threw = True
+                    else:
+                        fd.stride = atol(y[1])
+                        for j in range(atol(y[2])):
+                            fd.vecs.append(
+                                Vector2(
+                                    _bits(y[3 + 2 * j]), _bits(y[4 + 2 * j])
+                                )
+                            )
+                        var z = lines[i].split(" ")
+                        i += 1
+                        for j in range(atol(z[1])):
+                            fd.index.append(
+                                (atol(z[2 + 2 * j]), atol(z[3 + 2 * j]))
+                            )
+                    c.fields.append(fd^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -283,7 +286,7 @@ def test_direction_fields_match_geometry_central() raises:
                     worst[fd.kind] = max(worst.get(fd.kind, 0.0), d)
                     assert_true(
                         d <= _tolerance(fd.kind),
-                        String(label, d, " roundoffs at ", k),
+                        String(t"{label}{d} roundoffs at {k}"),
                     )
                     j += 1
             assert_equal(j, len(fd.vecs), label)
@@ -369,8 +372,8 @@ def test_smoothest_fields_on_flat_torus_are_parallel() raises:
         # the vertex mass mixes neighboring tangent bases (it is the scalar
         # Galerkin mass applied to complex entries), so the 1e-9 shift moves
         # the vertex field off parallel by about 1e-10 (observed 2.1e-10)
-        assert_true(worst_vertex <= 1e-9, String(n, ": ", worst_vertex))
-        assert_true(worst_face <= 16 * EPS, String(n, ": ", worst_face))
+        assert_true(worst_vertex <= 1e-9, String(t"{n}: {worst_vertex}"))
+        assert_true(worst_face <= 16 * EPS, String(t"{n}: {worst_face}"))
         for f in mesh.faces():
             assert_equal(fi[f], 0)
             assert_true(abs(ff[f].norm() - 1.0) <= 2 * EPS)

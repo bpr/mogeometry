@@ -17,9 +17,9 @@ weights computed from the new lengths are then finite.
 Examples:
 
 ```mojo
-var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+var lengths = geom.edge_lengths().copy()
 mollify_intrinsic(mesh, lengths)  # delta = 1e-6 * mean length
-var robust = EdgeLengthGeometry(ManifoldSurfaceMesh(copy=mesh), lengths^)
+var robust = EdgeLengthGeometry(mesh.copy(), lengths^)
 ```
 """
 

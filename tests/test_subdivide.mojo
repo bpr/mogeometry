@@ -43,7 +43,7 @@ comptime TOLERANCE = 16.0
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Result(Copyable, Movable):
@@ -85,50 +85,54 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                c.positions = _positions_of(String(lines[i - 1]))
-            elif x[0] == "result":
-                var r = Result(String(x[1]))
-                while True:
-                    var y = lines[i].split(" ")
-                    i += 1
-                    if y[0] == "done":
-                        break
-                    elif y[0] == "faces":
-                        for _ in range(atol(y[1])):
-                            var z = lines[i].split(" ")
-                            i += 1
-                            var face = List[Int]()
-                            for k in range(1, len(z)):
-                                face.append(atol(z[k]))
-                            r.faces.append(face^)
-                    elif y[0] == "edges":
-                        for k in range(atol(y[1])):
-                            r.edges.append(atol(y[2 + k]))
-                    elif y[0] == "positions":
-                        r.positions = _positions_of(String(lines[i - 1]))
-                    else:
-                        raise Error(String("unexpected line: ", y[0]))
-                c.results.append(r^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    c.positions = _positions_of(String(lines[i - 1]))
+                case "result":
+                    var r = Result(String(x[1]))
+                    while True:
+                        var y = lines[i].split(" ")
+                        i += 1
+                        match y[0]:
+                            case "done":
+                                break
+                            case "faces":
+                                for _ in range(atol(y[1])):
+                                    var z = lines[i].split(" ")
+                                    i += 1
+                                    var face = List[Int]()
+                                    for k in range(1, len(z)):
+                                        face.append(atol(z[k]))
+                                    r.faces.append(face^)
+                            case "edges":
+                                for k in range(atol(y[1])):
+                                    r.edges.append(atol(y[2 + k]))
+                            case "positions":
+                                r.positions = _positions_of(
+                                    String(lines[i - 1])
+                                )
+                            case _:
+                                raise Error(t"unexpected line: {y[0]}")
+                    c.results.append(r^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -301,21 +305,22 @@ def test_matches_geometry_central() raises:
         var triangular = False
         for r in c.results:
             var geom = _geometry(c)
-            if r.kind == "linear":
-                triangular = geom.mesh().is_triangular()
-                linear_subdivide(geom)
-            elif r.kind == "catmull_clark":
-                catmull_clark_subdivide(geom)
-            elif r.kind == "loop":
-                loop_subdivide(geom)
-            elif r.kind == "loop_gc":
-                # geometry-central's own Loop subdivision of a closed mesh:
-                # the same triangles, labeled otherwise (its single flips)
-                assert_true(_canonical(r.faces) == _canonical(loop_faces))
-                print(c.name, r.kind, "same triangles")
-                continue
-            else:
-                raise Error(String("unknown result ", r.kind))
+            match r.kind:
+                case "linear":
+                    triangular = geom.mesh().is_triangular()
+                    linear_subdivide(geom)
+                case "catmull_clark":
+                    catmull_clark_subdivide(geom)
+                case "loop":
+                    loop_subdivide(geom)
+                case "loop_gc":
+                    # geometry-central's own Loop subdivision of a closed mesh:
+                    # the same triangles, labeled otherwise (its single flips)
+                    assert_true(_canonical(r.faces) == _canonical(loop_faces))
+                    print(c.name, r.kind, "same triangles")
+                    continue
+                case _:
+                    raise Error(t"unknown result {r.kind}")
             ref mesh = geom.mesh()
             assert_true(mesh.get_face_vertex_list() == r.faces)
             assert_true(_edges(mesh) == r.edges)
@@ -424,15 +429,16 @@ def test_affine_invariance() raises:
         for p in ps:
             shifted.append(_moved(p))
         var other = make_manifold_surface_mesh_and_geometry(faces, shifted)
-        if kind == 0:
-            linear_subdivide(geom)
-            linear_subdivide(other)
-        elif kind == 1:
-            catmull_clark_subdivide(geom)
-            catmull_clark_subdivide(other)
-        else:
-            loop_subdivide(geom)
-            loop_subdivide(other)
+        match kind:
+            case 0:
+                linear_subdivide(geom)
+                linear_subdivide(other)
+            case 1:
+                catmull_clark_subdivide(geom)
+                catmull_clark_subdivide(other)
+            case _:
+                loop_subdivide(geom)
+                loop_subdivide(other)
         var expected = List[Vector3]()
         for p in _positions(geom):
             expected.append(_moved(p))
@@ -552,15 +558,16 @@ def test_uncompressed_input() raises:
             _ = copy.mesh_mut().remove_edge(e)
         copy.mesh_mut().compress()
         assert_true(not geom.mesh().is_compressed())
-        if kind == 0:
-            linear_subdivide(geom)
-            linear_subdivide(copy)
-        elif kind == 1:
-            catmull_clark_subdivide(geom)
-            catmull_clark_subdivide(copy)
-        else:
-            loop_subdivide(geom)
-            loop_subdivide(copy)
+        match kind:
+            case 0:
+                linear_subdivide(geom)
+                linear_subdivide(copy)
+            case 1:
+                catmull_clark_subdivide(geom)
+                catmull_clark_subdivide(copy)
+            case _:
+                loop_subdivide(geom)
+                loop_subdivide(copy)
         assert_true(
             geom.mesh().get_face_vertex_list()
             == copy.mesh().get_face_vertex_list()

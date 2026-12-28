@@ -83,7 +83,7 @@ from mogeometry.surface.base_geometry_interface import (
     GeometryCache,
     GeometryLevel,
     Quantity,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.common_subdivision import (
     CSIntersectionType,
@@ -106,10 +106,10 @@ from mogeometry.surface.intrinsic_mollification import mollify_intrinsic
 from mogeometry.surface.intrinsic_triangulation import (
     IntrinsicTriangulation,
     _TriangulationCore,
+    _maintained,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.normal_coordinates import (
-    GeodesicCrossing,
     NormalCoordinates,
     NormalCoordinatesCrossing,
     NormalCoordinatesCurve,
@@ -119,7 +119,6 @@ from mogeometry.surface.normal_coordinates import (
 from mogeometry.surface.surface_point import (
     SurfacePoint,
     SurfacePointType,
-    check_adjacent,
     shared_face,
 )
 from mogeometry.surface.trace_geodesic import trace_geodesic
@@ -128,7 +127,7 @@ from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
 
-@always_inline
+@inline(.always)
 def _pos(x: Int) -> Int:
     """Returns `max(x, 0)`."""
     return x if x > 0 else 0
@@ -291,14 +290,12 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
                 " a triangle mesh"
             )
         input.require[Quantity.EDGE_LENGTHS]()
-        var input_lengths = EdgeData[Float64](copy=input.edge_lengths())
+        var input_lengths = input.edge_lengths().copy()
         input.unrequire[Quantity.EDGE_LENGTHS]()
-        var lengths = EdgeData[Float64](copy=input_lengths)
-        self._mesh = ManifoldSurfaceMesh(copy=input.mesh())
+        var lengths = input_lengths.copy()
+        self._mesh = input.mesh().copy()
         self._shared = _TriangulationCore(
-            EdgeLengthGeometry(
-                ManifoldSurfaceMesh(copy=input.mesh()), input_lengths^
-            ),
+            EdgeLengthGeometry(input.mesh().copy(), input_lengths^),
             self._mesh,
         )
         lengths.sync(self._mesh)
@@ -340,7 +337,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         Returns:
             A reference to it.
         """
-        return widen[origin](self._mesh)
+        return unsafe_widen[origin](self._mesh)
 
     def _core(ref self) -> ref[self] _TriangulationCore:
         """Returns the shared state.
@@ -348,6 +345,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         Returns:
             A reference to it.
         """
+        # SAFETY: `_shared` is part of `self`, so it lives as long as the
+        # reference's origin, `self`.
         return Pointer(to=self._shared).unsafe_origin_cast[origin_of(self)]()[]
 
     def _cache(ref self) -> ref[self] GeometryCache:
@@ -356,6 +355,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         Returns:
             A reference to the cache.
         """
+        # SAFETY: `_c` is part of `self`, so it lives as long as the reference's
+        # origin, `self`.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
     def _sync_input(mut self) raises:
@@ -364,6 +365,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
 
     def _compute[quantity: Int](mut self) raises:
@@ -407,19 +410,37 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         """
         return intrinsic_dependencies(quantity)
 
+    @staticmethod
+    def _held(quantity: Int) -> Int:
+        """Returns 1 for the quantities the constructor requires, which
+        mutations maintain.
+
+        Args:
+            quantity: The quantity.
+
+        Returns:
+            The count.
+        """
+        return 1 if _maintained(quantity) else 0
+
     def _sync_all(mut self) raises:
         """Syncs every container to the mesh after it grew.
 
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: the constructor sets the edge lengths, the input, and requires
+        # the other three, which mutations maintain. `purge()` keeps what is
+        # required, `unrequire()` does not undo the constructor's requirements
+        # (`_held()`), and `refresh()` computes them again (the mesh stays
+        # triangular, so that cannot fail).
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
         self._c.vertex_angle_sums.unsafe_value().sync(self._mesh)
         self._c.halfedge_vectors_in_face.unsafe_value().sync(self._mesh)
         self._c.halfedge_vectors_in_vertex.unsafe_value().sync(self._mesh)
         self._shared.vertex_locations.sync(self._mesh)
-        if self._shared.marked_edges:
-            self._shared.marked_edges.value().sync(self._mesh)
+        if case .some(ref marked) = self._shared.marked_edges:
+            marked.sync(self._mesh)
         self._nc.sync(self._mesh)
 
     # ===------------------------------------------------------------------=== #
@@ -577,13 +598,13 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The score.
         """
         if self.is_fixed(e):
-            return inf[DType.float64]()
+            return inf[.float64]()
         var ha1 = self._mesh.halfedge(e)
         var ha2 = self._mesh.next(ha1)
         var hb1 = self._mesh.twin(ha1)
         var hb2 = self._mesh.next(hb1)
         if ha2 == hb1 or hb2 == ha1:
-            return inf[DType.float64]()
+            return inf[.float64]()
         var d = self._layout_diamond(ha1)
         var a1 = (d.p1 - d.p0).cross(d.p3 - d.p0)
         var a2 = (d.p3 - d.p2).cross(d.p1 - d.p2)
@@ -646,6 +667,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         Raises:
             Error: If placing it on the input fails.
         """
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         var fl = _face_lengths(
             self._mesh, self._c.edge_lengths.unsafe_value(), f
         )
@@ -704,7 +727,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             v
         ):
             var best = Edge()
-            var best_score = -inf[DType.float64]()
+            var best_score = -inf[.float64]()
             var best_is_loop = False
             var edges = List[Edge]()
             for e in self._mesh.adjacent_edges(v):
@@ -877,6 +900,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
                     SurfacePoint(self._mesh.tip_vertex(path[0].halfedge))
                 )
                 continue
+            # SAFETY: the constructor sets the edge lengths, and nothing drops
+            # them: they are the input.
             var geo = generate_full_single_geodesic_geometry(
                 self._mesh, self._c.edge_lengths.unsafe_value(), curve
             )
@@ -980,7 +1005,10 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         if not self._cs or self._cs_tick != self._mesh.modification_tick():
             self._cs = self._build_common_subdivision()
             self._cs_tick = self._mesh.modification_tick()
-        return Pointer(to=self._cs.value()).unsafe_origin_cast[
+        # SAFETY: `_cs` was just built, or found present, above. The subdivision
+        # is part of `self`, so it lives as long as the reference's origin,
+        # `self`.
+        return Pointer(to=self._cs.unsafe_value()).unsafe_origin_cast[
             origin_of(self)
         ]()[]
 
@@ -1059,6 +1087,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         """Recomputes the halfedge vectors at a vertex from its corner
         angles, scaled to its angle sum."""
         var total = PI if self._mesh.is_boundary(v) else 2.0 * PI
+        # SAFETY: the constructor requires the angle sums, and mutations
+        # maintain them (see `_sync_all()`).
         var scale = total / self._c.vertex_angle_sums.unsafe_value()[v]
         var coord = 0.0
         var first = self._mesh.halfedge(v)
@@ -1136,11 +1166,15 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             .t_edge
         )
         var input_point = SurfacePoint(input_edge, (1 - t) * t_src + t * t_dst)
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         var new_nc = self._nc.compute_boundary_edge_split_data_geodesic(
             self._mesh, self._c.edge_lengths.unsafe_value(), e, t
         )
         var old_len = self._length(he)
         var new_lengths: List[Float64] = [(1 - t) * old_len, 0.0, t * old_len]
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         new_lengths[1] = displacement_length(
             _he_bary(self._mesh, he, t)
             - _he_bary(self._mesh, self._mesh.next(he), 1),
@@ -1226,6 +1260,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             0.0,
             t * old_len,
         ]
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         ref lengths = self._c.edge_lengths.unsafe_value()
         new_lengths[0] = displacement_length(
             _he_bary(self._mesh, tw, 1 - t)
@@ -1270,9 +1306,10 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
     def _mark_split(mut self, e: Edge, front: Halfedge, back: Halfedge) raises:
         """Finishes a split: a marked edge's halves stay marked; the
         quantities are fresh; the split is logged."""
-        if self._shared.marked_edges and self._shared.marked_edges.value()[e]:
-            self._shared.marked_edges.value()[self._mesh.edge(front)] = True
-            self._shared.marked_edges.value()[self._mesh.edge(back)] = True
+        if case .some(ref marked) = self._shared.marked_edges:
+            if marked[e]:
+                marked[self._mesh.edge(front)] = True
+                marked[self._mesh.edge(back)] = True
         self._mark_fresh()
         self._record_split(e, front, back)
 
@@ -1287,6 +1324,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         var curves = List[NormalCoordinatesCurve]()
         var he_times = List[Float64]()
         var curve_times = List[Float64]()
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         ref lengths = self._c.edge_lengths.unsafe_value()
         var e = self._mesh.edge(he)
         for ind in range(self._nc.edge_coords[e]):
@@ -1781,6 +1820,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             ids[n + 1] = b_vtx[self._mesh.tip_vertex(h).index()]
             cs.points_along_b[e] = ids^
 
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         ref lengths = self._c.edge_lengths.unsafe_value()
         for ea in input_mesh.edges():
             var ha = input_mesh.halfedge(ea)
@@ -1845,10 +1886,8 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             for i in range(len(ids)):
                 if ids[i] < 0:
                     raise Error(
-                        String(
-                            "common subdivision: missed a crossing on edge ",
-                            e.index(),
-                        )
+                        t"common subdivision: missed a crossing on edge"
+                        t" {e.index()}"
                     )
             for i in range(1, len(ids) - 1):
                 if (

@@ -131,7 +131,7 @@ struct RemeshBoundaryCondition(Equatable, ImplicitlyCopyable, Writable):
     """Selects how remeshing may move boundary vertices."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime FIXED = RemeshBoundaryCondition(0)
@@ -186,19 +186,20 @@ struct RemeshBoundaryCondition(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self._code == 0:
-            writer.write("fixed")
-        elif self._code == 1:
-            writer.write("tangential")
-        else:
-            writer.write("free")
+        match self._code:
+            case 0:
+                writer.write("fixed")
+            case 1:
+                writer.write("tangential")
+            case _:
+                writer.write("free")
 
 
 struct RemeshSmoothStyle(Equatable, ImplicitlyCopyable, Writable):
     """Selects how `remesh` smooths."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime CIRCUMCENTRIC = RemeshSmoothStyle(0)
@@ -849,10 +850,8 @@ def adjust_edge_lengths[
             geom, curvature, e, flat_length, adaptation
         )
         if geom.edge_length(e) < threshold * 0.5:
-            var position = _collapse_position(geom, e, bc)
-            if not position:
+            guard case .some(p) = _collapse_position(geom, e, bc) else:
                 continue
-            var p = position.value()
             if _should_collapse(geom, e, p):
                 if mm.collapse_edge(geom, e, p) != Vertex():
                     changed = True
@@ -982,7 +981,7 @@ def _diamond_angle(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Float64:
 def _check_triangular(mesh: ManifoldSurfaceMesh, name: StringLiteral) raises:
     """Raises if a face is not a triangle."""
     if not mesh.is_triangular():
-        raise Error(name, ": the mesh is not all triangles")
+        raise Error(t"{name}: the mesh is not all triangles")
 
 
 def _target_length(
@@ -1000,8 +999,7 @@ def _target_length(
         target = abs(target * mean)
     if not (target > 0.0 and isfinite(target)):
         raise Error(
-            name,
-            ": the target edge length must be positive and finite, not ",
-            target,
+            t"{name}: the target edge length must be positive and finite, not"
+            t" {target}"
         )
     return target

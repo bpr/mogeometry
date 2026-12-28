@@ -73,6 +73,7 @@ var scaled = bff.flatten_from_scale_factors(geom, u)
 """
 
 from std.math import cos, pi, sin
+from std.os import abort
 
 from molina import CSRMatrix, RealArray, SparseCholesky, real_vector
 
@@ -181,7 +182,7 @@ struct BFF(Movable):
         var n = mesh.n_vertices()
         self._n_vertices = n
         self._n_edges = mesh.n_edges()
-        self._index = VertexData[Int](copy=index)
+        self._index = index.copy()
         self._is_boundary = List[Bool](length=n, fill=False)
         self._block = List[Int](length=n, fill=-1)
         self._omega_i = List[Float64]()
@@ -208,7 +209,7 @@ struct BFF(Movable):
         self._n_boundary = len(boundary)
 
         ref l = geom.cotan_laplacian()
-        self._l = CSRMatrix(copy=l)
+        self._l = l.copy()
         self._lib = l.select(interior, boundary)
         self._lbi = self._lib.transpose()
         self._lbb = l.select(boundary, boundary)
@@ -447,8 +448,8 @@ struct BFF(Movable):
     def _solve_interior(self, rhs: RealArray) raises -> RealArray:
         """Solves with the factored interior block (an empty vector if
         there is no interior vertex)."""
-        if self._lii:
-            return self._lii.value().solve(rhs)
+        if case .some(ref lii) = self._lii:
+            return lii.solve(rhs)
         return real_vector(0)
 
     def _dirichlet_to_neumann(self, u: List[Float64]) raises -> List[Float64]:
@@ -463,12 +464,16 @@ struct BFF(Movable):
         var ub = _array(u)
         var lib_u = self._lib @ ub
         var rhs = real_vector(self._n_interior)
+        # SAFETY: `rhs` and `lib_u`, a product with `_lib`, have an entry per
+        # interior vertex.
         for i in range(self._n_interior):
             rhs.unsafe_set(i, self._omega_i[i] + lib_u.unsafe_get(i))
         var a = self._solve_interior(rhs)
         var lbi_a = self._lbi @ a
         var lbb_u = self._lbb @ ub
         var k = List[Float64](capacity=self._n_boundary)
+        # SAFETY: Products with `_lbi` and `_lbb` have an entry per boundary
+        # vertex, `_n_boundary` of them.
         for i in range(self._n_boundary):
             k.append(
                 self._omega_b[i] - lbi_a.unsafe_get(i) + lbb_u.unsafe_get(i)
@@ -499,12 +504,16 @@ struct BFF(Movable):
         mean /= Float64(n)
         var b = real_vector(n)
         for i in range(1, n):
+            # SAFETY: `b` has `n` entries.
             b.unsafe_set(i, rhs[i] - mean)
-        var a = self._l_grounded.value().solve(b)
+        guard case .some(ref l_grounded) = self._l_grounded else:
+            abort("the grounded Laplacian was factored above")
+        var a = l_grounded.solve(b)
         var u = List[Float64](length=self._n_boundary, fill=0.0)
         var u_mean = 0.0
         for i in range(n):
             if self._is_boundary[i]:
+                # SAFETY: The solution has as many entries as `b`: `n`.
                 var x = -a.unsafe_get(i)
                 u[self._block[i]] = x
                 u_mean += x
@@ -575,6 +584,8 @@ struct BFF(Movable):
         var rx = self._lib @ bx
         var ry = self._lib @ by
         for i in range(self._n_interior):
+            # SAFETY: `rx` and `ry` are products with `_lib`, with an entry per
+            # interior vertex.
             rx.unsafe_set(i, -rx.unsafe_get(i))
             ry.unsafe_set(i, -ry.unsafe_get(i))
         var ix = self._solve_interior(rx)
@@ -587,6 +598,8 @@ struct BFF(Movable):
             if self._is_boundary[i]:
                 out[v] = Vector2(xy.x[b], xy.y[b])
             else:
+                # SAFETY: `_block` numbers the interior vertices below
+                # `_n_interior`, and `ix` and `iy` have that many entries.
                 out[v] = Vector2(ix.unsafe_get(b), iy.unsafe_get(b))
         return out^
 
@@ -595,6 +608,7 @@ def _array(x: List[Float64]) raises -> RealArray:
     """Returns a list's values as a `RealArray`."""
     var out = real_vector(len(x))
     for i in range(len(x)):
+        # SAFETY: `out` has `len(x)` entries.
         out.unsafe_set(i, x[i])
     return out^
 
@@ -606,10 +620,8 @@ def _check_turning(k: List[Float64]) raises:
         total += x
     if abs(total - 2.0 * pi) >= 1e-3:
         raise Error(
-            String(
-                "BFF: the exterior angles must sum to 2 pi, but they sum to ",
-                total,
-            )
+            t"BFF: the exterior angles must sum to 2 pi, but they sum to"
+            t" {total}"
         )
 
 

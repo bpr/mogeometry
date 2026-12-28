@@ -43,6 +43,8 @@ var x = complex_to_real([Vector2(3.0, 4.0)])  # (3, 4)
 ```
 """
 
+from std.os import abort
+
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
 from mogeometry.utilities.vector2 import Vector2
@@ -170,6 +172,7 @@ def complex_to_real(z: List[Vector2]) raises -> RealArray:
     """
     var out = real_vector(2 * len(z))
     for i in range(len(z)):
+        # SAFETY: `i < len(z)`, and `out` has `2 * len(z)` entries.
         out.unsafe_set(2 * i, z[i].x)
         out.unsafe_set(2 * i + 1, z[i].y)
     return out^
@@ -188,6 +191,7 @@ def real_to_complex(v: RealArray) -> List[Vector2]:
     var n = len(v) // 2
     var out = List[Vector2](capacity=n)
     for i in range(n):
+        # SAFETY: `i < len(v) // 2`, so `2 * i + 1 < len(v)`.
         out.append(Vector2(v.unsafe_get(2 * i), v.unsafe_get(2 * i + 1)))
     return out^
 
@@ -238,6 +242,11 @@ def _csr_from_row_runs(
     var indptr = List[Int](length=n_rows + 1, fill=0)
     var indices = List[Int](length=nnz, fill=0)
     var data = List[Float64](length=nnz, fill=0.0)
+    # SAFETY: the caller's `row_start` ascends from 0 to `nnz` in `n_rows + 1`
+    # entries, and `cols` and `vals` have `nnz`, so `k` is below `nnz`. `j` is
+    # checked to be below `n_cols`, the length of `slot`. `top` counts entries
+    # met so far, so it is below `nnz`, the length of `indices` and `data`, when
+    # written at; `at`, `a`, and `b` are below `top`, and `b` stops at `first`.
     var rs = row_start.unsafe_ptr()
     var cp = cols.unsafe_ptr()
     var vp = vals.unsafe_ptr()
@@ -247,29 +256,29 @@ def _csr_from_row_runs(
     var top = 0
     for i in range(n_rows):
         var first = top
-        for k in range(rs[unsafe_offset=i], rs[unsafe_offset=i + 1]):
-            var j = cp[unsafe_offset=k]
+        for k in range(rs.unsafe_offset(i)[], rs.unsafe_offset(i + 1)[]):
+            var j = cp.unsafe_offset(k)[]
             if j < 0 or j >= n_cols:
                 raise Error("_csr_from_row_runs: column index out of range")
-            var at = sp[unsafe_offset=j]
+            var at = sp.unsafe_offset(j)[]
             if at >= first:
-                dp[unsafe_offset=at] += vp[unsafe_offset=k]
+                dp.unsafe_offset(at)[] += vp.unsafe_offset(k)[]
             else:
-                sp[unsafe_offset=j] = top
-                ip[unsafe_offset=top] = j
-                dp[unsafe_offset=top] = vp[unsafe_offset=k]
+                sp.unsafe_offset(j)[] = top
+                ip.unsafe_offset(top)[] = j
+                dp.unsafe_offset(top)[] = vp.unsafe_offset(k)[]
                 top += 1
         # insertion sort of the row's distinct columns: rows are short
         for a in range(first + 1, top):
-            var j = ip[unsafe_offset=a]
-            var x = dp[unsafe_offset=a]
+            var j = ip.unsafe_offset(a)[]
+            var x = dp.unsafe_offset(a)[]
             var b = a - 1
-            while b >= first and ip[unsafe_offset=b] > j:
-                ip[unsafe_offset=b + 1] = ip[unsafe_offset=b]
-                dp[unsafe_offset=b + 1] = dp[unsafe_offset=b]
+            while b >= first and ip.unsafe_offset(b)[] > j:
+                ip.unsafe_offset(b + 1)[] = ip.unsafe_offset(b)[]
+                dp.unsafe_offset(b + 1)[] = dp.unsafe_offset(b)[]
                 b -= 1
-            ip[unsafe_offset=b + 1] = j
-            dp[unsafe_offset=b + 1] = x
+            ip.unsafe_offset(b + 1)[] = j
+            dp.unsafe_offset(b + 1)[] = x
         indptr[i + 1] = top
     indices.resize(top, 0)
     data.resize(top, 0.0)
@@ -341,6 +350,8 @@ struct CholeskyOrLU(Movable):
         Raises:
             Error: If `b` has the wrong length.
         """
-        if self._cholesky:
-            return self._cholesky.value().solve(b)
-        return self._lu.value().solve(b)
+        if case .some(ref cholesky) = self._cholesky:
+            return cholesky.solve(b)
+        guard case .some(ref lu) = self._lu else:
+            abort("CholeskyOrLU: the constructor sets one factorization")
+        return lu.solve(b)

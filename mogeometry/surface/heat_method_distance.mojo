@@ -37,8 +37,8 @@ from, unchanged since. A solver can also be built on a tufted cover
 solver does; its Laplacian is then the cover's `laplacian()`, assembled
 on those vertices from the cover's edges, which is the cover's cotan
 Laplacian folded onto them to roundoff (and 3 to 4 times cheaper than
-building and folding that on a point cloud's cover). The robust Laplacian works on meshes with
-boundary, where geometry-central's `flip_to_delaunay` throws (see
+building and folding that on a point cloud's cover). The robust Laplacian works
+on meshes with boundary, where geometry-central's `flip_to_delaunay` throws (see
 `simple_idt`).
 
 Examples:
@@ -65,16 +65,11 @@ from molina import (
 
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
-from mogeometry.surface.halfedge_element_types import (
-    EdgeData,
-    Vertex,
-    VertexData,
-)
+from mogeometry.surface.halfedge_element_types import Vertex, VertexData
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.surface.intrinsic_mollification import mollify_intrinsic
-from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.simple_idt import flip_to_delaunay
-from mogeometry.surface.surface_point import SurfacePoint
+from mogeometry.surface.surface_point import SurfacePoint, _check_point
 from mogeometry.surface.tufted_laplacian import TuftedCover
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
@@ -209,18 +204,8 @@ def _check_square(a: CSRMatrix, n: Int, what: StaticString) raises:
     """Raises unless `a` is `n x n`."""
     if a.shape()[0] != n or a.shape()[1] != n:
         raise Error(
-            String(
-                "HeatMethodDistanceSolver: expected a ",
-                n,
-                " x ",
-                n,
-                " ",
-                what,
-                ", found ",
-                a.shape()[0],
-                " x ",
-                a.shape()[1],
-            )
+            t"HeatMethodDistanceSolver: expected a {n} x {n} {what}, found"
+            t" {a.shape()[0]} x {a.shape()[1]}"
         )
 
 
@@ -300,8 +285,8 @@ struct HeatMethodDistanceSolver(Movable):
         var systems: _Systems
         if use_robust_laplacian:
             geom.require[Quantity.EDGE_LENGTHS]()
-            var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
-            var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+            var mesh = geom.mesh().copy()
+            var lengths = geom.edge_lengths().copy()
             geom.unrequire[Quantity.EDGE_LENGTHS]()
             mollify_intrinsic(mesh, lengths, 1e-5)
             _ = flip_to_delaunay(mesh, lengths)
@@ -378,7 +363,8 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex (0 at the source).
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices, or a source
+                is not a vertex of the mesh (out of range or deleted).
         """
         return self.compute_distance(geom, [SurfacePoint(source)])
 
@@ -395,7 +381,8 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices, or a source
+                is not a vertex of the mesh (out of range or deleted).
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -415,7 +402,9 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices, or a source
+                is at an element the mesh does not have (out of range or
+                deleted).
         """
         return self.compute_distance(geom, [source])
 
@@ -438,25 +427,28 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            Error: If the geometry has another number of vertices, or a source
+                is at an element the mesh does not have (out of range or
+                deleted).
         """
         comptime Q = Quantity
         ref mesh = geom.mesh()
         if mesh.n_vertices() != self._n_vertices:
             raise Error(
-                String(
-                    "HeatMethodDistanceSolver: built on ",
-                    self._n_vertices,
-                    " vertices, given a geometry with ",
-                    mesh.n_vertices(),
-                )
+                t"HeatMethodDistanceSolver: built on {self._n_vertices}"
+                t" vertices, given a geometry with {mesh.n_vertices()}"
             )
+        for ref p in sources:
+            _check_point(mesh, p, "HeatMethodDistanceSolver.compute_distance")
         geom.require[Q.EDGE_LENGTHS]()
         geom.require[Q.VERTEX_INDICES]()
         ref lengths = geom.edge_lengths()
         ref index = geom.vertex_indices()
 
         var rhs = real_vector(self._n_vertices)
+        # SAFETY: `rhs` has an entry per vertex of the mesh (the counts were
+        # compared above), and `index` numbers the vertices of a face, which
+        # are live, `[0, n)`.
         for p in sources:
             var fp = p.in_some_face(mesh)
             var he = mesh.halfedge(fp.face)
@@ -486,6 +478,8 @@ struct HeatMethodDistanceSolver(Movable):
                 var expected = _bary_distance(
                     fp.face_coords, target, face_lengths
                 )
+                # SAFETY: `dist` is as long as `rhs`, and `he` is in a face, so
+                # its vertex is live and has a dense index.
                 var actual = dist.unsafe_get(index[mesh.vertex(he)])
                 var w = fp.face_coords[i]
                 diff_at_source += (actual - expected) * w
@@ -496,6 +490,8 @@ struct HeatMethodDistanceSolver(Movable):
 
         var out = VertexData[Float64](mesh, 0.0)
         for v in mesh.vertices():
+            # SAFETY: `dist` has an entry per vertex, and `v` is live, so it
+            # has a dense index.
             out[v] = dist.unsafe_get(index[v]) + shift
         geom.unrequire[Q.EDGE_LENGTHS]()
         geom.unrequire[Q.VERTEX_INDICES]()
@@ -544,13 +540,8 @@ struct HeatMethodDistanceSolver(Movable):
     def _check_length(self, rhs: RealArray) raises:
         if len(rhs) != self._n_vertices:
             raise Error(
-                String(
-                    "HeatMethodDistanceSolver: ",
-                    len(rhs),
-                    " values for ",
-                    self._n_vertices,
-                    " vertices",
-                )
+                t"HeatMethodDistanceSolver: {len(rhs)} values for"
+                t" {self._n_vertices} vertices"
             )
 
     def compute_distance_rhs(self, rhs: RealArray) raises -> RealArray:
@@ -572,18 +563,17 @@ struct HeatMethodDistanceSolver(Movable):
         """
         if len(rhs) != self._n_vertices:
             raise Error(
-                String(
-                    "HeatMethodDistanceSolver: ",
-                    len(rhs),
-                    " values for ",
-                    self._n_vertices,
-                    " vertices",
-                )
+                t"HeatMethodDistanceSolver: {len(rhs)} values for"
+                t" {self._n_vertices} vertices"
             )
         var heat = self._s.heat.solve(rhs)
 
         # normalize the gradient in each face and take its divergence
         var div = real_vector(self._n_vertices)
+        # SAFETY: `heat` and `div` have `_n_vertices` entries, and `tails`
+        # holds dense vertex indices of the mesh the solver was built on, or
+        # parents below its vertex count
+        # (`TuftedCover.vertex_lumped_mass_matrix()` checked them).
         for k in range(0, len(self._s.tails), 3):
             var grad = Vector2(0.0, 0.0)  # its length does not matter
             for j in range(3):

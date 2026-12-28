@@ -2,10 +2,10 @@
 and the heat method on them.
 
 This is geometry-central's `pointcloud/` directory: `PointCloud` and its
-`PointData` and `PointLists` containers, `PointPositionGeometry` (normals, tangent
-frames, and the tufted Laplacian and other operators), the local
-Delaunay triangulations, `PointCloudHeatSolver`, sampling clouds from
-meshes, and reading and writing clouds.
+`PointData` and `PointLists` containers, `PointPositionGeometry` (normals,
+tangent frames, and the tufted Laplacian and other operators), the local
+Delaunay triangulations, `PointCloudHeatSolver`, sampling clouds from meshes,
+and reading and writing clouds.
 """
 
 from mogeometry.pointcloud.local_triangulation import (

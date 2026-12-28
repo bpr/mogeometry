@@ -3,19 +3,21 @@
 # (tests/data/surface_centers/) and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import sqrt
 from std.memory import bitcast
-from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from std.testing import (
+    TestSuite,
+    assert_raises,
+    assert_true,
+)
 
 from mogeometry import (
     LogMapStrategy,
-    ManifoldSurfaceMesh,
     SurfacePoint,
     Vector3,
+    VectorHeatMethodSolver,
     Vertex,
     VertexData,
     VertexPositionGeometry,
-    VectorHeatMethodSolver,
     find_center,
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
@@ -32,7 +34,7 @@ comptime REFERENCE = "tests/data/surface_centers/reference.txt"
 
 def _bits(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -92,50 +94,53 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
+                        )
+                case "query":
+                    c.queries.append(
+                        Query(String(x[1]), atol(x[2]), atol(x[3]))
+                    )
+                case "weights":
+                    ref q = c.queries[len(c.queries) - 1]
+                    for k in range(atol(x[1])):
+                        q.vertices.append(atol(x[2 + 2 * k]))
+                        q.weights.append(_bits(x[3 + 2 * k]))
+                case "center":
+                    if x[2] == "threw":
+                        raise Error("geometry-central threw")
+                    c.queries[len(c.queries) - 1].centers.append(
+                        Center(
+                            atol(x[2]),
+                            Vector3(_bits(x[3]), _bits(x[4]), _bits(x[5])),
                         )
                     )
-            elif x[0] == "query":
-                c.queries.append(Query(String(x[1]), atol(x[2]), atol(x[3])))
-            elif x[0] == "weights":
-                ref q = c.queries[len(c.queries) - 1]
-                for k in range(atol(x[1])):
-                    q.vertices.append(atol(x[2 + 2 * k]))
-                    q.weights.append(_bits(x[3 + 2 * k]))
-            elif x[0] == "center":
-                if x[2] == "threw":
-                    raise Error("geometry-central threw")
-                c.queries[len(c.queries) - 1].centers.append(
-                    Center(
-                        atol(x[2]),
-                        Vector3(_bits(x[3]), _bits(x[4]), _bits(x[5])),
-                    )
-                )
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -225,7 +230,7 @@ def test_matches_geometry_central() raises:
                 n_better += 1
             assert_true(
                 mine <= best + allowed,
-                String(what, ": ", mine, " vs best ", best),
+                String(t"{what}: {mine} vs best {best}"),
             )
             n += 1
     print(
@@ -298,7 +303,7 @@ def test_symmetric_points_on_a_grid() raises:
     for p in [2, 1]:
         var center = find_center(geom, points, p)
         var d = (_position(geom, center) - want).norm()
-        assert_true(d <= 0.5, String(p, ": ", d))
+        assert_true(d <= 0.5, String(t"{p}: {d}"))
 
 
 def test_weighted_mean_on_a_grid() raises:
@@ -389,6 +394,25 @@ def test_errors() raises:
     weights[mesh.vertex(4)] = -1.0
     with assert_raises(contains="weight"):
         _ = find_center(geom, weights)
+
+
+def test_rejects_points_off_the_mesh() raises:
+    """A vertex out of range, or deleted, raises."""
+    var geom = _grid(7)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    var solver = VectorHeatMethodSolver(geom)
+    for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = find_center(geom, [bad])
+        with assert_raises(contains="there is no element"):
+            _ = find_center(geom, solver, [bad])
 
 
 def main() raises:

@@ -255,6 +255,25 @@ trait ElementMesh:
         ...
 
 
+def _check_element[
+    kind: Int, //
+](mesh: Some[ElementMesh], e: ElementHandle[kind], caller: StaticString) raises:
+    """Raises unless a handle refers to an element of a mesh, naming the
+    function `caller`: its index is in range and not a deleted element's and,
+    in debug builds, it carries the mesh's tag or none.
+
+    For handles whose dense index is used unchecked: a deleted element's is
+    -1."""
+    var ok = mesh.has_element(kind, e.index())
+    comptime if MESH_CHECKS:
+        ok = ok and (e.tag() == 0 or e.tag() == mesh.mesh_tag())
+    if not ok:
+        raise Error(
+            t"{caller}: there is no element {e} (its index is out of range,"
+            t" or it was deleted or is another mesh's)"
+        )
+
+
 struct ElementHandle[kind: Int](
     Comparable, Hashable, MeshElement, TrivialRegisterPassable, Writable
 ):
@@ -271,7 +290,7 @@ struct ElementHandle[kind: Int](
     """
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime KIND = Self.kind
@@ -289,12 +308,12 @@ struct ElementHandle[kind: Int](
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __init__(out self):
         """Creates the null handle, which refers to no element."""
         self._raw = INVALID_IND
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, index: Int):
         """Creates an untagged handle to the element with an index.
 
@@ -303,7 +322,7 @@ struct ElementHandle[kind: Int](
         """
         self._raw = index
 
-    @always_inline
+    @inline(.always)
     def __init__(out self, *, index: Int, tag: Int):
         """Creates a handle carrying a mesh tag (in debug builds; the tag
         is dropped in builds with `-D ASSERT=none`).
@@ -321,7 +340,7 @@ struct ElementHandle[kind: Int](
     # Operator dunders
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __eq__(self, other: Self) -> Bool:
         """Returns whether two handles have equal indices.
 
@@ -333,7 +352,7 @@ struct ElementHandle[kind: Int](
         """
         return self.index() == other.index()
 
-    @always_inline
+    @inline(.always)
     def __ne__(self, other: Self) -> Bool:
         """Returns whether two handles have different indices.
 
@@ -345,7 +364,7 @@ struct ElementHandle[kind: Int](
         """
         return self.index() != other.index()
 
-    @always_inline
+    @inline(.always)
     def __lt__(self, other: Self) -> Bool:
         """Returns whether this handle comes before another, by index.
 
@@ -357,7 +376,7 @@ struct ElementHandle[kind: Int](
         """
         return self.index() < other.index()
 
-    @always_inline
+    @inline(.always)
     def __le__(self, other: Self) -> Bool:
         """Returns whether this handle comes before another or equals it,
         by index.
@@ -370,7 +389,7 @@ struct ElementHandle[kind: Int](
         """
         return self.index() <= other.index()
 
-    @always_inline
+    @inline(.always)
     def __gt__(self, other: Self) -> Bool:
         """Returns whether this handle comes after another, by index.
 
@@ -382,7 +401,7 @@ struct ElementHandle[kind: Int](
         """
         return self.index() > other.index()
 
-    @always_inline
+    @inline(.always)
     def __ge__(self, other: Self) -> Bool:
         """Returns whether this handle comes after another or equals it, by
         index.
@@ -420,7 +439,7 @@ struct ElementHandle[kind: Int](
     # Methods
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def index(self) -> Int:
         """Returns the element's index in its mesh.
 
@@ -432,7 +451,7 @@ struct ElementHandle[kind: Int](
         else:
             return self._raw
 
-    @always_inline
+    @inline(.always)
     def tag(self) -> Int:
         """Returns the tag of the mesh the handle came from.
 
@@ -444,7 +463,7 @@ struct ElementHandle[kind: Int](
         else:
             return 0
 
-    @always_inline
+    @inline(.always)
     def is_valid(self) -> Bool:
         """Returns whether the handle refers to an element (is not the null
         handle).

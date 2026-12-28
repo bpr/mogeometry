@@ -115,12 +115,12 @@ struct NearestNeighborFinder(Movable):
         Args:
             points: The points; queries return indices into this list.
         """
-        self._points = List[Vector3](copy=points)
+        self._points = points.copy()
         var n = len(points)
         self._order = List[Int](capacity=n)
         for i in range(n):
             self._order.append(i)
-        self._tree_points = List[Vector3](copy=points)
+        self._tree_points = points.copy()
         self._nodes = List[_Node]()
         self._depth = 0
         if n >= _PARALLEL_BUILD:
@@ -148,6 +148,7 @@ struct NearestNeighborFinder(Movable):
         var level: List[Int] = [0]
         var enough = _SUBTREES_PER_THREAD * max_threads()
         while len(level) > 0 and len(level) < enough:
+            # SAFETY: `split_level` writes every entry before one is read.
             var splits = List[_Split](unsafe_uninit_length=len(level))
             var sp = mut_ptr(splits)
             var lp = imm_ptr(level)
@@ -156,9 +157,14 @@ struct NearestNeighborFinder(Movable):
             def split_level(
                 chunk: Int, lo: Int, hi: Int
             ) {pts, order, sp, lp, tp}:
+                # SAFETY: `i` is below `len(level)`, the length of `level` and
+                # `splits`, and `level` holds indices of `top`; the four lists
+                # outlive the loop and are not resized in it. The nodes of one
+                # level cover disjoint ranges of the tree order, so no two
+                # threads share a point or a split.
                 for i in range(lo, hi):
-                    ref t = tp[unsafe_offset=lp[unsafe_offset=i]]
-                    sp[unsafe_offset=i] = _split(pts, order, t.begin, t.end)
+                    ref t = tp.unsafe_offset(lp.unsafe_offset(i)[])[]
+                    sp.unsafe_offset(i)[] = _split(pts, order, t.begin, t.end)
 
             parallel_ranges(len(level), 2, split_level)
             var next = List[Int]()
@@ -194,13 +200,18 @@ struct NearestNeighborFinder(Movable):
         def build_subtrees(
             chunk: Int, lo: Int, hi: Int
         ) {pts, order, stp, dp, li, ti}:
+            # SAFETY: `i` is below `n_sub`, the length of `level`, `subtrees`,
+            # and `depths`, and `level` holds indices of `top`; the lists
+            # outlive the loop and are not resized in it. The subtrees cover
+            # disjoint ranges of the tree order, so no two threads share a
+            # point, a subtree, or a depth.
             for i in range(lo, hi):
-                ref t = ti[unsafe_offset=li[unsafe_offset=i]]
+                ref t = ti.unsafe_offset(li.unsafe_offset(i)[])[]
                 var nodes = List[_Node]()
-                dp[unsafe_offset=i] = _build_subtree(
+                dp.unsafe_offset(i)[] = _build_subtree(
                     pts, order, t.begin, t.end, t.depth, nodes
                 )
-                stp[unsafe_offset=i] = nodes^
+                stp.unsafe_offset(i)[] = nodes^
 
         parallel_ranges(n_sub, 2, build_subtrees)
         for i in range(n_sub):
@@ -265,6 +276,13 @@ struct NearestNeighborFinder(Movable):
         than the current `k`-th point, as nanoflann does."""
         if len(self._points) == 0 or k <= 0:
             return 0
+        # SAFETY: there is a point, so node 0 exists; a node's children are
+        # nodes, and its range is one of the tree order, where `_tree_points`
+        # and `_order` have an entry per point. An inner node is popped before
+        # its two children are pushed, so the stack holds at most one entry per
+        # level of the tree, and the caller gives `stack` and `gaps` more than
+        # `_depth` entries. `j` and `count` stay at most `k`, and below it when
+        # written at, in the caller's `k` entries of `d2s` and `found`.
         var nodes = self._nodes.unsafe_ptr()
         var pts = self._tree_points.unsafe_ptr()
         var order = self._order.unsafe_ptr()
@@ -273,44 +291,44 @@ struct NearestNeighborFinder(Movable):
         var sp = stack.unsafe_ptr()
         var gp = gaps.unsafe_ptr()
         var count = 0
-        var worst = inf[DType.float64]()
-        sp[unsafe_offset=0] = 0
-        gp[unsafe_offset=0] = Vector3.zero()
+        var worst = inf[.float64]()
+        sp.unsafe_offset(0)[] = 0
+        gp.unsafe_offset(0)[] = Vector3.zero()
         var top = 1
         while top > 0:
             top -= 1
-            var node = sp[unsafe_offset=top]
-            var gap = gp[unsafe_offset=top]
+            var node = sp.unsafe_offset(top)[]
+            var gap = gp.unsafe_offset(top)[]
             if count == k and gap.norm2() * _SHRINK > worst:
                 continue
-            var nd = nodes[unsafe_offset=node]
+            var nd = nodes.unsafe_offset(node)[]
             if nd.dim < 0:
                 for t in range(Int(nd.begin), Int(nd.end)):
-                    var d2 = (query - pts[unsafe_offset=t]).norm2()
+                    var d2 = (query - pts.unsafe_offset(t)[]).norm2()
                     if d2 > worst:
                         continue
-                    var i = order[unsafe_offset=t]
+                    var i = order.unsafe_offset(t)[]
                     if count == k:
-                        if d2 == worst and i > ip[unsafe_offset=k - 1]:
+                        if d2 == worst and i > ip.unsafe_offset(k - 1)[]:
                             continue
                         count -= 1  # the worst drops out
                     # insertion: the lists are short (k)
                     var j = count
                     while j > 0 and (
-                        dp[unsafe_offset=j - 1] > d2
+                        dp.unsafe_offset(j - 1)[] > d2
                         or (
-                            dp[unsafe_offset=j - 1] == d2
-                            and ip[unsafe_offset=j - 1] > i
+                            dp.unsafe_offset(j - 1)[] == d2
+                            and ip.unsafe_offset(j - 1)[] > i
                         )
                     ):
-                        dp[unsafe_offset=j] = dp[unsafe_offset=j - 1]
-                        ip[unsafe_offset=j] = ip[unsafe_offset=j - 1]
+                        dp.unsafe_offset(j)[] = dp.unsafe_offset(j - 1)[]
+                        ip.unsafe_offset(j)[] = ip.unsafe_offset(j - 1)[]
                         j -= 1
-                    dp[unsafe_offset=j] = d2
-                    ip[unsafe_offset=j] = i
+                    dp.unsafe_offset(j)[] = d2
+                    ip.unsafe_offset(j)[] = i
                     count += 1
                     if count == k:
-                        worst = dp[unsafe_offset=k - 1]
+                        worst = dp.unsafe_offset(k - 1)[]
                 continue
             var dim = Int(nd.dim)
             var diff = query[dim] - nd.split
@@ -322,10 +340,10 @@ struct NearestNeighborFinder(Movable):
             # the far child first on the stack, so the near one is next
             var far_gap = gap
             far_gap[dim] = diff
-            sp[unsafe_offset=top] = far
-            gp[unsafe_offset=top] = far_gap
-            sp[unsafe_offset=top + 1] = near
-            gp[unsafe_offset=top + 1] = gap
+            sp.unsafe_offset(top)[] = far
+            gp.unsafe_offset(top)[] = far_gap
+            sp.unsafe_offset(top + 1)[] = near
+            gp.unsafe_offset(top + 1)[] = gap
             top += 2
         return count
 
@@ -343,8 +361,10 @@ struct NearestNeighborFinder(Movable):
             Their indices.
 
         Raises:
-            Error: If `k` exceeds the number of points.
+            Error: If `k` exceeds the number of points or is negative.
         """
+        if k < 0:
+            raise Error("k_nearest: k is negative")
         if k > len(self._points):
             raise Error("k is greater than number of points")
         var s = self._scratch(k)
@@ -370,14 +390,14 @@ struct NearestNeighborFinder(Movable):
             Their indices.
 
         Raises:
-            Error: If `k + 1` exceeds the number of points, or `source` is
-                out of range.
+            Error: If `k + 1` exceeds the number of points, `k` is negative,
+                or `source` is out of range.
         """
         if source < 0 or source >= len(self._points):
-            raise Error(
-                String("k_nearest_neighbors: no point with index ", source)
-            )
-        if k + 1 > len(self._points):
+            raise Error(t"k_nearest_neighbors: no point with index {source}")
+        if k < 0:
+            raise Error("k_nearest_neighbors: k is negative")
+        if k >= len(self._points):
             raise Error("k+1 is greater than number of points")
         var out = self.k_nearest(self._points[source], k + 1)
         for i in range(len(out)):
@@ -413,10 +433,14 @@ struct NearestNeighborFinder(Movable):
             raise Error("all_k_nearest_neighbors: k is negative")
         if n == 0:
             return List[Int]()
-        if k + 1 > n:
+        if k >= n:
             raise Error("k+1 is greater than number of points")
+        # SAFETY: each query writes all `k` entries of its point: it finds
+        # `k + 1` distinct points (there are as many), at most one of them the
+        # point itself.
         var out = List[Int](unsafe_uninit_length=n * k)
-        var op = out.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+        # SAFETY: `out` outlives the loop, which does not resize it.
+        var op = out.unsafe_ptr().unsafe_origin_cast[MutUnsafeUntrackedOrigin]()
         var order = self._order.unsafe_ptr()
         var pts = self._tree_points.unsafe_ptr()
 
@@ -424,10 +448,14 @@ struct NearestNeighborFinder(Movable):
         # tree order run in parallel with the serial result
         def queries(chunk: Int, lo: Int, hi: Int) {self, op, order, pts, k}:
             var s = self._scratch(k + 1)
+            # SAFETY: `t` is below `n`, the length of `_order` and
+            # `_tree_points`. `_order` is a permutation of the points, so
+            # `source` is below `n` and each query writes its own `k` of the
+            # `n * k` entries of `out`. `found` has `k + 1` entries.
             for t in range(lo, hi):
-                var source = order[unsafe_offset=t]
+                var source = order.unsafe_offset(t)[]
                 _ = self._search(
-                    pts[unsafe_offset=t],
+                    pts.unsafe_offset(t)[],
                     k + 1,
                     s.d2s,
                     s.found,
@@ -439,12 +467,12 @@ struct NearestNeighborFinder(Movable):
                 var at = source * k
                 var j = 0
                 for i in range(k + 1):
-                    var q = fp[unsafe_offset=i]
+                    var q = fp.unsafe_offset(i)[]
                     if q == source:
                         continue
                     if j == k:
                         break
-                    op[unsafe_offset=at + j] = q
+                    op.unsafe_offset(at + j)[] = q
                     j += 1
 
         parallel_ranges(n, _PARALLEL_QUERIES, queries)
@@ -510,32 +538,36 @@ struct _Scratch(Movable):
         self.gaps = chunk_scratch(depth + 1, Vector3.zero())
 
 
-comptime _PointsPtr = Pointer[Vector3, MutUntrackedOrigin]
-comptime _OrderPtr = Pointer[Int, MutUntrackedOrigin]
+comptime _PointsPtr = Pointer[Vector3, MutUnsafeUntrackedOrigin]
+comptime _OrderPtr = Pointer[Int, MutUnsafeUntrackedOrigin]
 
 
-@always_inline
+@inline(.always)
 def _less(
     points: _PointsPtr, order: _OrderPtr, a: Int, b: Int, dim: Int
 ) -> Bool:
     """Whether the point at tree position `a` comes before the one at `b`
     along coordinate `dim` (then by index)."""
-    var ka = points[unsafe_offset=a][dim]
-    var kb = points[unsafe_offset=b][dim]
+    # SAFETY: the caller passes positions in the tree order, below the length of
+    # both lists, in a range that no other thread works on.
+    var ka = points.unsafe_offset(a)[][dim]
+    var kb = points.unsafe_offset(b)[][dim]
     return ka < kb or (
-        ka == kb and order[unsafe_offset=a] < order[unsafe_offset=b]
+        ka == kb and order.unsafe_offset(a)[] < order.unsafe_offset(b)[]
     )
 
 
-@always_inline
+@inline(.always)
 def _swap(points: _PointsPtr, order: _OrderPtr, a: Int, b: Int):
     """Swaps tree positions `a` and `b`."""
-    var t = order[unsafe_offset=a]
-    order[unsafe_offset=a] = order[unsafe_offset=b]
-    order[unsafe_offset=b] = t
-    var u = points[unsafe_offset=a]
-    points[unsafe_offset=a] = points[unsafe_offset=b]
-    points[unsafe_offset=b] = u
+    # SAFETY: the caller passes positions in the tree order, below the length of
+    # both lists, in a range that no other thread works on.
+    var t = order.unsafe_offset(a)[]
+    order.unsafe_offset(a)[] = order.unsafe_offset(b)[]
+    order.unsafe_offset(b)[] = t
+    var u = points.unsafe_offset(a)[]
+    points.unsafe_offset(a)[] = points.unsafe_offset(b)[]
+    points.unsafe_offset(b)[] = u
 
 
 @fieldwise_init
@@ -583,10 +615,13 @@ def _split(
     if end - begin <= _LEAF_SIZE:
         return _Split(-1, 0, 0.0)
     # the widest coordinate
-    var lo = points[unsafe_offset=begin]
+    # SAFETY: the caller passes a range of the tree order that no other thread
+    # works on, and it is not empty here, so `begin`, `k`, and `mid` are
+    # positions in it.
+    var lo = points.unsafe_offset(begin)[]
     var hi = lo
     for k in range(begin + 1, end):
-        var p = points[unsafe_offset=k]
+        var p = points.unsafe_offset(k)[]
         lo = lo.componentwise_min(p)
         hi = hi.componentwise_max(p)
     var extent = hi - lo
@@ -601,7 +636,8 @@ def _split(
     # before it (all <= split), the right the rest (all >= split)
     var mid = (begin + end) // 2
     _select(points, order, begin, end, mid, dim)
-    return _Split(dim, mid, points[unsafe_offset=mid][dim])
+    # SAFETY: `mid` is in the range, as above.
+    return _Split(dim, mid, points.unsafe_offset(mid)[][dim])
 
 
 def _select(

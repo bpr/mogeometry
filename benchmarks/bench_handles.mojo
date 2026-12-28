@@ -46,12 +46,12 @@ pixi run bench-handles
 """
 
 from std.collections import Dict
-from std.math import cos, sin, sqrt
+from std.math import cos, sin
 from std.random import random_ui64, seed
 from std.sys import size_of
 from std.time import perf_counter_ns
 
-from mogeometry import PI, ManifoldSurfaceMesh, Vector3, VertexData
+from mogeometry import ManifoldSurfaceMesh, PI, Vector3, VertexData
 
 comptime RUNS = 9
 """Each timing is the best of this many runs."""
@@ -99,7 +99,7 @@ struct Mesh[dtype: DType](Movable):
         var edge_of = Dict[Int, Int]()
         var n_edges = 0
         for f in range(self.n_faces):
-            var hs = SIMD[DType.int64, 4](0)
+            var hs = SIMD[.int64, 4](0)
             for k in range(3):
                 var a = triangles[3 * f + k]
                 var b = triangles[3 * f + (k + 1) % 3]
@@ -131,14 +131,14 @@ struct Mesh[dtype: DType](Movable):
         self.he_face = _narrow[Self.dtype](narrowing.he_face)
         self.v_halfedge = _narrow[Self.dtype](narrowing.v_halfedge)
         self.f_halfedge = _narrow[Self.dtype](narrowing.f_halfedge)
-        self.positions = List[Vector3](copy=narrowing.positions)
+        self.positions = narrowing.positions.copy()
         self.n_vertices = narrowing.n_vertices
         self.n_faces = narrowing.n_faces
         self.n_edges = narrowing.n_edges
 
 
-comptime Mesh64 = Mesh[DType.int64]
-comptime Mesh32 = Mesh[DType.int32]
+comptime Mesh64 = Mesh[.int64]
+comptime Mesh32 = Mesh[.int32]
 
 
 def _narrow[dtype: DType](xs: List[Scalar[_]]) -> List[Scalar[dtype]]:
@@ -233,7 +233,7 @@ struct Outgoing[origin: ImmOrigin, dtype: DType](Copyable, Iterator):
         self.started = False
 
     def __iter__(ref self) -> Self:
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> Halfedge:
         if self.started and self.current == self.start:
@@ -244,37 +244,37 @@ struct Outgoing[origin: ImmOrigin, dtype: DType](Copyable, Iterator):
         return Halfedge(h)
 
 
-@always_inline
+@inline(.always)
 def nav_next[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Halfedge:
     return Halfedge(Int(mesh.he_next[h.index]))
 
 
-@always_inline
+@inline(.always)
 def nav_twin[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Halfedge:
     return Halfedge(h.index ^ 1)
 
 
-@always_inline
+@inline(.always)
 def nav_vertex[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Vertex:
     return Vertex(Int(mesh.he_vertex[h.index]))
 
 
-@always_inline
+@inline(.always)
 def nav_face[dtype: DType](mesh: Mesh[dtype], h: Halfedge) -> Face:
     return Face(Int(mesh.he_face[h.index]))
 
 
-@always_inline
+@inline(.always)
 def nav_halfedge[dtype: DType](mesh: Mesh[dtype], v: Vertex) -> Halfedge:
     return Halfedge(Int(mesh.v_halfedge[v.index]))
 
 
-@always_inline
+@inline(.always)
 def nav_halfedge[dtype: DType](mesh: Mesh[dtype], f: Face) -> Halfedge:
     return Halfedge(Int(mesh.f_halfedge[f.index]))
 
 
-@always_inline
+@inline(.always)
 def outgoing[
     dtype: DType
 ](ref mesh: Mesh[dtype], v: Vertex) -> Outgoing[origin_of(mesh), dtype]:
@@ -291,11 +291,11 @@ struct PVertex[origin: ImmOrigin](TrivialRegisterPassable):
     var index: Int
     var mesh: Pointer[Mesh64, Self.origin]
 
-    @always_inline
+    @inline(.always)
     def halfedge(self) -> PHalfedge[Self.origin]:
         return PHalfedge(Int(self.mesh[].v_halfedge[self.index]), self.mesh)
 
-    @always_inline
+    @inline(.always)
     def outgoing(self) -> POutgoing[Self.origin]:
         return POutgoing(self.mesh, Int(self.mesh[].v_halfedge[self.index]))
 
@@ -305,23 +305,23 @@ struct PHalfedge[origin: ImmOrigin](TrivialRegisterPassable):
     var index: Int
     var mesh: Pointer[Mesh64, Self.origin]
 
-    @always_inline
+    @inline(.always)
     def next(self) -> Self:
         return Self(Int(self.mesh[].he_next[self.index]), self.mesh)
 
-    @always_inline
+    @inline(.always)
     def twin(self) -> Self:
         return Self(self.index ^ 1, self.mesh)
 
-    @always_inline
+    @inline(.always)
     def vertex(self) -> PVertex[Self.origin]:
         return PVertex(Int(self.mesh[].he_vertex[self.index]), self.mesh)
 
-    @always_inline
+    @inline(.always)
     def face(self) -> PFace[Self.origin]:
         return PFace(Int(self.mesh[].he_face[self.index]), self.mesh)
 
-    @always_inline
+    @inline(.always)
     def __eq__(self, other: Self) -> Bool:
         return self.index == other.index
 
@@ -331,7 +331,7 @@ struct PFace[origin: ImmOrigin](TrivialRegisterPassable):
     var index: Int
     var mesh: Pointer[Mesh64, Self.origin]
 
-    @always_inline
+    @inline(.always)
     def halfedge(self) -> PHalfedge[Self.origin]:
         return PHalfedge(Int(self.mesh[].f_halfedge[self.index]), self.mesh)
 
@@ -352,7 +352,7 @@ struct POutgoing[origin: ImmOrigin](Copyable, Iterator):
         self.started = False
 
     def __iter__(ref self) -> Self:
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> PHalfedge[Self.origin]:
         if self.started and self.current == self.start:
@@ -363,17 +363,17 @@ struct POutgoing[origin: ImmOrigin](Copyable, Iterator):
         return PHalfedge(h, self.mesh)
 
 
-@always_inline
+@inline(.always)
 def pvertex(ref mesh: Mesh64, i: Int) -> PVertex[origin_of(mesh)]:
     return PVertex(i, Pointer(to=mesh))
 
 
-@always_inline
+@inline(.always)
 def pface(ref mesh: Mesh64, i: Int) -> PFace[origin_of(mesh)]:
     return PFace(i, Pointer(to=mesh))
 
 
-@always_inline
+@inline(.always)
 def phalfedge(ref mesh: Mesh64, i: Int) -> PHalfedge[origin_of(mesh)]:
     return PHalfedge(i, Pointer(to=mesh))
 
@@ -509,12 +509,12 @@ def connect_pointer_iter(mesh: Mesh64) -> Int:
 # ===----------------------------------------------------------------------=== #
 
 
-@always_inline
+@inline(.always)
 def _area(a: Vector3, b: Vector3, c: Vector3) -> Float64:
     return 0.5 * (b - a).cross(c - a).norm()
 
 
-@always_inline
+@inline(.always)
 def _cot(tail: Vector3, tip: Vector3, corner: Vector3) -> Float64:
     var u = tail - corner
     var v = tip - corner
@@ -830,6 +830,6 @@ def main() raises:
             run(mesh, m32)
             var msm = surface_mesh(mesh)
             var pos = VertexData[Vector3](
-                msm, List[Vector3](copy=mesh.positions), Vector3.zero()
+                msm, mesh.positions.copy(), Vector3.zero()
             )
             bench_mesh(msm, pos)

@@ -5,13 +5,20 @@
 
 from std.math import sqrt
 from std.memory import bitcast
-from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from std.testing import (
+    TestSuite,
+    assert_equal,
+    assert_raises,
+    assert_true,
+)
 
 from mogeometry import (
-    PI,
+    Edge,
     EdgeData,
     EdgeLengthGeometry,
+    Face,
     ManifoldSurfaceMesh,
+    PI,
     Quantity,
     SurfacePoint,
     SurfacePointType,
@@ -61,7 +68,7 @@ comptime LENGTH = 8192.0  # 1743
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -170,67 +177,68 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
+                case "trace":
+                    var q = Query("trace")
+                    var k = 1
+                    q.start = _source(x, k)
+                    q.vec = Vector2(_bits(x[k]), _bits(x[k + 1]))
+                    q.path = atol(x[k + 2]) == 1
+                    q.max_iters = atol(x[k + 3])
+                    q.barrier = atol(x[k + 4]) == 1
+                    _read_result(lines, i, q.path, q)
+                    c.queries.append(q^)
+                case "bary":
+                    var q = Query("bary")
+                    q.start = Source(
+                        "f",
+                        atol(x[1]),
+                        Vector3(_bits(x[2]), _bits(x[3]), _bits(x[4])),
                     )
-            elif x[0] == "trace":
-                var q = Query("trace")
-                var k = 1
-                q.start = _source(x, k)
-                q.vec = Vector2(_bits(x[k]), _bits(x[k + 1]))
-                q.path = atol(x[k + 2]) == 1
-                q.max_iters = atol(x[k + 3])
-                q.barrier = atol(x[k + 4]) == 1
-                _read_result(lines, i, q.path, q)
-                c.queries.append(q^)
-            elif x[0] == "bary":
-                var q = Query("bary")
-                q.start = Source(
-                    "f",
-                    atol(x[1]),
-                    Vector3(_bits(x[2]), _bits(x[3]), _bits(x[4])),
-                )
-                q.bary_vec = Vector3(_bits(x[5]), _bits(x[6]), _bits(x[7]))
-                q.path = atol(x[8]) == 1
-                _read_result(lines, i, q.path, q)
-                c.queries.append(q^)
-            elif x[0] == "trim":
-                var q = Query("trim")
-                var k = 1
-                q.start = _source(x, k)
-                q.vec = Vector2(_bits(x[k]), _bits(x[k + 1]))
-                q.target = atol(x[k + 2])
-                q.path = True
-                var t = lines[i].split(" ")
-                i += 1
-                q.expected.trimmed = atol(t[1]) == 1
-                _read_result(lines, i, True, q)
-                c.queries.append(q^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                    q.bary_vec = Vector3(_bits(x[5]), _bits(x[6]), _bits(x[7]))
+                    q.path = atol(x[8]) == 1
+                    _read_result(lines, i, q.path, q)
+                    c.queries.append(q^)
+                case "trim":
+                    var q = Query("trim")
+                    var k = 1
+                    q.start = _source(x, k)
+                    q.vec = Vector2(_bits(x[k]), _bits(x[k + 1]))
+                    q.target = atol(x[k + 2])
+                    q.path = True
+                    var t = lines[i].split(" ")
+                    i += 1
+                    q.expected.trimmed = atol(t[1]) == 1
+                    _read_result(lines, i, True, q)
+                    c.queries.append(q^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -345,7 +353,7 @@ def test_traces_match_geometry_central() raises:
             var r: TraceGeodesicResult
             var opts = TraceOptions(include_path=q.path, max_iters=q.max_iters)
             if q.barrier:
-                opts.barrier_edges = EdgeData[Bool](copy=barriers)
+                opts.barrier_edges = barriers.copy()
             var trimmed = False
             if q.kind == "bary":
                 r = trace_geodesic(
@@ -377,7 +385,7 @@ def test_traces_match_geometry_central() raises:
                 for k in range(len(ex.path)):
                     assert_true(
                         _same_element(r.path_points[k], ex.path[k]),
-                        String(label, "path point ", k),
+                        String(t"{label}path point {k}"),
                     )
                     var pc = _coord_error(r.path_points[k], ex.path[k])
                     worst[fam + " coords"] = max(
@@ -577,7 +585,7 @@ def test_trace_from_a_corner_scales_the_angle() raises:
     var expected = p[corner] + _in_frame(
         frame, Vector2.from_angle(PI / 6) * 0.3
     )
-    assert_true((got - expected).norm() < 1e-14, String(got, " ", expected))
+    assert_true((got - expected).norm() < 1e-14, String(t"{got} {expected}"))
 
 
 def test_trace_wraps_around_a_flat_torus() raises:
@@ -654,7 +662,7 @@ def test_trace_aimed_at_an_edge_ends_on_it() raises:
         var r = trace_geodesic(geom, start, Vector2(d.dot(x), d.dot(y)))
         var end = r.end_point.interpolate(geom.mesh(), pos)
         worst = max(worst, (end - target).norm())
-    assert_true(worst < 1e-15, String("ended off the edge by ", worst))
+    assert_true(worst < 1e-15, String(t"ended off the edge by {worst}"))
 
 
 def test_zero_vector_and_barycentric_form() raises:
@@ -685,7 +693,7 @@ def test_zero_vector_and_barycentric_form() raises:
         ref pos = geom.vertex_positions()
         var pa = a.end_point.interpolate(mesh, pos)
         var pb = b.end_point.interpolate(mesh, pos)
-        assert_true((pa - pb).norm() < 1e-15, String(pa, " ", pb))
+        assert_true((pa - pb).norm() < 1e-15, String(t"{pa} {pb}"))
         assert_equal(a.hit_boundary, b.hit_boundary)
         assert_true(abs(a.length - b.length) < 1e-15)
 
@@ -720,6 +728,34 @@ def test_barycentric_helpers() raises:
     )
     assert_true(is_inside_triangle(Vector3(0.0, 0.5, 0.5)))
     assert_true(not is_inside_triangle(Vector3(-1e-300, 0.5, 0.5)))
+
+
+def test_rejects_starts_off_the_mesh() raises:
+    """A start out of range, or deleted, raises."""
+    var geom = _flat_grid(7)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    for bad in [
+        SurfacePoint(dead),
+        SurfacePoint(Vertex(1_000_000)),
+        SurfacePoint(Edge(1_000_000), 0.5),
+        SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
+    ]:
+        with assert_raises(contains="there is no element"):
+            _ = trace_geodesic(geom, bad, Vector2(0.1, 0.0))
+    with assert_raises(contains="there is no element"):
+        _ = trace_geodesic(
+            geom,
+            Face(1_000_000),
+            Vector3(0.2, 0.3, 0.5),
+            Vector3(0.1, -0.1, 0.0),
+        )
 
 
 def main() raises:

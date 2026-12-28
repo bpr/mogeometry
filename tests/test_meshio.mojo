@@ -23,16 +23,15 @@ from std.testing import (
 )
 
 from mogeometry import (
-    CornerData,
     ManifoldSurfaceMesh,
     MeshFileType,
     Quantity,
     RepeatedEdges,
     SimplePolygonMesh,
-    VertexPositionGeometry,
     Vector2,
     Vector3,
     VertexData,
+    VertexPositionGeometry,
     make_manifold_surface_mesh_and_geometry,
     make_parameterized_manifold_surface_mesh_and_geometry,
     make_parameterized_surface_mesh_and_geometry,
@@ -65,11 +64,11 @@ struct Hash:
         self.h *= 1099511628211
 
     def real(mut self, x: Float64):
-        self.h ^= bitcast[DType.uint64](x)
+        self.h ^= bitcast[.uint64](x)
         self.h *= 1099511628211
 
     def value(self) -> Int:
-        return Int(bitcast[DType.int64](self.h))
+        return Int(bitcast[.int64](self.h))
 
 
 def hash_polygons(polys: List[List[Int]]) -> Int:
@@ -142,7 +141,7 @@ def reference_lines(kind: String) raises -> List[List[String]]:
                     w.append(String(x))
                 out.append(w^)
     if len(out) == 0:
-        raise Error(String("no ", kind, " lines in ", REFERENCE))
+        raise Error(t"no {kind} lines in {REFERENCE}")
     return out^
 
 
@@ -169,16 +168,8 @@ def check_simple(
     for k in range(6):
         if got[k] != atol(w[at + k]):
             raise Error(
-                String(
-                    what,
-                    ": ",
-                    names[k],
-                    " differ from geometry-central's (",
-                    got[k],
-                    " vs ",
-                    w[at + k],
-                    ")",
-                )
+                t"{what}: {names[k]} differ from geometry-central's ({got[k]}"
+                t" vs {w[at + k]})"
             )
 
 
@@ -197,16 +188,15 @@ def test_read_matches_geometry_central() raises:
     where it throws."""
     var checked = 0
     for w in reference_lines("simple"):
-        var path = resolve(w[1])
-        if not path:
+        guard case .some(path) = resolve(w[1]) else:
             note_skipped(w[1])
             continue
         var what = String("simple ", w[1])
         if w[3] == "threw":
             with assert_raises():
-                _ = SimplePolygonMesh(path.value(), file_type(w[2]))
+                _ = SimplePolygonMesh(path, file_type(w[2]))
             continue
-        var m = SimplePolygonMesh(path.value(), file_type(w[2]))
+        var m = SimplePolygonMesh(path, file_type(w[2]))
         check_simple(what, m, w, 3)
         checked += 1
     assert_true(checked >= 17)
@@ -220,21 +210,18 @@ def test_manifold_read_matches_geometry_central() raises:
     var checked = 0
     var threw = 0
     for w in reference_lines("manifold"):
-        var path = resolve(w[1])
-        if not path:
+        guard case .some(path) = resolve(w[1]) else:
             note_skipped(w[1])
             continue
         var what = String("manifold ", w[1])
         if w[3] == "threw":
             with assert_raises():
                 _ = read_parameterized_manifold_surface_mesh(
-                    path.value(), file_type(w[2])
+                    path, file_type(w[2])
                 )
             threw += 1
             continue
-        var r = read_parameterized_manifold_surface_mesh(
-            path.value(), file_type(w[2])
-        )
+        var r = read_parameterized_manifold_surface_mesh(path, file_type(w[2]))
         ref mesh = r.geometry.mesh()
         var positions = List[Vector3]()
         for v in mesh.vertices():
@@ -261,12 +248,10 @@ def test_manifold_read_matches_geometry_central() raises:
         for k in range(5):
             if got[k] != atol(w[3 + k]):
                 raise Error(
-                    String(
-                        what, ": ", names[k], " differ from geometry-central's"
-                    )
+                    t"{what}: {names[k]} differ from geometry-central's"
                 )
         # the plain reader agrees
-        var plain = read_manifold_surface_mesh(path.value(), file_type(w[2]))
+        var plain = read_manifold_surface_mesh(path, file_type(w[2]))
         assert_equal(
             plain.mesh().get_face_vertex_list(), mesh.get_face_vertex_list()
         )
@@ -281,34 +266,34 @@ def test_clean_ups_match_geometry_central() raises:
     results."""
     var checked = 0
     for w in reference_lines("op"):
-        var path = resolve(w[1])
-        if not path:
+        guard case .some(path) = resolve(w[1]) else:
             note_skipped(w[1])
             continue
-        var m = SimplePolygonMesh(path.value())
+        var m = SimplePolygonMesh(path)
         var op = w[2]
         var extra = 0
-        if op == "merge_identical_vertices":
-            m.merge_identical_vertices()
-        elif op == "strip_unused_vertices":
-            var h = Hash()
-            for i in m.strip_unused_vertices():
-                h.word(i)
-            extra = h.value()
-        elif op == "strip_faces_with_duplicate_vertices":
-            m.strip_faces_with_duplicate_vertices()
-        elif op == "strip_invalid_faces":
-            m.strip_invalid_faces()
-        elif op == "strip_duplicate_faces":
-            m.strip_duplicate_faces()
-        elif op == "triangulate":
-            m.triangulate()
-        elif op == "consistently_orient_faces":
-            m.consistently_orient_faces(outward_orient=False)
-        else:
-            raise Error("unknown op " + op)
+        match op:
+            case "merge_identical_vertices":
+                m.merge_identical_vertices()
+            case "strip_unused_vertices":
+                var h = Hash()
+                for i in m.strip_unused_vertices():
+                    h.word(i)
+                extra = h.value()
+            case "strip_faces_with_duplicate_vertices":
+                m.strip_faces_with_duplicate_vertices()
+            case "strip_invalid_faces":
+                m.strip_invalid_faces()
+            case "strip_duplicate_faces":
+                m.strip_duplicate_faces()
+            case "triangulate":
+                m.triangulate()
+            case "consistently_orient_faces":
+                m.consistently_orient_faces(outward_orient=False)
+            case _:
+                raise Error(t"unknown op {op}")
         check_simple(String(op, " on ", w[1]), m, w, 3)
-        assert_equal(extra, atol(w[9]), String(op, " on ", w[1], ": index map"))
+        assert_equal(extra, atol(w[9]), String(t"{op} on {w[1]}: index map"))
         checked += 1
     assert_true(checked >= 14)
 
@@ -349,10 +334,11 @@ def test_every_file_has_faces_and_vertices() raises:
     """SimplePolygonSuite.BasicTest: every test mesh reads with faces and
     vertices."""
     for w in reference_lines("simple"):
-        var path = resolve(w[1])
-        if not path or w[3] == "threw":
+        guard case .some(path) = resolve(w[1]) else:
             continue
-        var m = SimplePolygonMesh(path.value(), file_type(w[2]))
+        if w[3] == "threw":
+            continue
+        var m = SimplePolygonMesh(path, file_type(w[2]))
         assert_true(m.n_faces() > 0)
         assert_true(m.n_vertices() > 0)
 
@@ -381,10 +367,11 @@ def test_obj_round_trip() raises:
     bit (the tricky doubles included: 3e16 + 4, 1e23, -0.0, 1e-308...)."""
     make_tmp()
     for w in reference_lines("simple"):
-        var path = resolve(w[1])
-        if not path or w[3] == "threw":
+        guard case .some(path) = resolve(w[1]) else:
             continue
-        var m = SimplePolygonMesh(path.value(), file_type(w[2]))
+        if w[3] == "threw":
+            continue
+        var m = SimplePolygonMesh(path, file_type(w[2]))
         var out = String(TMP, "/round_trip.obj")
         m.write_mesh(out)
         assert_same(m, SimplePolygonMesh(out), w[1])
@@ -416,7 +403,7 @@ def test_write_float_reads_back() raises:
     for x in xs:
         var s = String()
         write_float(s, x)
-        assert_equal(bitcast[DType.int64](atof(s)), bitcast[DType.int64](x), s)
+        assert_equal(bitcast[.int64](atof(s)), bitcast[.int64](x), s)
 
 
 def test_write_surface_mesh_round_trip() raises:
@@ -688,7 +675,7 @@ def test_reader_leaves_mesh_unchanged_on_error() raises:
     assert_equal(m.n_vertices(), 4)
     assert_equal(m.n_faces(), 4)
     assert_true(
-        m.read_mesh_from_file(String(FILES, "grid.off")) == MeshFileType.OFF
+        m.read_mesh_from_file(String(t"{FILES}grid.off")) == MeshFileType.OFF
     )
     assert_equal(m.n_vertices(), 12)
 
@@ -838,7 +825,7 @@ def test_consistently_orient_faces_makes_a_mesh() raises:
     m.consistently_orient_faces()
     var kept = List[List[Int]]()
     for i in range(6):
-        kept.append(List[Int](copy=m.polygons[i]))
+        kept.append(m.polygons[i].copy())
     var mesh = ManifoldSurfaceMesh(kept)
     assert_equal(mesh.n_faces(), 6)
 

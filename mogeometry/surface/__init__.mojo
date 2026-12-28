@@ -53,18 +53,18 @@ from mogeometry.surface.embedded_geometry_interface import (
     compute_face_normals,
     compute_face_tangent_basis,
     compute_halfedge_cotan_weights_from_positions,
+    compute_simple_polygon_divergence_matrix,
+    compute_simple_polygon_gradient_matrix,
+    compute_simple_polygon_laplacian,
+    compute_simple_polygon_prolongation_matrix,
+    compute_simple_polygon_vertex_connection_laplacian,
+    compute_simple_polygon_vertex_galerkin_mass_matrix,
+    compute_simple_polygon_vertex_lumped_mass_matrix,
     compute_vertex_dual_mean_curvature_normals,
     compute_vertex_normals,
     compute_vertex_tangent_basis,
-    compute_virtual_refinement_area_weights,
     compute_virtual_refinement_area_points,
-    compute_simple_polygon_laplacian,
-    compute_simple_polygon_vertex_galerkin_mass_matrix,
-    compute_simple_polygon_vertex_lumped_mass_matrix,
-    compute_simple_polygon_prolongation_matrix,
-    compute_simple_polygon_gradient_matrix,
-    compute_simple_polygon_divergence_matrix,
-    compute_simple_polygon_vertex_connection_laplacian,
+    compute_virtual_refinement_area_weights,
 )
 from mogeometry.surface.direction_fields import (
     compute_curvature_aligned_face_direction_field,
@@ -111,12 +111,12 @@ from mogeometry.surface.boundary_first_flattening import (
     parameterize_bff_from_scale_factors,
 )
 from mogeometry.surface.exact_geodesics import (
-    GEODESIC_INF,
-    SMALLEST_INTERVAL_RATIO,
     ClosestSource,
     EdgeInterval,
     ExactGeodesicStatistics,
+    GEODESIC_INF,
     GeodesicAlgorithmExact,
+    SMALLEST_INTERVAL_RATIO,
     TraceBackResult,
     exact_geodesic_distance,
 )
@@ -274,8 +274,8 @@ from mogeometry.surface.intrinsic_mollification import (
 )
 from mogeometry.surface.manifold_surface_mesh import (
     DEFAULT_RENUMBERING_HISTORY,
-    ManifoldSurfaceMesh,
     FaceSide,
+    ManifoldSurfaceMesh,
     SeparatedEdge,
 )
 from mogeometry.surface.mutation_manager import (

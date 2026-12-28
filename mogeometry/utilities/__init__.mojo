@@ -28,12 +28,12 @@ from mogeometry.utilities.arithmetic import (
 )
 from mogeometry.utilities.disjoint_sets import DisjointSets, MarkedDisjointSets
 from mogeometry.utilities.element import (
-    INVALID_IND,
-    MESH_CHECKS,
-    MESH_INDEX,
     ElementHandle,
     ElementKind,
     ElementMesh,
+    INVALID_IND,
+    MESH_CHECKS,
+    MESH_INDEX,
     MeshElement,
     MeshTag,
 )

@@ -121,7 +121,7 @@ struct PlyFormat(Equatable, ImplicitlyCopyable, Writable):
     """Names the encoding of a PLY file's data."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime ASCII = PlyFormat(0)
@@ -175,12 +175,13 @@ struct PlyFormat(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The writer.
         """
-        if self._code == 0:
-            writer.write("ascii")
-        elif self._code == 1:
-            writer.write("binary_little_endian")
-        else:
-            writer.write("binary_big_endian")
+        match self._code:
+            case 0:
+                writer.write("ascii")
+            case 1:
+                writer.write("binary_little_endian")
+            case _:
+                writer.write("binary_big_endian")
 
 
 struct PlyProperty(Copyable, Movable):
@@ -327,10 +328,10 @@ struct PlyElement(Copyable, Movable):
         """
         for i in range(len(self.properties)):
             if self.properties[i].name == name:
-                return self.properties.unsafe_ptr()[unsafe_offset=i]
-        raise Error(
-            String("PLY: element ", self.name, " has no property ", name)
-        )
+                # SAFETY: `i` is below the number of properties; the reference
+                # has the list's origin, so it cannot outlive it.
+                return self.properties.unsafe_ptr().unsafe_offset(i)[]
+        raise Error(t"PLY: element {self.name} has no property {name}")
 
     def add_property[
         dtype: DType
@@ -355,16 +356,8 @@ struct PlyElement(Copyable, Movable):
         comptime code = _write_type[dtype]()
         if len(values) != self.count:
             raise Error(
-                String(
-                    "PLY: property ",
-                    name,
-                    " has ",
-                    len(values),
-                    " values for ",
-                    self.count,
-                    " elements of ",
-                    self.name,
-                )
+                t"PLY: property {name} has {len(values)} values for"
+                t" {self.count} elements of {self.name}"
             )
         var prop = PlyProperty(name, code, False)
         prop.values.reserve(len(values))
@@ -391,16 +384,8 @@ struct PlyElement(Copyable, Movable):
         comptime code = _write_type[dtype]()
         if len(values) != self.count:
             raise Error(
-                String(
-                    "PLY: list property ",
-                    name,
-                    " has ",
-                    len(values),
-                    " lists for ",
-                    self.count,
-                    " elements of ",
-                    self.name,
-                )
+                t"PLY: list property {name} has {len(values)} lists for"
+                t" {self.count} elements of {self.name}"
             )
         var prop = PlyProperty(name, code, True)
         for ref l in values:
@@ -435,7 +420,7 @@ struct PlyElement(Copyable, Movable):
         """
         ref prop = self.property(name)
         if prop.is_list:
-            raise Error(String("PLY: property ", name, " is a list property"))
+            raise Error(t"PLY: property {name} is a list property")
         _require_type[dtype](prop, False)
         var out = List[Scalar[dtype]](capacity=len(prop.values))
         for v in prop.values:
@@ -638,8 +623,10 @@ struct PlyData(Copyable, Movable):
         """
         for i in range(len(self.elements)):
             if self.elements[i].name == name:
-                return self.elements.unsafe_ptr()[unsafe_offset=i]
-        raise Error(String("PLY: no element ", name))
+                # SAFETY: `i` is below the number of elements; the reference has
+                # the list's origin, so it cannot outlive it.
+                return self.elements.unsafe_ptr().unsafe_offset(i)[]
+        raise Error(t"PLY: no element {name}")
 
     def add_element(mut self, name: String, count: Int) raises:
         """Adds an element with no properties, after the others.
@@ -653,7 +640,7 @@ struct PlyData(Copyable, Movable):
                 count is negative.
         """
         if self.has_element(name):
-            raise Error(String("PLY: element ", name, " already exists"))
+            raise Error(t"PLY: element {name} already exists")
         if count < 0:
             raise Error("PLY: negative element count")
         self.elements.append(PlyElement(name, count))
@@ -675,9 +662,9 @@ struct PlyData(Copyable, Movable):
                 floating-point type.
         """
         ref e = self.element(element)
-        var x = e.get_property[DType.float64]("x")
-        var y = e.get_property[DType.float64]("y")
-        var z = e.get_property[DType.float64]("z")
+        var x = e.get_property[.float64]("x")
+        var y = e.get_property[.float64]("y")
+        var z = e.get_property[.float64]("z")
         var out = List[Vector3](capacity=e.count)
         for i in range(e.count):
             out.append(Vector3(x[i], y[i], z[i]))
@@ -700,7 +687,7 @@ struct PlyData(Copyable, Movable):
             var v = List[Float64](capacity=len(positions))
             for ref p in positions:
                 v.append(p[c])
-            self.element("vertex").add_property[DType.float64](names[c], v)
+            self.element("vertex").add_property[.float64](names[c], v)
 
     def get_face_indices(self) raises -> List[List[Int]]:
         """Returns the `face` element's vertex lists, from its
@@ -718,9 +705,7 @@ struct PlyData(Copyable, Movable):
             for name in ["vertex_indices", "vertex_index"]:
                 if f.has_property(name) and f.property(name).is_list:
                     try:
-                        var lists = f.get_list_property_any_sign[DType.int](
-                            name
-                        )
+                        var lists = f.get_list_property_any_sign[.int](name)
                         var out = List[List[Int]](capacity=len(lists))
                         for ref l in lists:
                             var face = List[Int](capacity=len(l))
@@ -747,9 +732,7 @@ struct PlyData(Copyable, Movable):
         """
         if not self.has_element("face"):
             self.add_element("face", len(faces))
-        self.element("face").add_list_property[DType.int](
-            "vertex_indices", faces
-        )
+        self.element("face").add_list_property[.int]("vertex_indices", faces)
 
     def to_bytes(self, format: PlyFormat) raises -> List[Byte]:
         """Returns the contents of a PLY file holding the data.
@@ -783,16 +766,8 @@ struct PlyData(Copyable, Movable):
             for ref p in e.properties:
                 if p.size() != e.count:
                     raise Error(
-                        String(
-                            "PLY: property ",
-                            p.name,
-                            " has values for ",
-                            p.size(),
-                            " elements of ",
-                            e.name,
-                            ", which has ",
-                            e.count,
-                        )
+                        t"PLY: property {p.name} has values for {p.size()}"
+                        t" elements of {e.name}, which has {e.count}"
                     )
                 if p.is_list:
                     var t = _UINT8
@@ -895,19 +870,21 @@ def _write_type[dtype: DType]() -> Int:
     elif dtype == DType.float64:
         return _FLOAT64
     elif dtype.is_signed():
-        comptime if size_of[dtype]() == 1:
-            return _INT8
-        elif size_of[dtype]() == 2:
-            return _INT16
-        else:
-            return _INT32
+        comptime match size_of[dtype]():
+            case 1:
+                return _INT8
+            case 2:
+                return _INT16
+            case _:
+                return _INT32
     else:
-        comptime if size_of[dtype]() == 1:
-            return _UINT8
-        elif size_of[dtype]() == 2:
-            return _UINT16
-        else:
-            return _UINT32
+        comptime match size_of[dtype]():
+            case 1:
+                return _UINT8
+            case 2:
+                return _UINT16
+            case _:
+                return _UINT32
 
 
 def _stored[dtype: DType](v: Scalar[dtype], name: String) raises -> Float64:
@@ -921,24 +898,14 @@ def _stored[dtype: DType](v: Scalar[dtype], name: String) raises -> Float64:
             comptime if dtype.is_signed():
                 if i < -(1 << 31) or i >= (1 << 31):
                     raise Error(
-                        String(
-                            "PLY: value ",
-                            i,
-                            " of property ",
-                            name,
-                            " does not fit in a 32-bit int",
-                        )
+                        t"PLY: value {i} of property {name} does not fit in a"
+                        t" 32-bit int"
                     )
             else:
                 if v > Scalar[dtype](0xFFFFFFFF):
                     raise Error(
-                        String(
-                            "PLY: value ",
-                            v,
-                            " of property ",
-                            name,
-                            " does not fit in a 32-bit uint",
-                        )
+                        t"PLY: value {v} of property {name} does not fit in a"
+                        t" 32-bit uint"
                     )
             return Float64(i)
         else:
@@ -974,24 +941,15 @@ def _require_type[dtype: DType](prop: PlyProperty, any_sign: Bool) raises:
         ok = False
     if not ok:
         raise Error(
-            String(
-                "PLY: property ",
-                prop.name,
-                " has type ",
-                prop.type_name(),
-                ", which ",
-                dtype,
-                " does not hold",
-            )
+            t"PLY: property {prop.name} has type {prop.type_name()}, which"
+            t" {dtype} does not hold"
         )
 
 
 def _require_list(prop: PlyProperty) raises:
     """Raises unless the property is a list property."""
     if not prop.is_list:
-        raise Error(
-            String("PLY: property ", prop.name, " is not a list property")
-        )
+        raise Error(t"PLY: property {prop.name} is not a list property")
 
 
 def _lists[dtype: DType](prop: PlyProperty) -> List[List[Scalar[dtype]]]:
@@ -1017,21 +975,24 @@ def _value(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
     if ascii:
         var lo = 0
         var hi = (1 << 32) - 1
-        if t == _INT8:
-            lo = -128
-            hi = 127
-        elif t == _UINT8:
-            hi = 255
-        elif t == _INT16:
-            lo = -32768
-            hi = 32767
-        elif t == _UINT16:
-            hi = 65535
-        elif t == _INT32:
-            lo = -(1 << 31)
-            hi = (1 << 31) - 1
+        match t:
+            case == _INT8:
+                lo = -128
+                hi = 127
+            case == _UINT8:
+                hi = 255
+            case == _INT16:
+                lo = -32768
+                hi = 32767
+            case == _UINT16:
+                hi = 65535
+            case == _INT32:
+                lo = -(1 << 31)
+                hi = (1 << 31) - 1
+            case _:
+                pass
         if v < lo or v > hi:
-            raise r.err(String("value ", v, " does not fit a ", _type_name(t)))
+            raise r.err(String(t"value {v} does not fit a {_type_name(t)}"))
     return Float64(v)
 
 
@@ -1058,13 +1019,14 @@ def _write_binary(mut out: List[Byte], v: Float64, t: Int, big: Bool):
     """Appends a value as type `t`'s bytes, in either byte order."""
     var bits: UInt64
     var size = _type_size(t)
-    if t == _FLOAT64:
-        bits = bitcast[DType.uint64](v)
-    elif t == _FLOAT32:
-        bits = UInt64(bitcast[DType.uint32](Float32(v)))
-    else:
-        # two's complement of the integer, truncated to the type's size
-        bits = UInt64(Int64(Int(v)))
+    match t:
+        case == _FLOAT64:
+            bits = bitcast[.uint64](v)
+        case == _FLOAT32:
+            bits = UInt64(bitcast[.uint32](Float32(v)))
+        case _:
+            # two's complement of the integer, truncated to the type's size
+            bits = UInt64(Int64(Int(v)))
     for k in range(size):
         var shift = 8 * (size - 1 - k) if big else 8 * k
         out.append(Byte((bits >> UInt64(shift)) & 0xFF))
@@ -1209,45 +1171,50 @@ struct _Header(Movable):
             if (
                 key == "format" or key == "element" or key == "property"
             ) and len(words) < need:
-                raise r.err(String("malformed header line [", line, "]"))
-            if key == "format":
-                format = String(words[1])
-            elif key == "element":
-                var count: Int
-                try:
-                    count = atol(words[2])
-                except:
-                    raise r.err(String("malformed header line [", line, "]"))
-                if count < 0:
-                    raise r.err("negative element count")
-                self.elements.append(_Element(String(words[1]), count))
-            elif key == "property":
-                if len(self.elements) == 0:
-                    raise r.err("property before any element")
-                ref props = self.elements[len(self.elements) - 1].properties
-                if words[1] == "list":
-                    props.append(
-                        _Property(
-                            String(words[4]),
-                            _type_code(r, String(words[3])),
-                            True,
-                            _type_code(r, String(words[2])),
+                raise r.err(String(t"malformed header line [{line}]"))
+            match key:
+                case "format":
+                    format = String(words[1])
+                case "element":
+                    var count: Int
+                    try:
+                        count = atol(words[2])
+                    except:
+                        raise r.err(String(t"malformed header line [{line}]"))
+                    if count < 0:
+                        raise r.err("negative element count")
+                    self.elements.append(_Element(String(words[1]), count))
+                case "property":
+                    if len(self.elements) == 0:
+                        raise r.err("property before any element")
+                    ref props = self.elements[len(self.elements) - 1].properties
+                    if words[1] == "list":
+                        props.append(
+                            _Property(
+                                String(words[4]),
+                                _type_code(r, String(words[3])),
+                                True,
+                                _type_code(r, String(words[2])),
+                            )
                         )
-                    )
-                else:
-                    props.append(
-                        _Property(
-                            String(words[2]), _type_code(r, String(words[1]))
+                    else:
+                        props.append(
+                            _Property(
+                                String(words[2]),
+                                _type_code(r, String(words[1])),
+                            )
                         )
-                    )
-        if format == "ascii":
-            self.format = _ASCII
-        elif format == "binary_little_endian":
-            self.format = _LITTLE_ENDIAN
-        elif format == "binary_big_endian":
-            self.format = _BIG_ENDIAN
-        else:
-            raise r.err(String("unsupported format [", format, "]"))
+                case _:
+                    pass
+        match format:
+            case "ascii":
+                self.format = _ASCII
+            case "binary_little_endian":
+                self.format = _LITTLE_ENDIAN
+            case "binary_big_endian":
+                self.format = _BIG_ENDIAN
+            case _:
+                raise r.err(String(t"unsupported format [{format}]"))
 
 
 def _type_code(r: ByteReader, t: String) raises -> Int:
@@ -1268,7 +1235,7 @@ def _type_code(r: ByteReader, t: String) raises -> Int:
         return _FLOAT32
     if t == "double" or t == "float64":
         return _FLOAT64
-    raise r.err(String("unknown property type [", t, "]"))
+    raise r.err(String(t"unknown property type [{t}]"))
 
 
 def _type_size(t: Int) -> Int:
@@ -1295,9 +1262,9 @@ def _real(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
             return Float64(Float32(x))
         return x
     if t == _FLOAT64:
-        return r.binary[DType.float64]()
+        return r.binary[.float64]()
     if t == _FLOAT32:
-        return Float64(r.binary[DType.float32]())
+        return Float64(r.binary[.float32]())
     return Float64(_int(r, ascii, t))
 
 
@@ -1306,17 +1273,17 @@ def _int(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
     if ascii:
         return r.int_()
     if t == _UINT8:
-        return Int(r.binary[DType.uint8]())
+        return Int(r.binary[.uint8]())
     if t == _INT32:
-        return Int(r.binary[DType.int32]())
+        return Int(r.binary[.int32]())
     if t == _UINT32:
-        return Int(r.binary[DType.uint32]())
+        return Int(r.binary[.uint32]())
     if t == _INT8:
-        return Int(r.binary[DType.int8]())
+        return Int(r.binary[.int8]())
     if t == _INT16:
-        return Int(r.binary[DType.int16]())
+        return Int(r.binary[.int16]())
     if t == _UINT16:
-        return Int(r.binary[DType.uint16]())
+        return Int(r.binary[.uint16]())
     raise r.err("expected an integer property type")
 
 
@@ -1329,11 +1296,11 @@ def _count(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
         return r.int_()
     var size = _type_size(t)
     if size == 1:
-        return Int(r.binary[DType.uint8]())
+        return Int(r.binary[.uint8]())
     if size == 2:
-        return Int(r.binary[DType.uint16]())
+        return Int(r.binary[.uint16]())
     if size == 4 and t != _FLOAT32:
-        return Int(r.binary[DType.uint32]())
+        return Int(r.binary[.uint32]())
     raise r.err("a list count must have an integer type")
 
 

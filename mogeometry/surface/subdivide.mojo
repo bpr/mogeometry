@@ -270,8 +270,8 @@ def _quad_subdivide(
             if mesh.vertex(h).index() < n_original:
                 if mesh.remove_edge(mesh.edge(h)) == Face():
                     raise Error(
-                        "subdivide: cannot merge the faces beside edge ",
-                        mesh.edge(h).index(),
+                        t"subdivide: cannot merge the faces beside edge"
+                        t" {mesh.edge(h).index()}"
                     )
 
     var positions = VertexData[Vector3](mesh, Vector3.zero())
@@ -341,7 +341,7 @@ def loop_subdivide[
         var front = mm.split_edge(geom, e, points.edge_points[e])
         if front == Halfedge():
             raise Error(
-                "loop_subdivide: the manager may not split edge ", e.index()
+                t"loop_subdivide: the manager may not split edge {e.index()}"
             )
         ref split = geom.mesh()
         var center = split.vertex(front)
@@ -352,7 +352,7 @@ def loop_subdivide[
 
     for e in to_flip:
         if not mm.flip_edge(geom, e):
-            raise Error("loop_subdivide: cannot flip edge ", e.index())
+            raise Error(t"loop_subdivide: cannot flip edge {e.index()}")
 
     ref positions = geom.vertex_positions_mut()
     for i in range(len(points.vertices)):

@@ -151,16 +151,8 @@ struct TuftedCover(Movable):
         var shape = matrix.shape()
         if shape[0] != n or shape[1] != n:
             raise Error(
-                String(
-                    "TuftedCover.fold: expected a ",
-                    n,
-                    " x ",
-                    n,
-                    " matrix, found ",
-                    shape[0],
-                    " x ",
-                    shape[1],
-                )
+                t"TuftedCover.fold: expected a {n} x {n} matrix, found"
+                t" {shape[0]} x {shape[1]}"
             )
         # Summed bit for bit as `CSRMatrix.from_coo` sums the triplets of
         # `matrix.to_coo()` with their indices replaced by the parents:
@@ -173,31 +165,40 @@ struct TuftedCover(Movable):
         var md = matrix.data.unsafe_ptr()
         var row_start = List[Int](length=n_in + 1, fill=0)
         var rp = row_start.unsafe_ptr()
+        # SAFETY: The lists outlive their pointers and are not resized.
+        # `matrix` has `n` rows and columns, as many as there are parents, so
+        # in a well-formed `CSRMatrix` (nothing here checks its arrays)
+        # `indptr` has `n + 1` entries and column indices are below `n`. Each
+        # parent is checked to be in `[0, n_in)` before it indexes `row_start`,
+        # of `n_in + 1` entries.
         for i in range(n):
-            var p = parents[unsafe_offset=i]
+            var p = parents.unsafe_offset(i)[]
             if p < 0 or p >= n_in:
                 raise Error("TuftedCover.fold: a vertex parent is out of range")
-            rp[unsafe_offset=p + 1] += (
-                mp[unsafe_offset=i + 1] - mp[unsafe_offset=i]
+            rp.unsafe_offset(p + 1)[] += (
+                mp.unsafe_offset(i + 1)[] - mp.unsafe_offset(i)[]
             )
         for p in range(n_in):
-            rp[unsafe_offset=p + 1] += rp[unsafe_offset=p]
-        var fill = List[Int](copy=row_start)
+            rp.unsafe_offset(p + 1)[] += rp.unsafe_offset(p)[]
+        var fill = row_start.copy()
         var cols = List[Int](length=row_start[n_in], fill=0)
         var vals = List[Float64](length=row_start[n_in], fill=0.0)
         var fp = fill.unsafe_ptr()
         var cp = cols.unsafe_ptr()
         var vp = vals.unsafe_ptr()
+        # SAFETY: The parents were checked above, where the entries of each
+        # soup row were counted, so `at` stays below `row_start[p + 1]`; `fill`
+        # has `n_in + 1` entries.
         for i in range(n):
-            var p = parents[unsafe_offset=i]
-            var at = fp[unsafe_offset=p]
-            for k in range(mp[unsafe_offset=i], mp[unsafe_offset=i + 1]):
-                cp[unsafe_offset=at] = parents[
-                    unsafe_offset=mi[unsafe_offset=k]
-                ]
-                vp[unsafe_offset=at] = md[unsafe_offset=k]
+            var p = parents.unsafe_offset(i)[]
+            var at = fp.unsafe_offset(p)[]
+            for k in range(mp.unsafe_offset(i)[], mp.unsafe_offset(i + 1)[]):
+                cp.unsafe_offset(at)[] = parents.unsafe_offset(
+                    mi.unsafe_offset(k)[]
+                )[]
+                vp.unsafe_offset(at)[] = md.unsafe_offset(k)[]
                 at += 1
-            fp[unsafe_offset=p] = at
+            fp.unsafe_offset(p)[] = at
         return _csr_from_row_runs(n_in, n_in, row_start, cols, vals)
 
     def laplacian(mut self) raises -> CSRMatrix:
@@ -332,13 +333,8 @@ def build_intrinsic_tufted_cover(
         ref t = triangles[f]
         if len(t) != 3:
             raise Error(
-                String(
-                    "build_intrinsic_tufted_cover: face ",
-                    f,
-                    " has ",
-                    len(t),
-                    " vertices; expected a triangle",
-                )
+                t"build_intrinsic_tufted_cover: face {f} has {len(t)} vertices;"
+                t" expected a triangle"
             )
         corners.append(t[0])
         corners.append(t[1])
@@ -388,6 +384,9 @@ def _group_by_key(keys: List[Int], n_keys: Int) -> _Groups:
     placing its own indices."""
     var n = len(keys)
     var chunks = max(1, num_chunks(n, _PARALLEL_SIDES))
+    # SAFETY: If `n > 0`, `count()` writes every count before the other loops
+    # read them, and `place()` every entry of `order`; `totals()` writes
+    # `start[:n_keys]`, and the line after it runs the last entry.
     var counts = List[Int](unsafe_uninit_length=chunks * n_keys)
     var start = List[Int](unsafe_uninit_length=n_keys + 1)
     var order = List[Int](unsafe_uninit_length=n)
@@ -396,35 +395,41 @@ def _group_by_key(keys: List[Int], n_keys: Int) -> _Groups:
     var sp = mut_ptr(start)
     var op = mut_ptr(order)
 
+    # SAFETY: The keys are in `[0, n_keys)` (the callers see to it), and the
+    # lists outlive the loops. In `count()` and `place()`, which split `n`
+    # alike, each chunk has its own row of `counts`; in `totals()` and
+    # `offsets()`, each has its own keys. `offsets()` gives every chunk and key
+    # a range of `order` of the size `count()` found, so `place()` writes each
+    # entry once.
     def count(chunk: Int, lo: Int, hi: Int) {kp, cp, n_keys}:
         var row = chunk * n_keys
         for k in range(n_keys):
-            cp[unsafe_offset=row + k] = 0
+            cp.unsafe_offset(row + k)[] = 0
         for i in range(lo, hi):
-            cp[unsafe_offset=row + kp[unsafe_offset=i]] += 1
+            cp.unsafe_offset(row + kp.unsafe_offset(i)[])[] += 1
 
     def totals(chunk: Int, lo: Int, hi: Int) {cp, sp, chunks, n_keys, n}:
         for k in range(lo, hi):
             var total = 0
             if n > 0:
                 for c in range(chunks):
-                    total += cp[unsafe_offset=c * n_keys + k]
-            sp[unsafe_offset=k] = total
+                    total += cp.unsafe_offset(c * n_keys + k)[]
+            sp.unsafe_offset(k)[] = total
 
     def offsets(chunk: Int, lo: Int, hi: Int) {cp, sp, chunks, n_keys}:
         for k in range(lo, hi):
-            var at = sp[unsafe_offset=k]
+            var at = sp.unsafe_offset(k)[]
             for c in range(chunks):
-                var here = cp[unsafe_offset=c * n_keys + k]
-                cp[unsafe_offset=c * n_keys + k] = at
+                var here = cp.unsafe_offset(c * n_keys + k)[]
+                cp.unsafe_offset(c * n_keys + k)[] = at
                 at += here
 
     def place(chunk: Int, lo: Int, hi: Int) {kp, cp, op, n_keys}:
         var row = chunk * n_keys
         for i in range(lo, hi):
-            var at = row + kp[unsafe_offset=i]
-            op[unsafe_offset=cp[unsafe_offset=at]] = i
-            cp[unsafe_offset=at] += 1
+            var at = row + kp.unsafe_offset(i)[]
+            op.unsafe_offset(cp.unsafe_offset(at)[])[] = i
+            cp.unsafe_offset(at)[] += 1
 
     parallel_ranges(n, _PARALLEL_SIDES, count)
     parallel_ranges(n_keys, _PARALLEL_SIDES, totals)
@@ -443,37 +448,26 @@ def _check_soup_serial(corners: List[Int], positions: List[Vector3]) raises:
     serially for the message)."""
     var n_sides = len(corners)
     var n_faces = n_sides // 3
-    var n_vertices = 0
+    var largest = -1
     for s in range(n_sides):
         if corners[s] < 0:
             raise Error(
-                String(
-                    "build_intrinsic_tufted_cover: negative vertex index ",
-                    corners[s],
-                )
+                t"build_intrinsic_tufted_cover: negative vertex index"
+                t" {corners[s]}"
             )
-        n_vertices = max(n_vertices, corners[s] + 1)
+        largest = max(largest, corners[s])
     for f in range(n_faces):
         var a = corners[3 * f]
         var b = corners[3 * f + 1]
         var c = corners[3 * f + 2]
         if a == b or b == c or c == a:
             raise Error(
-                String(
-                    "build_intrinsic_tufted_cover: face ",
-                    f,
-                    " repeats a vertex",
-                )
+                t"build_intrinsic_tufted_cover: face {f} repeats a vertex"
             )
-    if len(positions) < n_vertices:
+    if largest >= len(positions):
         raise Error(
-            String(
-                "build_intrinsic_tufted_cover: ",
-                len(positions),
-                " positions for ",
-                n_vertices,
-                " vertices",
-            )
+            t"build_intrinsic_tufted_cover: {len(positions)} positions for"
+            t" vertex indices up to {largest}"
         )
 
 
@@ -506,11 +500,8 @@ def build_intrinsic_tufted_cover_flat(
     """
     if len(corners) % 3 != 0:
         raise Error(
-            String(
-                "build_intrinsic_tufted_cover: ",
-                len(corners),
-                " corners is not a whole number of triangles",
-            )
+            t"build_intrinsic_tufted_cover: {len(corners)} corners is not a"
+            t" whole number of triangles"
         )
     var n_sides = len(corners)
     var n_faces = n_sides // 3
@@ -527,15 +518,17 @@ def build_intrinsic_tufted_cover_flat(
     var cmp = mut_ptr(chunk_max)
 
     def check(chunk: Int, lo: Int, hi: Int) {cp, cmp}:
+        # SAFETY: `corners` has `3 n_faces` entries and outlives the loop, as
+        # does `chunk_max`, of which each chunk writes its own entry.
         var largest = 0
         for f in range(lo, hi):
-            var a = cp[unsafe_offset=3 * f]
-            var b = cp[unsafe_offset=3 * f + 1]
-            var c = cp[unsafe_offset=3 * f + 2]
+            var a = cp.unsafe_offset(3 * f)[]
+            var b = cp.unsafe_offset(3 * f + 1)[]
+            var c = cp.unsafe_offset(3 * f + 2)[]
             if a < 0 or b < 0 or c < 0 or a == b or b == c or c == a:
                 return  # the chunk's entry stays -1
             largest = max(largest, max(a, max(b, c)))
-        cmp[unsafe_offset=chunk] = largest
+        cmp.unsafe_offset(chunk)[] = largest
 
     parallel_ranges(n_faces, _PARALLEL_SIDES, check)
     var n_vertices = 0
@@ -543,24 +536,29 @@ def build_intrinsic_tufted_cover_flat(
         if chunk_max[c] < 0 and n_faces > 0:
             _check_soup_serial(corners, positions)
             raise Error("build_intrinsic_tufted_cover: invalid triangles")
+        # not `chunk_max[c] + 1`, which overflows for the largest index
+        if chunk_max[c] >= len(positions):
+            _check_soup_serial(corners, positions)
         n_vertices = max(n_vertices, chunk_max[c] + 1)
-    if len(positions) < n_vertices:
-        _check_soup_serial(corners, positions)
 
     # == The soup's edges: the sides grouped by their lower end, then by
     # their upper end (stably, so each edge's sides are in increasing
     # order), numbered as their first side comes
+    # SAFETY: `ends()` writes every entry of both lists before they are read.
     var lo_end = List[Int](unsafe_uninit_length=n_sides)
     var hi_end = List[Int](unsafe_uninit_length=n_sides)
     var lop = mut_ptr(lo_end)
     var hip = mut_ptr(hi_end)
 
     def ends(chunk: Int, lo: Int, hi: Int) {cp, lop, hip}:
+        # SAFETY: `_next_side(s)` is in the triangle of `s`, so below
+        # `n_sides`; each chunk writes the entries of its own sides, and the
+        # lists outlive the loop.
         for s in range(lo, hi):
-            var a = cp[unsafe_offset=s]
-            var b = cp[unsafe_offset=_next_side(s)]
-            lop[unsafe_offset=s] = min(a, b)
-            hip[unsafe_offset=s] = max(a, b)
+            var a = cp.unsafe_offset(s)[]
+            var b = cp.unsafe_offset(_next_side(s))[]
+            lop.unsafe_offset(s)[] = min(a, b)
+            hip.unsafe_offset(s)[] = max(a, b)
 
     parallel_ranges(n_sides, _PARALLEL_SIDES, ends)
     var by_lo = _group_by_key(lo_end, n_vertices)
@@ -568,6 +566,9 @@ def build_intrinsic_tufted_cover_flat(
     # the upper ends first come; first_of: each side's edge's first side;
     # at an edge's first side, where its sides start in by_ends and how
     # many there are
+    # SAFETY: `group_by_upper()` writes `by_ends` and `first_of` at every side,
+    # and `run_start` and `run_length` at each edge's first side, the only ones
+    # read.
     var by_ends = List[Int](unsafe_uninit_length=n_sides)
     var first_of = List[Int](unsafe_uninit_length=n_sides)
     var run_start = List[Int](unsafe_uninit_length=n_sides)
@@ -583,19 +584,24 @@ def build_intrinsic_tufted_cover_flat(
     def group_by_upper(
         chunk: Int, lo: Int, hi: Int
     ) {blo, bst, hii, bep, fop, rsp, rlp, n_vertices}:
+        # SAFETY: The lists outlive the loop (they are kept until after it).
+        # `by_lo.start` has `n_vertices + 1` entries, and `by_lo.order` holds
+        # each side once, under its lower end. So a chunk writes `by_ends` only
+        # between its own vertices' starts, and the other lists only at the
+        # sides of its own vertices.
         var group_of_upper = chunk_scratch(n_vertices, -1)
         var group_first = List[Int]()
         var group_at = List[Int]()
         var group_of = List[Int]()
         for v in range(lo, hi):
-            var b0 = bst[unsafe_offset=v]
-            var b1 = bst[unsafe_offset=v + 1]
+            var b0 = bst.unsafe_offset(v)[]
+            var b1 = bst.unsafe_offset(v + 1)[]
             group_first.clear()
             group_at.clear()
             group_of.clear()
             for i in range(b0, b1):
-                var s = blo[unsafe_offset=i]
-                var u = hii[unsafe_offset=s]
+                var s = blo.unsafe_offset(i)[]
+                var u = hii.unsafe_offset(s)[]
                 var g = group_of_upper[u]
                 if g < 0:
                     g = len(group_first)
@@ -607,17 +613,17 @@ def build_intrinsic_tufted_cover_flat(
             var at = b0
             for g in range(len(group_first)):
                 var here = group_at[g]
-                rsp[unsafe_offset=group_first[g]] = at
-                rlp[unsafe_offset=group_first[g]] = here
+                rsp.unsafe_offset(group_first[g])[] = at
+                rlp.unsafe_offset(group_first[g])[] = here
                 group_at[g] = at
                 at += here
             for i in range(b0, b1):
-                var s = blo[unsafe_offset=i]
+                var s = blo.unsafe_offset(i)[]
                 var g = group_of[i - b0]
-                bep[unsafe_offset=group_at[g]] = s
+                bep.unsafe_offset(group_at[g])[] = s
                 group_at[g] += 1
-                fop[unsafe_offset=s] = group_first[g]
-                group_of_upper[hii[unsafe_offset=s]] = -1
+                fop.unsafe_offset(s)[] = group_first[g]
+                group_of_upper[hii.unsafe_offset(s)[]] = -1
 
     parallel_ranges(n_vertices, _PARALLEL_VERTICES, group_by_upper)
     _ = by_lo^
@@ -630,14 +636,18 @@ def build_intrinsic_tufted_cover_flat(
     var foi = imm_ptr(first_of)
 
     def count_edges(chunk: Int, lo: Int, hi: Int) {foi, fsp}:
+        # SAFETY: `foi` has an entry per side, and each chunk writes its own
+        # entry of `firsts`; both lists outlive the loop.
         var count = 0
         for s in range(lo, hi):
-            if foi[unsafe_offset=s] == s:
+            if foi.unsafe_offset(s)[] == s:
                 count += 1
-        fsp[unsafe_offset=chunk] = count
+        fsp.unsafe_offset(chunk)[] = count
 
     parallel_ranges(n_sides, _PARALLEL_SIDES, count_edges)
     var n_edges = exclusive_scan(firsts)
+    # SAFETY: `number_edges()` writes `edge_of_first` at each edge's first
+    # side, the only ones read, and `edge_start` and `edge_end` at every edge.
     var edge_of_first = List[Int](unsafe_uninit_length=n_sides)
     var edge_start = List[Int](unsafe_uninit_length=n_edges)
     var edge_end = List[Int](unsafe_uninit_length=n_edges)
@@ -651,23 +661,32 @@ def build_intrinsic_tufted_cover_flat(
     def number_edges(
         chunk: Int, lo: Int, hi: Int
     ) {foi, fsi, rsi, rli, eofp, esp, eep}:
-        var e = fsi[unsafe_offset=chunk]
+        # SAFETY: The lists outlive the loop. The scan gave each chunk the
+        # number of first sides before it, so the chunks number the edges
+        # `0 .. n_edges - 1` between them, each once.
+        var e = fsi.unsafe_offset(chunk)[]
         for s in range(lo, hi):
-            if foi[unsafe_offset=s] == s:
-                eofp[unsafe_offset=s] = e
-                var at = rsi[unsafe_offset=s]
-                esp[unsafe_offset=e] = at
-                eep[unsafe_offset=e] = at + rli[unsafe_offset=s]
+            if foi.unsafe_offset(s)[] == s:
+                eofp.unsafe_offset(s)[] = e
+                var at = rsi.unsafe_offset(s)[]
+                esp.unsafe_offset(e)[] = at
+                eep.unsafe_offset(e)[] = at + rli.unsafe_offset(s)[]
                 e += 1
 
     parallel_ranges(n_sides, _PARALLEL_SIDES, number_edges)
+    # SAFETY: `edges_of_sides()` writes every entry before it is read.
     var side_edge = List[Int](unsafe_uninit_length=n_sides)
     var sep = mut_ptr(side_edge)
     var eofi = imm_ptr(edge_of_first)
 
     def edges_of_sides(chunk: Int, lo: Int, hi: Int) {foi, eofi, sep}:
         for s in range(lo, hi):
-            sep[unsafe_offset=s] = eofi[unsafe_offset=foi[unsafe_offset=s]]
+            # SAFETY: `first_of` holds sides, each an edge's first, where
+            # `edge_of_first` was written; each chunk writes its own sides'
+            # entries, and the lists outlive the loop.
+            sep.unsafe_offset(s)[] = eofi.unsafe_offset(
+                foi.unsafe_offset(s)[]
+            )[]
 
     parallel_ranges(n_sides, _PARALLEL_SIDES, edges_of_sides)
     _ = first_of^
@@ -677,17 +696,22 @@ def build_intrinsic_tufted_cover_flat(
     _ = firsts^
 
     # == Lengths, from the first side's direction, then mollified
+    # SAFETY: `soup_lengths()` writes every length before it is read.
     var lengths = List[Float64](unsafe_uninit_length=n_edges)
     var lp = mut_ptr(lengths)
     var bei = imm_ptr(by_ends)
     var esi = imm_ptr(edge_start)
 
     def soup_lengths(chunk: Int, lo: Int, hi: Int) {cp, pp, bei, esi, lp}:
+        # SAFETY: `edge_start` holds positions in `by_ends`, which holds sides;
+        # the corners are vertices below `n_vertices`, and `positions` was
+        # checked to have as many. Each chunk writes its own edges' lengths,
+        # and the lists outlive the loop.
         for e in range(lo, hi):
-            var s0 = bei[unsafe_offset=esi[unsafe_offset=e]]
-            lp[unsafe_offset=e] = (
-                pp[unsafe_offset=cp[unsafe_offset=_next_side(s0)]]
-                - pp[unsafe_offset=cp[unsafe_offset=s0]]
+            var s0 = bei.unsafe_offset(esi.unsafe_offset(e)[])[]
+            lp.unsafe_offset(e)[] = (
+                pp.unsafe_offset(cp.unsafe_offset(_next_side(s0))[])[]
+                - pp.unsafe_offset(cp.unsafe_offset(s0)[])[]
             ).norm()
 
     parallel_ranges(n_edges, _PARALLEL_SIDES, soup_lengths)
@@ -702,18 +726,21 @@ def build_intrinsic_tufted_cover_flat(
         var li = imm_ptr(lengths)
 
         def violations(chunk: Int, lo: Int, hi: Int) {sei, li, cep, delta}:
+            # SAFETY: `side_edge` has an entry below `n_edges` for each of the
+            # `3 n_faces` sides, and each chunk writes its own entry of
+            # `chunk_eps`; the lists outlive the loop.
             var eps = 0.0
             for f in range(lo, hi):
                 for k in range(3):
-                    var l_a = li[unsafe_offset=sei[unsafe_offset=3 * f + k]]
-                    var l_b = li[
-                        unsafe_offset=sei[unsafe_offset=3 * f + (k + 1) % 3]
-                    ]
-                    var l_c = li[
-                        unsafe_offset=sei[unsafe_offset=3 * f + (k + 2) % 3]
-                    ]
+                    var l_a = li.unsafe_offset(sei.unsafe_offset(3 * f + k)[])[]
+                    var l_b = li.unsafe_offset(
+                        sei.unsafe_offset(3 * f + (k + 1) % 3)[]
+                    )[]
+                    var l_c = li.unsafe_offset(
+                        sei.unsafe_offset(3 * f + (k + 2) % 3)[]
+                    )[]
                     eps = max(eps, l_c - l_a - l_b + delta)
-            cep[unsafe_offset=chunk] = eps
+            cep.unsafe_offset(chunk)[] = eps
 
         parallel_ranges(n_faces, _PARALLEL_SIDES, violations)
         var eps = 0.0
@@ -722,7 +749,9 @@ def build_intrinsic_tufted_cover_flat(
 
         def mollify(chunk: Int, lo: Int, hi: Int) {lp, eps}:
             for e in range(lo, hi):
-                lp[unsafe_offset=e] += eps
+                # SAFETY: Each chunk changes its own edges' lengths; `lengths`
+                # outlives the loop.
+                lp.unsafe_offset(e)[] += eps
 
         parallel_ranges(n_edges, _PARALLEL_SIDES, mollify)
 
@@ -731,25 +760,32 @@ def build_intrinsic_tufted_cover_flat(
     # 0, 2, 1 (geometry-central's invertOrientation keeps each halfedge
     # and reverses the face). Cover side 3f + k is face f's side k.
     var n_cover = 2 * n_sides
+    # SAFETY: `cover_faces()` writes all six entries of each face before any is
+    # read.
     var cover_vertex = List[Int](unsafe_uninit_length=n_cover)
     var cvp = mut_ptr(cover_vertex)
 
     def cover_faces(chunk: Int, lo: Int, hi: Int) {cp, cvp, n_sides}:
         for f in range(lo, hi):
-            var a = cp[unsafe_offset=3 * f]
-            var b = cp[unsafe_offset=3 * f + 1]
-            var c = cp[unsafe_offset=3 * f + 2]
-            cvp[unsafe_offset=3 * f] = a
-            cvp[unsafe_offset=3 * f + 1] = b
-            cvp[unsafe_offset=3 * f + 2] = c
-            cvp[unsafe_offset=n_sides + 3 * f] = b
-            cvp[unsafe_offset=n_sides + 3 * f + 1] = a
-            cvp[unsafe_offset=n_sides + 3 * f + 2] = c
+            # SAFETY: Face `f` has corners `3f .. 3f + 2` and writes those
+            # entries and the ones `n_sides` later, in a list of `2 n_sides`:
+            # no two faces write one. The lists outlive the loop.
+            var a = cp.unsafe_offset(3 * f)[]
+            var b = cp.unsafe_offset(3 * f + 1)[]
+            var c = cp.unsafe_offset(3 * f + 2)[]
+            cvp.unsafe_offset(3 * f)[] = a
+            cvp.unsafe_offset(3 * f + 1)[] = b
+            cvp.unsafe_offset(3 * f + 2)[] = c
+            cvp.unsafe_offset(n_sides + 3 * f)[] = b
+            cvp.unsafe_offset(n_sides + 3 * f + 1)[] = a
+            cvp.unsafe_offset(n_sides + 3 * f + 2)[] = c
 
     parallel_ranges(n_faces, _PARALLEL_SIDES, cover_faces)
 
     # == Around each edge, glue each face's side against the edge (its
     # "orientation" false) to the next face's side along it
+    # SAFETY: `glue()` writes both copies of every side, so every entry, before
+    # any is read.
     var twin = List[Int](unsafe_uninit_length=n_cover)
     var tp = mut_ptr(twin)
     var eei = imm_ptr(edge_end)
@@ -757,27 +793,33 @@ def build_intrinsic_tufted_cover_flat(
     def glue(
         chunk: Int, lo: Int, hi: Int
     ) {cp, pp, bei, esi, eei, tp, n_sides, sort_by_angle}:
+        # SAFETY: The lists outlive the loop, and `positions` has a value for
+        # each corner. An edge's sides are
+        # `by_ends[edge_start[e]:edge_end[e]]`; one of the two copies of each
+        # runs along the edge and the other against it, so every copy is `x`
+        # once or `y` once, for its own edge only, and no two chunks write one
+        # entry of `twin`.
         var order = List[Int]()
         var angles = List[Float64]()
         for e in range(lo, hi):
-            var e0 = esi[unsafe_offset=e]
-            var k_faces = eei[unsafe_offset=e] - e0
-            var first = bei[unsafe_offset=e0]
+            var e0 = esi.unsafe_offset(e)[]
+            var k_faces = eei.unsafe_offset(e)[] - e0
+            var first = bei.unsafe_offset(e0)[]
             order.clear()
             # geometry-central's sibling cycle: the first, then latest first
             order.append(first)
             for i in range(k_faces - 1, 0, -1):
-                order.append(bei[unsafe_offset=e0 + i])
+                order.append(bei.unsafe_offset(e0 + i)[])
             if sort_by_angle and k_faces > 1:
-                var p_tail = pp[unsafe_offset=cp[unsafe_offset=first]]
-                var p_tip = pp[
-                    unsafe_offset=cp[unsafe_offset=_next_side(first)]
-                ]
+                var p_tail = pp.unsafe_offset(cp.unsafe_offset(first)[])[]
+                var p_tip = pp.unsafe_offset(
+                    cp.unsafe_offset(_next_side(first))[]
+                )[]
                 var basis = (p_tip - p_tail).build_tangent_basis()
                 angles.clear()
                 for s in order:
-                    var third = cp[unsafe_offset=_prev_side(s)]
-                    var out = (pp[unsafe_offset=third] - p_tail).unit()
+                    var third = cp.unsafe_offset(_prev_side(s))[]
+                    var out = (pp.unsafe_offset(third)[] - p_tail).unit()
                     angles.append(
                         atan2(basis.basis_y.dot(out), basis.basis_x.dot(out))
                     )
@@ -792,24 +834,24 @@ def build_intrinsic_tufted_cover_flat(
                         j -= 1
                     angles[j] = a
                     order[j] = s
-            var first_tail = cp[unsafe_offset=first]
+            var first_tail = cp.unsafe_offset(first)[]
             for i in range(k_faces):
                 var s = order[i]
                 var n = order[(i + 1) % k_faces]
                 # x: the copy of s against the edge's direction; y: the copy
                 # of n along it
                 var x: Int
-                if cp[unsafe_offset=s] == first_tail:
+                if cp.unsafe_offset(s)[] == first_tail:
                     x = n_sides + 3 * (s // 3) + _back_side(s % 3)
                 else:
                     x = s
                 var y: Int
-                if cp[unsafe_offset=n] == first_tail:
+                if cp.unsafe_offset(n)[] == first_tail:
                     y = n
                 else:
                     y = n_sides + 3 * (n // 3) + _back_side(n % 3)
-                tp[unsafe_offset=x] = y
-                tp[unsafe_offset=y] = x
+                tp.unsafe_offset(x)[] = y
+                tp.unsafe_offset(y)[] = x
 
     parallel_ranges(n_edges, _PARALLEL_SIDES, glue)
     _ = by_ends^
@@ -826,8 +868,10 @@ def build_intrinsic_tufted_cover_flat(
     for v in range(n_vertices):
         if by_tail.start[v + 1] == by_tail.start[v]:
             raise Error(
-                String("build_intrinsic_tufted_cover: unreferenced vertex ", v)
+                t"build_intrinsic_tufted_cover: unreferenced vertex {v}"
             )
+    # SAFETY: Every cover side is in the group of its tail, so `find_orbits()`
+    # writes every entry of both lists, and reads none before.
     var orbit_min = List[Int](unsafe_uninit_length=n_cover)
     var is_new = List[Bool](unsafe_uninit_length=n_cover)
     var omp = mut_ptr(orbit_min)
@@ -837,22 +881,26 @@ def build_intrinsic_tufted_cover_flat(
     var ti = imm_ptr(twin)
 
     def find_orbits(chunk: Int, lo: Int, hi: Int) {bto, bts, ti, omp, inp}:
+        # SAFETY: The lists outlive the loop (`by_tail` is kept until after
+        # it). `twin` pairs sides with opposite ends, so the twin of the side
+        # before `cur` leaves the same vertex: a chunk writes only at the sides
+        # out of its own vertices.
         for v in range(lo, hi):
-            var b0 = bts[unsafe_offset=v]
-            var b1 = bts[unsafe_offset=v + 1]
+            var b0 = bts.unsafe_offset(v)[]
+            var b1 = bts.unsafe_offset(v + 1)[]
             for i in range(b0, b1):
-                var c = bto[unsafe_offset=i]
-                omp[unsafe_offset=c] = -1
-                inp[unsafe_offset=c] = False
+                var c = bto.unsafe_offset(i)[]
+                omp.unsafe_offset(c)[] = -1
+                inp.unsafe_offset(c)[] = False
             for i in range(b0, b1):
-                var c = bto[unsafe_offset=i]
-                if omp[unsafe_offset=c] >= 0:
+                var c = bto.unsafe_offset(i)[]
+                if omp.unsafe_offset(c)[] >= 0:
                     continue
-                inp[unsafe_offset=c] = i > b0  # not the vertex's first fan
+                inp.unsafe_offset(c)[] = i > b0  # not the vertex's first fan
                 var cur = c
                 while True:
-                    omp[unsafe_offset=cur] = c
-                    cur = ti[unsafe_offset=_prev_side(cur)]
+                    omp.unsafe_offset(cur)[] = c
+                    cur = ti.unsafe_offset(_prev_side(cur))[]
                     if cur == c:
                         break
 
@@ -864,14 +912,19 @@ def build_intrinsic_tufted_cover_flat(
     var ini = imm_ptr(is_new)
 
     def count_new(chunk: Int, lo: Int, hi: Int) {ini, nvp}:
+        # SAFETY: `is_new` has an entry per cover side, and each chunk writes
+        # its own entry of `new_vertices`; both lists outlive the loop.
         var count = 0
         for c in range(lo, hi):
-            if ini[unsafe_offset=c]:
+            if ini.unsafe_offset(c)[]:
                 count += 1
-        nvp[unsafe_offset=chunk] = count
+        nvp.unsafe_offset(chunk)[] = count
 
     parallel_ranges(n_cover, _PARALLEL_SIDES, count_new)
     var n_split = exclusive_scan(new_vertices)
+    # SAFETY: `soup_parents()` writes the first `n_vertices` parents and
+    # `number_vertices()` the other `n_split`, and `orbit_vertex` at each
+    # orbit's smallest side, the only ones read.
     var parents = List[Int](unsafe_uninit_length=n_vertices + n_split)
     var orbit_vertex = List[Int](unsafe_uninit_length=n_cover)
     var pap = mut_ptr(parents)
@@ -883,31 +936,41 @@ def build_intrinsic_tufted_cover_flat(
     def number_vertices(
         chunk: Int, lo: Int, hi: Int
     ) {ini, nvi, omi, cvi, pap, ovp, n_vertices}:
-        var next = n_vertices + nvi[unsafe_offset=chunk]
+        # SAFETY: The lists outlive the loops. The scan gave each chunk the
+        # number of new vertices before it, so the chunks write
+        # `parents[n_vertices:]` between them, each entry once; `orbit_vertex`
+        # each writes at its own sides.
+        var next = n_vertices + nvi.unsafe_offset(chunk)[]
         for c in range(lo, hi):
-            if omi[unsafe_offset=c] != c:
+            if omi.unsafe_offset(c)[] != c:
                 continue
-            var v = cvi[unsafe_offset=c]
-            if ini[unsafe_offset=c]:
-                pap[unsafe_offset=next] = v
-                ovp[unsafe_offset=c] = next
+            var v = cvi.unsafe_offset(c)[]
+            if ini.unsafe_offset(c)[]:
+                pap.unsafe_offset(next)[] = v
+                ovp.unsafe_offset(c)[] = next
                 next += 1
             else:
-                ovp[unsafe_offset=c] = v
+                ovp.unsafe_offset(c)[] = v
 
     def soup_parents(chunk: Int, lo: Int, hi: Int) {pap}:
         for v in range(lo, hi):
-            pap[unsafe_offset=v] = v
+            # SAFETY: Each chunk writes its own vertices' entries; `parents`
+            # outlives the loop.
+            pap.unsafe_offset(v)[] = v
 
     parallel_ranges(n_cover, _PARALLEL_SIDES, number_vertices)
     parallel_ranges(n_vertices, _PARALLEL_VERTICES, soup_parents)
+    # SAFETY: `split()` writes every entry before it is read.
     var split_vertex = List[Int](unsafe_uninit_length=n_cover)
     var svp = mut_ptr(split_vertex)
     var ovi = imm_ptr(orbit_vertex)
 
     def split(chunk: Int, lo: Int, hi: Int) {omi, ovi, svp}:
         for c in range(lo, hi):
-            svp[unsafe_offset=c] = ovi[unsafe_offset=omi[unsafe_offset=c]]
+            # SAFETY: `orbit_min` holds each orbit's smallest side, where
+            # `orbit_vertex` was written; each chunk writes its own sides'
+            # entries, and the lists outlive the loop.
+            svp.unsafe_offset(c)[] = ovi.unsafe_offset(omi.unsafe_offset(c)[])[]
 
     parallel_ranges(n_cover, _PARALLEL_SIDES, split)
     _ = orbit_min^
@@ -923,14 +986,17 @@ def build_intrinsic_tufted_cover_flat(
     var mep = mut_ptr(mesh_edges)
 
     def count_mesh_edges(chunk: Int, lo: Int, hi: Int) {ti, mep}:
+        # SAFETY: `twin` has an entry per cover side, and each chunk writes its
+        # own entry of `mesh_edges`; both lists outlive the loop.
         var count = 0
         for c in range(lo, hi):
-            if ti[unsafe_offset=c] > c:
+            if ti.unsafe_offset(c)[] > c:
                 count += 1
-        mep[unsafe_offset=chunk] = count
+        mep.unsafe_offset(chunk)[] = count
 
     parallel_ranges(n_cover, _PARALLEL_SIDES, count_mesh_edges)
     var n_mesh_edges = exclusive_scan(mesh_edges)
+    # SAFETY: `mesh_edge_lengths()` writes every entry before it is read.
     var edge_length_values = List[Float64](unsafe_uninit_length=n_mesh_edges)
     var elp = mut_ptr(edge_length_values)
     var mei = imm_ptr(mesh_edges)
@@ -940,22 +1006,27 @@ def build_intrinsic_tufted_cover_flat(
     def mesh_edge_lengths(
         chunk: Int, lo: Int, hi: Int
     ) {ti, mei, sei, li, elp, n_faces}:
-        var at = mei[unsafe_offset=chunk]
+        # SAFETY: The lists outlive the loop. The scan gave each chunk the
+        # number of mesh edges before it, so the chunks write
+        # `0 .. n_mesh_edges - 1` between them, each once; `soup_side` is a
+        # side of the soup, and `side_edge` holds its edge.
+        var at = mei.unsafe_offset(chunk)[]
         for c in range(lo, hi):
-            if ti[unsafe_offset=c] > c:
+            if ti.unsafe_offset(c)[] > c:
                 var f = c // 3
                 var soup_side = c if f < n_faces else 3 * (
                     f - n_faces
                 ) + _back_side(c % 3)
-                elp[unsafe_offset=at] = li[
-                    unsafe_offset=sei[unsafe_offset=soup_side]
-                ]
+                elp.unsafe_offset(at)[] = li.unsafe_offset(
+                    sei.unsafe_offset(soup_side)[]
+                )[]
                 at += 1
 
     parallel_ranges(n_cover, _PARALLEL_SIDES, mesh_edge_lengths)
     _ = mesh_edges^
     _ = side_edge^
     _ = lengths^
+    # SAFETY: The loop below writes every entry before the mesh reads them.
     var face_start = List[Int](unsafe_uninit_length=2 * n_faces + 1)
     for f in range(2 * n_faces + 1):
         face_start[f] = 3 * f
@@ -971,7 +1042,7 @@ def build_intrinsic_tufted_cover_flat(
     )
 
 
-@always_inline
+@inline(.always)
 def _back_side(k: Int) -> Int:
     """Returns which side of a back face copies side `k` of its front (the
     back of `[a, b, c]` is `[b, a, c]`: sides 0, 1, 2 copy 0, 2, 1)."""

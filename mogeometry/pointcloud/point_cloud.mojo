@@ -101,7 +101,7 @@ struct PointRange(Copyable, Iterator):
         Returns:
             A copy of the iterator.
         """
-        return Self(copy=self)
+        return self.copy()
 
     def __next__(mut self) raises StopIteration -> Point:
         """Returns the next point.
@@ -110,7 +110,7 @@ struct PointRange(Copyable, Iterator):
             Its handle.
 
         Raises:
-            StopIteration: After the last one.
+            Error: StopIteration: After the last one.
         """
         if self._i >= self._end:
             raise StopIteration()
@@ -148,9 +148,7 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
             Error: If `n_points` is negative.
         """
         if n_points < 0:
-            raise Error(
-                String("PointCloud: negative number of points ", n_points)
-            )
+            raise Error(t"PointCloud: negative number of points {n_points}")
         self._n_points = n_points
         # FNV-1a over the count's eight bytes, as meshes hash their faces
         var h: UInt64 = 0xCBF29CE484222325
@@ -427,12 +425,8 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
         var n = cloud.n_points()
         if len(start) != n + 1:
             raise Error(
-                String(
-                    "PointLists: expected ",
-                    n + 1,
-                    " starts (one per point, and the end), found ",
-                    len(start),
-                )
+                t"PointLists: expected {n + 1} starts (one per point, and the"
+                t" end), found {len(start)}"
             )
         if start[0] != 0 or start[n] != len(values):
             raise Error(
@@ -440,9 +434,7 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
             )
         for i in range(n):
             if start[i + 1] < start[i]:
-                raise Error(
-                    String("PointLists: the starts decrease at point ", i)
-                )
+                raise Error(t"PointLists: the starts decrease at point {i}")
         self._start = start^
         self._values = values^
         self._tag = cloud.mesh_tag()
@@ -451,7 +443,7 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
     # Operator dunders
     # ===------------------------------------------------------------------=== #
 
-    @always_inline
+    @inline(.always)
     def __getitem__(
         ref self, p: Point
     ) -> Span[
@@ -481,7 +473,7 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
             )
         return self[p.index()]
 
-    @always_inline
+    @inline(.always)
     def __getitem__(
         ref self, i: Int
     ) -> Span[
@@ -506,9 +498,12 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
             "), found ",
             i,
         )
+        # SAFETY: `i` is a point's index (the precondition, checked above unless
+        # assertions are off), and `_start` has one entry more than there are
+        # points.
         var sp = self._start.unsafe_ptr()
-        var begin = sp[unsafe_offset=i]
-        return Span(self._values)[begin : sp[unsafe_offset=i + 1]]
+        var begin = sp.unsafe_offset(i)[]
+        return Span(self._values)[begin : sp.unsafe_offset(i + 1)[]]
 
     # ===------------------------------------------------------------------=== #
     # Trait implementations

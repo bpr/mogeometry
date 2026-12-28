@@ -99,6 +99,7 @@ from mogeometry.surface.signpost_intrinsic_triangulation import (
     SignpostIntrinsicTriangulation,
 )
 from mogeometry.surface.surface_point import SurfacePoint, on_same_element
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.utilities import PI
 from mogeometry.utilities.vector3 import Vector3
 
@@ -110,7 +111,7 @@ struct SegmentAngleType(Equatable, ImplicitlyCopyable, Writable):
     """Selects which way the smaller angle of a path's bend points."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime SHORTEST = SegmentAngleType(0)
@@ -164,12 +165,13 @@ struct SegmentAngleType(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The writer.
         """
-        if self._code == 0:
-            writer.write("SHORTEST")
-        elif self._code == 1:
-            writer.write("LEFT_TURN")
-        else:
-            writer.write("RIGHT_TURN")
+        match self._code:
+            case 0:
+                writer.write("SHORTEST")
+            case 1:
+                writer.write("LEFT_TURN")
+            case _:
+                writer.write("RIGHT_TURN")
 
 
 @fieldwise_init
@@ -586,14 +588,14 @@ struct _PathState(Movable, SplitObserver):
         if angle_in < angle_out:
             right = angle_out - angle_in
         elif boundary:
-            right = inf[DType.float64]()
+            right = inf[.float64]()
         else:
             right = (s - angle_in) + angle_out
         var left: Float64
         if angle_out < angle_in:
             left = angle_in - angle_out
         elif boundary:
-            left = inf[DType.float64]()
+            left = inf[.float64]()
         else:
             left = (s - angle_out) + angle_in
         return (left, right)
@@ -609,9 +611,9 @@ struct _PathState(Movable, SplitObserver):
         if he_prev == Halfedge():
             return _BothAngles(
                 SegmentAngleType.SHORTEST,
-                inf[DType.float64](),
+                inf[.float64](),
                 SegmentAngleType.SHORTEST,
-                inf[DType.float64](),
+                inf[.float64](),
             )
         var a = self.measure_side_angles(tri, he_prev, he_next)
         var left = a[0]
@@ -656,14 +658,14 @@ struct _PathState(Movable, SplitObserver):
         NaN if that side is now straight (or there is no bend)."""
         var s = self.info(seg)
         if s.prev == _NONE:
-            return nan[DType.float64]()
+            return nan[.float64]()
         var prev = self.paths[seg.path].segments[s.prev]
         var r = self.classify(tri, prev.halfedge, s.halfedge)
         if r.min_type == angle_type:
             return r.min_angle
         if r.max_type == angle_type:
             return r.max_angle
-        return nan[DType.float64]()
+        return nan[.float64]()
 
     # The queue.
 
@@ -1086,8 +1088,14 @@ struct FlipEdgeNetwork(Movable):
                 off (defaults to none; path endpoints always are).
 
         Raises:
-            Error: If a path is empty or not connected.
+            Error: If a path is empty or not connected, or a halfedge is not one
+                of the input mesh (out of range or deleted).
         """
+        for ref path in paths:
+            for he in path:
+                _check_element(input.mesh(), he, "FlipEdgeNetwork")
+        if case .some(ref extra) = extra_marked_vertices:
+            extra._check_size(input.mesh(), "FlipEdgeNetwork")
         self.tri = SignpostIntrinsicTriangulation(input)
         self._s = _PathState(self.tri.mesh())
         for path in paths:
@@ -1104,11 +1112,9 @@ struct FlipEdgeNetwork(Movable):
             for he in path:
                 intrinsic.append(self.tri.mesh().halfedge(he.index()))
             self._s.add_path(self.tri, intrinsic, closed)
-        if extra_marked_vertices:
+        if case .some(ref extra) = extra_marked_vertices:
             for v in self.tri.mesh().vertices():
-                if extra_marked_vertices.value()[
-                    self.tri.input_mesh().vertex(v.index())
-                ]:
+                if extra[self.tri.input_mesh().vertex(v.index())]:
                     self._s.is_marked_vertex[v] = True
         self.validate()
 
@@ -1410,7 +1416,7 @@ struct FlipEdgeNetwork(Movable):
         Raises:
             Error: If the paths are inconsistent.
         """
-        var smallest = inf[DType.float64]()
+        var smallest = inf[.float64]()
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
                 if item.value.prev == _NONE:
@@ -1434,7 +1440,7 @@ struct FlipEdgeNetwork(Movable):
         Raises:
             Error: If the paths are inconsistent.
         """
-        var smallest = inf[DType.float64]()
+        var smallest = inf[.float64]()
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
                 if item.value.prev == _NONE:
@@ -1633,10 +1639,13 @@ struct FlipEdgeNetwork(Movable):
             halfedges: The halfedges, in order.
 
         Raises:
-            Error: If the list is empty.
+            Error: If the list is empty, or a halfedge is not one of the mesh
+                (out of range or deleted).
         """
         if len(halfedges) == 0:
             raise Error("tried to create a path from an empty halfedge list")
+        for he in halfedges:
+            _check_element(self.tri.mesh(), he, "FlipEdgeNetwork.add_path")
         var closed = self.tri.mesh().vertex(
             halfedges[0]
         ) == self.tri.mesh().tip_vertex(halfedges[len(halfedges) - 1])
@@ -1699,7 +1708,7 @@ struct FlipEdgeNetwork(Movable):
 
     def delaunay_refine(
         mut self,
-        circumradius_thresh: Float64 = inf[DType.float64](),
+        circumradius_thresh: Float64 = inf[.float64](),
         max_insertions: Int = -1,
         angle_bound: Float64 = 25.0,
     ) raises:
@@ -1792,8 +1801,16 @@ struct FlipEdgeNetwork(Movable):
             paths: Each path as halfedges of the input mesh.
 
         Raises:
-            Error: As `rewind()`, or if a path is empty.
+            Error: As `rewind()`, if a path is empty, or a halfedge is not one
+                of the input mesh (out of range or deleted).
         """
+        for ref path in paths:
+            for he in path:
+                _check_element(
+                    self.tri.input_mesh(),
+                    he,
+                    "FlipEdgeNetwork.reinitialize_path",
+                )
         self.rewind()
         for path in paths:
             if len(path) == 0:

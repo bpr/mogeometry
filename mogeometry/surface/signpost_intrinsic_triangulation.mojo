@@ -89,7 +89,7 @@ from mogeometry.surface.base_geometry_interface import (
     GeometryLevel,
     Quantity,
     depends,
-    widen,
+    unsafe_widen,
 )
 from mogeometry.surface.common_subdivision import (
     CSIntersectionType,
@@ -113,6 +113,7 @@ from mogeometry.surface.intrinsic_triangulation import (
     _Corners,
     _Split,
     _TriangulationCore,
+    _maintained,
 )
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_point import SurfacePoint, SurfacePointType
@@ -123,7 +124,6 @@ from mogeometry.surface.trace_geodesic import (
 )
 from mogeometry.utilities.utilities import PI, libm_fmod
 from mogeometry.utilities.vector2 import Vector2
-from mogeometry.utilities.vector3 import Vector3
 
 
 @fieldwise_init
@@ -213,14 +213,12 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                 " triangle mesh"
             )
         input.require[Quantity.EDGE_LENGTHS]()
-        var input_lengths = EdgeData[Float64](copy=input.edge_lengths())
+        var input_lengths = input.edge_lengths().copy()
         input.unrequire[Quantity.EDGE_LENGTHS]()
-        var lengths = EdgeData[Float64](copy=input_lengths)
-        self._mesh = ManifoldSurfaceMesh(copy=input.mesh())
+        var lengths = input_lengths.copy()
+        self._mesh = input.mesh().copy()
         self._shared = _TriangulationCore(
-            EdgeLengthGeometry(
-                ManifoldSurfaceMesh(copy=input.mesh()), input_lengths^
-            ),
+            EdgeLengthGeometry(input.mesh().copy(), input_lengths^),
             self._mesh,
         )
         lengths.sync(self._mesh)
@@ -281,7 +279,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         Returns:
             A reference to it.
         """
-        return widen[origin](self._mesh)
+        return unsafe_widen[origin](self._mesh)
 
     def _core(ref self) -> ref[self] _TriangulationCore:
         """Returns the shared state.
@@ -289,6 +287,8 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         Returns:
             A reference to it.
         """
+        # SAFETY: `_shared` is part of `self`, so it lives as long as the
+        # reference's origin, `self`.
         return Pointer(to=self._shared).unsafe_origin_cast[origin_of(self)]()[]
 
     def _cache(ref self) -> ref[self] GeometryCache:
@@ -297,6 +297,8 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         Returns:
             A reference to the cache.
         """
+        # SAFETY: `_c` is part of `self`, so it lives as long as the reference's
+        # origin, `self`.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
     def _sync_input(mut self) raises:
@@ -305,6 +307,8 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         Raises:
             Error: If `MeshData.sync()` does.
         """
+        # SAFETY: the constructor sets the edge lengths, and nothing drops them:
+        # they are the input.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
 
     def _compute[quantity: Int](mut self) raises:
@@ -359,6 +363,19 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             return depends(Quantity.EDGE_LENGTHS, Quantity.VERTEX_ANGLE_SUMS)
         return intrinsic_dependencies(quantity)
 
+    @staticmethod
+    def _held(quantity: Int) -> Int:
+        """Returns 1 for the quantities the constructor requires, which
+        mutations maintain.
+
+        Args:
+            quantity: The quantity.
+
+        Returns:
+            The count.
+        """
+        return 1 if _maintained(quantity) else 0
+
     # ===------------------------------------------------------------------=== #
     # Accessors
     # ===------------------------------------------------------------------=== #
@@ -402,7 +419,10 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         if not self._cs or self._cs_tick != self._mesh.modification_tick():
             self._cs = self._build_common_subdivision()
             self._cs_tick = self._mesh.modification_tick()
-        return Pointer(to=self._cs.value()).unsafe_origin_cast[
+        # SAFETY: `_cs` was just built, or found present, above. The subdivision
+        # is part of `self`, so it lives as long as the reference's origin,
+        # `self`.
+        return Pointer(to=self._cs.unsafe_value()).unsafe_origin_cast[
             origin_of(self)
         ]()[]
 
@@ -893,13 +913,18 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _sync_all(mut self) raises:
         """Syncs every container to the mesh after it grew."""
+        # SAFETY: the constructor sets the edge lengths, the input, and requires
+        # the other three, which mutations maintain. `purge()` keeps what is
+        # required, `unrequire()` does not undo the constructor's requirements
+        # (`_held()`), and `refresh()` computes them again (the mesh stays
+        # triangular, so that cannot fail).
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
         self._c.vertex_angle_sums.unsafe_value().sync(self._mesh)
         self._c.halfedge_vectors_in_face.unsafe_value().sync(self._mesh)
         self._c.halfedge_vectors_in_vertex.unsafe_value().sync(self._mesh)
         self._shared.vertex_locations.sync(self._mesh)
-        if self._shared.marked_edges:
-            self._shared.marked_edges.value().sync(self._mesh)
+        if case .some(ref marked) = self._shared.marked_edges:
+            marked.sync(self._mesh)
         self._signpost_angle.sync(self._mesh)
         self._edge_is_original.sync(self._mesh)
         self._input_edge.sync(self._mesh)
@@ -907,6 +932,8 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
     def _vertex_angle_scaling(self, v: Vertex) -> Float64:
         """Returns a vertex's angle sum over `2 pi` (`pi` on the boundary)."""
         var total = PI if self._mesh.is_boundary(v) else 2.0 * PI
+        # SAFETY: the constructor requires the angle sums, and mutations
+        # maintain them (see `_sync_all()`).
         return self._c.vertex_angle_sums.unsafe_value()[v] / total
 
     def _standardize_angle(self, v: Vertex, angle: Float64) -> Float64:
@@ -914,6 +941,8 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         boundary, where angles do not wrap around)."""
         if self._mesh.is_boundary(v):
             return angle
+        # SAFETY: the constructor requires the angle sums, and mutations
+        # maintain them (see `_sync_all()`).
         var total = self._c.vertex_angle_sums.unsafe_value()[v]
         var a = libm_fmod(angle, total)
         if a < 0:
@@ -931,6 +960,8 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         """Sets a halfedge's signpost from its clockwise neighbor's and the
         corner angle between them (first or last in a boundary wedge)."""
         if not self._mesh.is_interior(he):
+            # SAFETY: the constructor requires the angle sums, and mutations
+            # maintain them (see `_sync_all()`).
             self._signpost_angle[he] = self._c.vertex_angle_sums.unsafe_value()[
                 self._mesh.vertex(he)
             ]
@@ -997,7 +1028,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         var new_v = self._mesh.vertex(front)
         self._angle_sums()[new_v] = PI if on_boundary else 2.0 * PI
 
-        var lens = SIMD[DType.float64, 4](front_len, a_len, back_len, b_len)
+        var lens = SIMD[.float64, 4](front_len, a_len, back_len, b_len)
         var cur = front
         var back = Halfedge()
         for i in range(3 if on_boundary else 4):
@@ -1013,9 +1044,10 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             new_v, point, _Along(along, prev, next, front, back)
         )
         # a marked edge's halves stay marked
-        if self._shared.marked_edges and self._shared.marked_edges.value()[e]:
-            self._shared.marked_edges.value()[self._mesh.edge(front)] = True
-            self._shared.marked_edges.value()[self._mesh.edge(back)] = True
+        if case .some(ref marked) = self._shared.marked_edges:
+            if marked[e]:
+                marked[self._mesh.edge(front)] = True
+                marked[self._mesh.edge(back)] = True
         self._mark_fresh()
         self._record_split(e, front, back)
         return _Split(front, back)
@@ -1028,7 +1060,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         var new_coord = (
             point.face_coords[1] * coords[1] + point.face_coords[2] * coords[2]
         )
-        var new_lengths = SIMD[DType.float64, 4](0.0)
+        var new_lengths = SIMD[.float64, 4](0.0)
         var old_halfedges = List[Halfedge](length=3, fill=Halfedge())
         var i = 0
         for he in self._mesh.adjacent_halfedges(f):
@@ -1144,20 +1176,24 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         var b_vtx = List[Int](length=self._mesh.vertex_index_size(), fill=-1)
         for v in self._mesh.vertices():
             var p = self._shared.vertex_locations[v]
-            if p.type == SurfacePointType.VERTEX:
-                b_vtx[v.index()] = cs.add_point(
-                    CSIntersectionType.VERTEX_VERTEX, p, SurfacePoint(v), True
-                )
-                a_vtx[p.vertex.index()] = b_vtx[v.index()]
-            elif p.type == SurfacePointType.EDGE:
-                b_vtx[v.index()] = cs.add_point(
-                    CSIntersectionType.EDGE_VERTEX, p, SurfacePoint(v), True
-                )
-                cs.points_along_a[p.edge].append(b_vtx[v.index()])
-            else:
-                b_vtx[v.index()] = cs.add_point(
-                    CSIntersectionType.FACE_VERTEX, p, SurfacePoint(v), True
-                )
+            match p.type:
+                case .VERTEX:
+                    b_vtx[v.index()] = cs.add_point(
+                        CSIntersectionType.VERTEX_VERTEX,
+                        p,
+                        SurfacePoint(v),
+                        True,
+                    )
+                    a_vtx[p.vertex.index()] = b_vtx[v.index()]
+                case .EDGE:
+                    b_vtx[v.index()] = cs.add_point(
+                        CSIntersectionType.EDGE_VERTEX, p, SurfacePoint(v), True
+                    )
+                    cs.points_along_a[p.edge].append(b_vtx[v.index()])
+                case _:
+                    b_vtx[v.index()] = cs.add_point(
+                        CSIntersectionType.FACE_VERTEX, p, SurfacePoint(v), True
+                    )
         for e in self._mesh.edges():
             var h = self._mesh.halfedge(e)
             var along = List[Int]()

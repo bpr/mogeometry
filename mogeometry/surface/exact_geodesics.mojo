@@ -81,7 +81,7 @@ var log = mmp.log(geom, p)  # in the source's frame
 ```
 """
 
-from std.math import cos, inf, isfinite, nan, sin, sqrt
+from std.math import cos, inf, isfinite, sin, sqrt
 
 from mogeometry.surface.barycentric_coordinate_helpers import (
     barycentric_displacement_to_cartesian,
@@ -101,6 +101,7 @@ from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_point import (
     SurfacePoint,
     SurfacePointType,
+    _check_point,
     shared_face,
 )
 from mogeometry.utilities.vector2 import Vector2
@@ -226,7 +227,7 @@ struct EdgeInterval(ImplicitlyCopyable, Movable, Writable):
             The distance there.
         """
         if not isfinite(self.pseudo_source_distance):
-            return inf[DType.float64]()
+            return inf[.float64]()
         var dx = x - self.pseudo_x
         if self.pseudo_y == 0.0:
             return self.pseudo_source_distance + abs(dx)
@@ -436,9 +437,9 @@ struct _Intersection(ImplicitlyCopyable, Movable):
 
     var n: Int
     """The number of pieces."""
-    var start: SIMD[DType.float64, 8]
+    var start: SIMD[.float64, 8]
     """Where each piece starts."""
-    var new: SIMD[DType.bool, 8]
+    var new: SIMD[.bool, 8]
     """Whether each piece is taken from the new interval."""
 
 
@@ -514,7 +515,7 @@ def _to_inf(x: Float64) -> Float64:
     """Returns `x`, or `inf` if it is `GEODESIC_INF` (at least half of
     it)."""
     if x >= GEODESIC_INF / 2.0:
-        return inf[DType.float64]()
+        return inf[.float64]()
     return x
 
 
@@ -603,8 +604,8 @@ struct GeodesicAlgorithmExact(Movable):
         self._n_vertices = mesh.n_vertices()
         self._n_edges = mesh.n_edges()
         self._n_faces = mesh.n_faces()
-        self._lengths = EdgeData[Float64](copy=geom.edge_lengths())
-        self._angles = CornerData[Float64](copy=geom.corner_angles())
+        self._lengths = geom.edge_lengths().copy()
+        self._angles = geom.corner_angles().copy()
         self._turn = VertexData[Bool](mesh, False)
         for v in mesh.vertices():
             self._turn[v] = geom.vertex_gaussian_curvatures()[
@@ -618,7 +619,7 @@ struct GeodesicAlgorithmExact(Movable):
         self._heap = List[_Key]()
         self._n_queued = 0
         self._sources = List[SurfacePoint]()
-        self._max_distance = inf[DType.float64]()
+        self._max_distance = inf[.float64]()
         self._stop_vertices = List[_StopVertex]()
         self._stopped_at = GEODESIC_INF
         self._iterations = 0
@@ -635,7 +636,7 @@ struct GeodesicAlgorithmExact(Movable):
         mut self,
         geom: Some[IntrinsicGeometry],
         sources: List[SurfacePoint],
-        max_propagation_distance: Float64 = inf[DType.float64](),
+        max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[SurfacePoint] = List[SurfacePoint](),
     ) raises:
         """Computes the distance from the sources, replacing the last
@@ -656,10 +657,12 @@ struct GeodesicAlgorithmExact(Movable):
         ref mesh = geom.mesh()
         for s in sources:
             s.validate()
+            _check_point(mesh, s, "GeodesicAlgorithmExact.propagate")
         for s in stop_points:
             s.validate()
+            _check_point(mesh, s, "GeodesicAlgorithmExact.propagate")
         self._set_stop_conditions(mesh, stop_points, max_propagation_distance)
-        self._sources = List[SurfacePoint](copy=sources)
+        self._sources = sources.copy()
         self._initialize_propagation_data(mesh)
         self._iterations = 0
         self._max_queue_size = 0
@@ -789,7 +792,7 @@ struct GeodesicAlgorithmExact(Movable):
         mut self,
         geom: Some[IntrinsicGeometry],
         sources: List[Vertex],
-        max_propagation_distance: Float64 = inf[DType.float64](),
+        max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[Vertex] = List[Vertex](),
     ) raises:
         """Computes the distance from source vertices.
@@ -801,7 +804,8 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: Vertices to stop once covered.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or a point is not a
+                vertex of its mesh (out of range or deleted).
         """
         var s = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -815,7 +819,7 @@ struct GeodesicAlgorithmExact(Movable):
         mut self,
         geom: Some[IntrinsicGeometry],
         source: SurfacePoint,
-        max_propagation_distance: Float64 = inf[DType.float64](),
+        max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[SurfacePoint] = List[SurfacePoint](),
     ) raises:
         """Computes the distance from one source point.
@@ -835,7 +839,7 @@ struct GeodesicAlgorithmExact(Movable):
         mut self,
         geom: Some[IntrinsicGeometry],
         source: Vertex,
-        max_propagation_distance: Float64 = inf[DType.float64](),
+        max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[Vertex] = List[Vertex](),
     ) raises:
         """Computes the distance from one source vertex.
@@ -847,7 +851,8 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: Vertices to stop once covered.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or a point is not a
+                vertex of its mesh (out of range or deleted).
         """
         self.propagate(geom, [source], max_propagation_distance, stop_points)
 
@@ -865,12 +870,16 @@ struct GeodesicAlgorithmExact(Movable):
             unreached).
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `point` is not on its
+                mesh (out of range or deleted).
         """
         self._check(geom)
+        _check_point(
+            geom.mesh(), point, "GeodesicAlgorithmExact.closest_source"
+        )
         var best = self._best_first_interval(geom.mesh(), point)
         if best.distance >= GEODESIC_INF / 2.0:
-            return ClosestSource(-1, inf[DType.float64]())
+            return ClosestSource(-1, inf[.float64]())
         return ClosestSource(best.source, best.distance)
 
     def closest_source(
@@ -886,7 +895,8 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `v` is not a vertex
+                of its mesh (out of range or deleted).
         """
         return self.closest_source(geom, SurfacePoint(v))
 
@@ -904,7 +914,8 @@ struct GeodesicAlgorithmExact(Movable):
             The distance (`inf` if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `point` is not on its
+                mesh (out of range or deleted).
         """
         return self.closest_source(geom, point).distance
 
@@ -922,7 +933,8 @@ struct GeodesicAlgorithmExact(Movable):
             The distance (`inf` if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `v` is not a vertex
+                of its mesh (out of range or deleted).
         """
         return self.closest_source(geom, SurfacePoint(v)).distance
 
@@ -964,13 +976,15 @@ struct GeodesicAlgorithmExact(Movable):
             in one face) and its length; an empty path if unreached.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `point` is not on its
+                mesh (out of range or deleted).
         """
         self._check(geom)
         ref mesh = geom.mesh()
+        _check_point(mesh, point, "GeodesicAlgorithmExact.trace_back")
         var best = self._best_first_interval(mesh, point)
         if best.distance >= GEODESIC_INF / 2.0:
-            return TraceBackResult(List[SurfacePoint](), inf[DType.float64]())
+            return TraceBackResult(List[SurfacePoint](), inf[.float64]())
         var path: List[SurfacePoint] = [point]
         var source: Int
         var limit = 4 * self._n_edges + 16
@@ -1016,7 +1030,8 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `v` is not a vertex
+                of its mesh (out of range or deleted).
         """
         return self.trace_back(geom, SurfacePoint(v))
 
@@ -1035,9 +1050,13 @@ struct GeodesicAlgorithmExact(Movable):
             The gradient (zero at a source; NaN if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `point` is not on its
+                mesh (out of range or deleted).
         """
         self._check(geom)
+        _check_point(
+            geom.mesh(), point, "GeodesicAlgorithmExact.distance_gradient"
+        )
         var best = self._best_first_interval(geom.mesh(), point)
         if best.distance >= GEODESIC_INF / 2.0:
             return Vector2.undefined()
@@ -1073,7 +1092,8 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `v` is not a vertex
+                of its mesh (out of range or deleted).
         """
         return self.distance_gradient(geom, SurfacePoint(v))
 
@@ -1092,7 +1112,8 @@ struct GeodesicAlgorithmExact(Movable):
             The log map (zero at a source or if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `point` is not on its
+                mesh (out of range or deleted).
         """
         var trace = self.trace_back(geom, point)
         var n = len(trace.path) - 1
@@ -1124,7 +1145,8 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's.
+            Error: If the geometry is not the solver's, or `v` is not a vertex
+                of its mesh (out of range or deleted).
         """
         return self.log(geom, SurfacePoint(v))
 
@@ -1424,7 +1446,7 @@ struct GeodesicAlgorithmExact(Movable):
 
                 var swap = self._pool[p]
                 var propagate_flag = self._erase(p)
-                var i_new = SIMD[DType.int64, 8](-1)
+                var i_new = SIMD[.int64, 8](-1)
                 for j in range(1, n):
                     i_new[j] = Int64(self._alloc())
 
@@ -1490,8 +1512,8 @@ struct GeodesicAlgorithmExact(Movable):
         var z = self._pool[zero]
         var z_stop = self._stop(zero)
         var local_epsilon = SMALLEST_INTERVAL_RATIO * one.edge_length
-        var start = SIMD[DType.float64, 8](0.0)
-        var new = SIMD[DType.bool, 8](fill=False)
+        var start = SIMD[.float64, 8](0.0)
+        var new = SIMD[.bool, 8](fill=False)
 
         var n = 0
         if z.min > GEODESIC_INF / 10.0:
@@ -1518,7 +1540,7 @@ struct GeodesicAlgorithmExact(Movable):
         var r1 = x1 * x1 + one.pseudo_y * one.pseudo_y
 
         # the points where the two distances are equal
-        var inter = SIMD[DType.float64, 2](0.0)
+        var inter = SIMD[.float64, 2](0.0)
         var n_inter = 0
         if abs(dd) < local_epsilon:
             # equal distances at the pseudo-sources: the equation is linear
@@ -1558,7 +1580,7 @@ struct GeodesicAlgorithmExact(Movable):
         # the overlap, split at the crossings inside it
         var left = max(z.start, one.start)
         var right = min(z_stop, one.stop)
-        var good_start = SIMD[DType.float64, 4](0.0)
+        var good_start = SIMD[.float64, 4](0.0)
         good_start[0] = left
         var n_good = 1
         for i in range(n_inter):
@@ -1569,7 +1591,7 @@ struct GeodesicAlgorithmExact(Movable):
         good_start[n_good] = right
         n_good += 1
 
-        var mid_new = SIMD[DType.bool, 4](fill=False)
+        var mid_new = SIMD[.bool, 4](fill=False)
         for i in range(n_good - 1):
             var mid = (good_start[i] + good_start[i + 1]) * 0.5
             mid_new[i] = not (z.signal(mid) <= one.signal(mid))
@@ -1737,12 +1759,7 @@ struct GeodesicAlgorithmExact(Movable):
         var f = shared_face(mesh, point, SurfacePoint(e, 0.5))
         if f == Face():
             raise Error(
-                String(
-                    "GeodesicAlgorithmExact: point ",
-                    point,
-                    " is not next to edge ",
-                    e,
-                )
+                t"GeodesicAlgorithmExact: point {point} is not next to edge {e}"
             )
         var bary = point.in_face(mesh, f).face_coords
         var he = mesh.halfedge(e)
@@ -1774,13 +1791,7 @@ struct GeodesicAlgorithmExact(Movable):
         var f = shared_face(mesh, a, b)
         if f == Face():
             raise Error(
-                String(
-                    "GeodesicAlgorithmExact: points ",
-                    a,
-                    " and ",
-                    b,
-                    " share no face",
-                )
+                t"GeodesicAlgorithmExact: points {a} and {b} share no face"
             )
         var disp = (
             a.in_face(mesh, f).face_coords - b.in_face(mesh, f).face_coords
@@ -1829,40 +1840,46 @@ struct GeodesicAlgorithmExact(Movable):
     ) raises -> _Best:
         """Returns the interval that gives a point its distance."""
         var best = _Best(_NONE, GEODESIC_INF, 0.0, -1)
-        if point.type == SurfacePointType.VERTEX:
-            for he in mesh.outgoing_halfedges(point.vertex):
-                var e = mesh.edge(he)
-                var position = 0.0 if mesh.orientation(he) else self._lengths[e]
+        match point.type:
+            case .VERTEX:
+                for he in mesh.outgoing_halfedges(point.vertex):
+                    var e = mesh.edge(he)
+                    var position = 0.0 if mesh.orientation(
+                        he
+                    ) else self._lengths[e]
+                    var p = self._covering_interval(e, position)
+                    if p != _NONE:
+                        var distance = self._pool[p].signal(position)
+                        if distance < best.distance:
+                            best = _Best(
+                                p,
+                                distance,
+                                position,
+                                self._pool[p].source_index,
+                            )
+            case .EDGE:
+                var e = point.edge
+                var position = point.t_edge * self._lengths[e]
                 var p = self._covering_interval(e, position)
                 if p != _NONE:
-                    var distance = self._pool[p].signal(position)
-                    if distance < best.distance:
-                        best = _Best(
-                            p, distance, position, self._pool[p].source_index
-                        )
-        elif point.type == SurfacePointType.EDGE:
-            var e = point.edge
-            var position = point.t_edge * self._lengths[e]
-            var p = self._covering_interval(e, position)
-            if p != _NONE:
-                best = _Best(
-                    p,
-                    self._pool[p].signal(position),
-                    position,
-                    self._pool[p].source_index,
-                )
-        else:
-            for e in mesh.adjacent_edges(point.face):
-                var c = self._find_closest_point(mesh, e, point)
-                if c.interval != _NONE and c.distance < best.distance:
-                    best = c
-            # sources inside this face
-            for i in range(len(self._sources)):
-                ref s = self._sources[i]
-                if s.type == SurfacePointType.FACE and s.face == point.face:
-                    var distance = self._surface_distance(mesh, point, s)
-                    if distance < best.distance:
-                        best = _Best(_NONE, distance, 0.0, i)
+                    best = _Best(
+                        p,
+                        self._pool[p].signal(position),
+                        position,
+                        self._pool[p].source_index,
+                    )
+            case _:
+                for e in mesh.adjacent_edges(point.face):
+                    var c = self._find_closest_point(mesh, e, point)
+                    if c.interval != _NONE and c.distance < best.distance:
+                        best = c
+                # sources inside this face
+                for i in range(len(self._sources)):
+                    ref s = self._sources[i]
+                    if s.type == SurfacePointType.FACE and s.face == point.face:
+                        var distance = self._surface_distance(mesh, point, s)
+                        if distance < best.distance:
+                            best = _Best(_NONE, distance, 0.0, i)
         if best.distance > self._stopped_at:
             # beyond where the propagation stopped: unreliable
             return _Best(_NONE, GEODESIC_INF, 0.0, -1)
@@ -2035,14 +2052,15 @@ def _edges_visible_from_source(
     """Returns the edges a source sees directly: a vertex's edges, an edge
     point's edge, a face point's face's edges."""
     var out = List[Edge]()
-    if source.type == SurfacePointType.VERTEX:
-        for e in mesh.adjacent_edges(source.vertex):
-            out.append(e)
-    elif source.type == SurfacePointType.EDGE:
-        out.append(source.edge)
-    else:
-        for e in mesh.adjacent_edges(source.face):
-            out.append(e)
+    match source.type:
+        case .VERTEX:
+            for e in mesh.adjacent_edges(source.vertex):
+                out.append(e)
+        case .EDGE:
+            out.append(source.edge)
+        case _:
+            for e in mesh.adjacent_edges(source.face):
+                out.append(e)
     return out^
 
 
@@ -2053,19 +2071,20 @@ def _traceback_edges(
     opposite a vertex, the other edges of an edge's faces, a face's
     edges."""
     var out = List[Edge]()
-    if point.type == SurfacePointType.VERTEX:
-        for he in mesh.outgoing_halfedges(point.vertex):
-            if not mesh.is_interior(he):
-                continue
-            out.append(mesh.edge(mesh.next(he)))
-    elif point.type == SurfacePointType.EDGE:
-        for he in mesh.adjacent_halfedges(point.edge):
-            if mesh.is_interior(he):
+    match point.type:
+        case .VERTEX:
+            for he in mesh.outgoing_halfedges(point.vertex):
+                if not mesh.is_interior(he):
+                    continue
                 out.append(mesh.edge(mesh.next(he)))
-                out.append(mesh.edge(mesh.next(mesh.next(he))))
-    else:
-        for e in mesh.adjacent_edges(point.face):
-            out.append(e)
+        case .EDGE:
+            for he in mesh.adjacent_halfedges(point.edge):
+                if mesh.is_interior(he):
+                    out.append(mesh.edge(mesh.next(he)))
+                    out.append(mesh.edge(mesh.next(mesh.next(he))))
+        case _:
+            for e in mesh.adjacent_edges(point.face):
+                out.append(e)
     return out^
 
 
@@ -2076,20 +2095,21 @@ def _closest_vertices(
     point's ends and opposite vertices, or a face point's face's
     vertices."""
     var out = List[Vertex]()
-    if point.type == SurfacePointType.VERTEX:
-        out.append(point.vertex)
-    elif point.type == SurfacePointType.EDGE:
-        var he = mesh.halfedge(point.edge)
-        out.append(mesh.tail_vertex(he))
-        out.append(mesh.tip_vertex(he))
-        if mesh.is_interior(he):
-            out.append(mesh.tip_vertex(mesh.next(he)))
-        var tw = mesh.twin(he)
-        if mesh.is_interior(tw):
-            out.append(mesh.tip_vertex(mesh.next(tw)))
-    else:
-        for v in mesh.adjacent_vertices(point.face):
-            out.append(v)
+    match point.type:
+        case .VERTEX:
+            out.append(point.vertex)
+        case .EDGE:
+            var he = mesh.halfedge(point.edge)
+            out.append(mesh.tail_vertex(he))
+            out.append(mesh.tip_vertex(he))
+            if mesh.is_interior(he):
+                out.append(mesh.tip_vertex(mesh.next(he)))
+            var tw = mesh.twin(he)
+            if mesh.is_interior(tw):
+                out.append(mesh.tip_vertex(mesh.next(tw)))
+        case _:
+            for v in mesh.adjacent_vertices(point.face):
+                out.append(v)
     return out^
 
 
@@ -2161,7 +2181,8 @@ def exact_geodesic_distance(
         The distance at each vertex (`inf` where unreached).
 
     Raises:
-        Error: If a face is not a triangle.
+        Error: If a face is not a triangle, or `v` is not a vertex of the mesh
+            (out of range or deleted).
     """
     var mmp = GeodesicAlgorithmExact(geom)
     mmp.propagate(geom, v)

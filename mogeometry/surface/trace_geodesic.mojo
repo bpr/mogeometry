@@ -68,7 +68,12 @@ from mogeometry.surface.halfedge_element_types import (
 )
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
-from mogeometry.surface.surface_point import SurfacePoint, SurfacePointType
+from mogeometry.surface.surface_point import (
+    SurfacePoint,
+    SurfacePointType,
+    _check_point,
+)
+from mogeometry.utilities.element import _check_element
 from mogeometry.utilities.utilities import PI, clamp, fmax, fmin
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
@@ -227,8 +232,8 @@ def _vec_to_edge(
 
 def _is_barrier(options: TraceOptions, e: Edge) -> Bool:
     """Returns whether an edge is a barrier edge."""
-    if options.barrier_edges:
-        return options.barrier_edges.value()[e]
+    if case .some(ref barrier_edges) = options.barrier_edges:
+        return barrier_edges[e]
     return False
 
 
@@ -263,7 +268,7 @@ def _trace_in_face_barycentric(
     vec_bary: Vector3,
     vec_dir: Vector2,
     vec_len: Float64,
-    hittable: SIMD[DType.bool, 4],
+    hittable: SIMD[.bool, 4],
     options: TraceOptions,
 ) raises -> _Step:
     """Takes the general step: from `start` along `vec_bary` (the same
@@ -278,7 +283,7 @@ def _trace_in_face_barycentric(
         return _Step.ended(SurfacePoint(face, end), vec_dir, 0.0)
 
     # the nearest crossing of a hittable edge the vector points out of
-    var t_ray = inf[DType.float64]()
+    var t_ray = inf[.float64]()
     var cross_he = Halfedge()
     var i_opp = -777
     var curr = mesh.halfedge(face)
@@ -374,7 +379,7 @@ def _trace_towards_edge(
     var start = Vector3.zero()
     start[k] = 1.0
     var fixed = permute_barycentric_to_canonical(mesh, from_root, root)
-    var hittable = SIMD[DType.bool, 4](fill=False)
+    var hittable = SIMD[.bool, 4](fill=False)
     hittable[(k + 1) % 3] = True
     return _trace_in_face_barycentric(
         geom, face, start, fixed, vec_dir, vec_len, hittable, options
@@ -419,7 +424,7 @@ def _trace_from_edge_into_face(
     start[k] = t
     start[(k + 1) % 3] = 1.0 - t
     var fixed = permute_barycentric_to_canonical(mesh, from_edge, face_he)
-    var hittable = SIMD[DType.bool, 4](fill=True)
+    var hittable = SIMD[.bool, 4](fill=True)
     hittable[k] = False
     return _trace_in_face_barycentric(
         geom,
@@ -481,7 +486,7 @@ def _trace_from_face(
         vec_bary,
         dir,
         vec_len,
-        SIMD[DType.bool, 4](fill=True),
+        SIMD[.bool, 4](fill=True),
         options,
     )
 
@@ -501,7 +506,7 @@ def _trace_from_vertex(
     var wedge = Halfedge()
     var relative = Vector2.zero()
     # if rounding puts the direction in no wedge, follow the nearest edge
-    var min_cross = inf[DType.float64]()
+    var min_cross = inf[.float64]()
     var min_he = Halfedge()
     var min_dir = Vector2.zero()
     var curr = mesh.halfedge(v)
@@ -625,9 +630,11 @@ def trace_geodesic(
         the length traced.
 
     Raises:
-        Error: If `options.error_on_problem` and the trace runs into
-            numerical trouble, or a face is not a triangle.
+        Error: If `options.error_on_problem` and the trace runs into numerical
+            trouble, a face is not a triangle, or `start` is at an element the
+            mesh does not have (out of range or deleted).
     """
+    _check_point(geom.mesh(), start, "trace_geodesic")
     _require(geom)
     var result = TraceGeodesicResult()
     result.has_path = options.include_path
@@ -643,16 +650,17 @@ def trace_geodesic(
     var dir = trace_vec.unit()
     result.length = length
     var step: _Step
-    if start.type == SurfacePointType.VERTEX:
-        step = _trace_from_vertex(geom, start.vertex, dir, length, options)
-    elif start.type == SurfacePointType.EDGE:
-        step = _trace_from_edge(
-            geom, start.edge, start.t_edge, dir, length, options
-        )
-    else:
-        step = _trace_from_face(
-            geom, start.face, start.face_coords, dir, length, options
-        )
+    match start.type:
+        case .VERTEX:
+            step = _trace_from_vertex(geom, start.vertex, dir, length, options)
+        case .EDGE:
+            step = _trace_from_edge(
+                geom, start.edge, start.t_edge, dir, length, options
+            )
+        case _:
+            step = _trace_from_face(
+                geom, start.face, start.face_coords, dir, length, options
+            )
     _trace_iterative(geom, result, step^, options)
     _unrequire(geom)
     return result^
@@ -682,9 +690,11 @@ def trace_geodesic(
         As the other `trace_geodesic()` overload.
 
     Raises:
-        Error: If `options.error_on_problem` and the trace runs into
-            numerical trouble, or a face is not a triangle.
+        Error: If `options.error_on_problem` and the trace runs into numerical
+            trouble, a face is not a triangle, or `start_face` is not a face of
+            the mesh (out of range or deleted).
     """
+    _check_element(geom.mesh(), start_face, "trace_geodesic")
     _require(geom)
     var result = TraceGeodesicResult()
     result.has_path = options.include_path
@@ -708,7 +718,7 @@ def trace_geodesic(
         vec,
         cartesian.unit(),
         cartesian.norm(),
-        SIMD[DType.bool, 4](fill=True),
+        SIMD[.bool, 4](fill=True),
         options,
     )
     _trace_iterative(geom, result, step^, options)

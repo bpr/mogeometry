@@ -3,13 +3,15 @@
 # (tests/data/exact_geodesics/) and exact answers.
 # ===----------------------------------------------------------------------=== #
 
-from std.math import acos, cos, inf, isfinite, isnan, sin, sqrt
+from std.math import cos, inf, isfinite, isnan, sqrt
 from std.memory import bitcast
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 
 from mogeometry import (
+    Edge,
     EdgeData,
     EdgeLengthGeometry,
+    Face,
     GeodesicAlgorithmExact,
     Halfedge,
     ManifoldSurfaceMesh,
@@ -18,7 +20,6 @@ from mogeometry import (
     Vector2,
     Vector3,
     Vertex,
-    VertexData,
     VertexPositionGeometry,
     displacement_length,
     exact_geodesic_distance,
@@ -39,7 +40,7 @@ comptime PI = 3.141592653589793
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 @fieldwise_init
@@ -95,7 +96,7 @@ struct Query(Copyable, Movable):
     def __init__(out self, name: String):
         self.name = name
         self.sources = List[Point]()
-        self.max_distance = inf[DType.float64]()
+        self.max_distance = inf[.float64]()
         self.stops = List[Point]()
         self.stride = 1
         self.vals = List[Float64]()
@@ -163,78 +164,79 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
+                case "query":
+                    c.queries.append(Query(String(x[1])))
+                case "sources":
+                    c.queries[len(c.queries) - 1].sources = _points(x)
+                case "max":
+                    c.queries[len(c.queries) - 1].max_distance = _bits(x[1])
+                case "stop":
+                    c.queries[len(c.queries) - 1].stops = _points(x)
+                case "vals":
+                    ref q = c.queries[len(c.queries) - 1]
+                    q.stride = atol(x[1])
+                    for j in range(atol(x[2])):
+                        q.vals.append(_bits(x[3 + j]))
+                case "closest":
+                    ref q = c.queries[len(c.queries) - 1]
+                    for j in range(atol(x[2])):
+                        q.closest.append(atol(x[3 + j]))
+                case "at":
+                    var k = 1
+                    var p = _point(x, k)
+                    c.queries[len(c.queries) - 1].ats.append(
+                        At(p^, _bits(x[k]), atol(x[k + 1]))
                     )
-            elif x[0] == "query":
-                c.queries.append(Query(String(x[1])))
-            elif x[0] == "sources":
-                c.queries[len(c.queries) - 1].sources = _points(x)
-            elif x[0] == "max":
-                c.queries[len(c.queries) - 1].max_distance = _bits(x[1])
-            elif x[0] == "stop":
-                c.queries[len(c.queries) - 1].stops = _points(x)
-            elif x[0] == "vals":
-                ref q = c.queries[len(c.queries) - 1]
-                q.stride = atol(x[1])
-                for j in range(atol(x[2])):
-                    q.vals.append(_bits(x[3 + j]))
-            elif x[0] == "closest":
-                ref q = c.queries[len(c.queries) - 1]
-                for j in range(atol(x[2])):
-                    q.closest.append(atol(x[3 + j]))
-            elif x[0] == "at":
-                var k = 1
-                var p = _point(x, k)
-                c.queries[len(c.queries) - 1].ats.append(
-                    At(p^, _bits(x[k]), atol(x[k + 1]))
-                )
-            elif x[0] == "trace":
-                var k = 1
-                var p = _point(x, k)
-                if x[k] == "threw":
-                    c.queries[len(c.queries) - 1].traces.append(
-                        Trace(p^, True, 0.0, List[Point]())
-                    )
-                else:
-                    var length = _bits(x[k])
-                    var n = atol(x[k + 1])
-                    k += 2
-                    var path = List[Point]()
-                    for _ in range(n):
-                        path.append(_point(x, k))
-                    c.queries[len(c.queries) - 1].traces.append(
-                        Trace(p^, False, length, path^)
-                    )
-            elif x[0] == "log":
-                c.queries[len(c.queries) - 1].logs.append(_vector_at(x))
-            elif x[0] == "grad":
-                c.queries[len(c.queries) - 1].grads.append(_vector_at(x))
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "trace":
+                    var k = 1
+                    var p = _point(x, k)
+                    if x[k] == "threw":
+                        c.queries[len(c.queries) - 1].traces.append(
+                            Trace(p^, True, 0.0, List[Point]())
+                        )
+                    else:
+                        var length = _bits(x[k])
+                        var n = atol(x[k + 1])
+                        k += 2
+                        var path = List[Point]()
+                        for _ in range(n):
+                            path.append(_point(x, k))
+                        c.queries[len(c.queries) - 1].traces.append(
+                            Trace(p^, False, length, path^)
+                        )
+                case "log":
+                    c.queries[len(c.queries) - 1].logs.append(_vector_at(x))
+                case "grad":
+                    c.queries[len(c.queries) - 1].grads.append(_vector_at(x))
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -277,7 +279,7 @@ def _segment_length(
     (raises if they share none)."""
     var f = shared_face(mesh, a, b)
     if f == type_of(f)():
-        raise Error(String("no shared face: ", a, " ", b))
+        raise Error(t"no shared face: {a} {b}")
     var h = mesh.halfedge(f)
     var tl = Vector3(
         lengths[mesh.edge(mesh.next(h))],
@@ -307,13 +309,13 @@ def _check_path(
     var is_source = False
     for s in sources:
         is_source = is_source or path[len(path) - 1] == s
-    assert_true(is_source, String(label, " ends at ", path[len(path) - 1]))
+    assert_true(is_source, String(t"{label} ends at {path[len(path) - 1]}"))
     var total = 0.0
     for i in range(len(path) - 1):
         total += _segment_length(mesh, lengths, path[i], path[i + 1])
     assert_true(
         abs(total - length) <= tol,
-        String(label, ": path length ", total, ", distance ", length),
+        String(t"{label}: path length {total}, distance {length}"),
     )
 
 
@@ -374,7 +376,7 @@ def test_matches_geometry_central() raises:
     for ref c in cases:
         var geom = _geometry(c)
         geom.require[Quantity.EDGE_LENGTHS]()
-        var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+        var lengths = geom.edge_lengths().copy()
         var mmp = GeodesicAlgorithmExact(geom)
         for ref q in c.queries:
             n_queries += 1
@@ -397,7 +399,7 @@ def test_matches_geometry_central() raises:
                     )
                     var r = _roundoffs(cs.distance, a.distance, scale)
                     worst_at = max(worst_at, r)
-                    assert_true(r <= TOLERANCE, String(label, " ", a.point))
+                    assert_true(r <= TOLERANCE, String(t"{label} {a.point}"))
                     assert_equal(cs.index, a.source, label)
                 continue
 
@@ -409,7 +411,7 @@ def test_matches_geometry_central() raises:
                 worst_vals = max(worst_vals, r)
                 assert_true(
                     r <= TOLERANCE,
-                    String(label, " v", v.index(), ": ", d[v], " ", q.vals[j]),
+                    String(t"{label} v{v.index()}: {d[v]} {q.vals[j]}"),
                 )
                 assert_equal(
                     mmp.closest_source(geom, v).index, q.closest[j], label
@@ -420,8 +422,8 @@ def test_matches_geometry_central() raises:
                 var cs = mmp.closest_source(geom, _surface_point(mesh, a.point))
                 var r = _roundoffs(cs.distance, a.distance, scale)
                 worst_at = max(worst_at, r)
-                assert_true(r <= TOLERANCE, String(label, " at ", a.point))
-                assert_equal(cs.index, a.source, String(label, " ", a.point))
+                assert_true(r <= TOLERANCE, String(t"{label} at {a.point}"))
+                assert_equal(cs.index, a.source, String(t"{label} {a.point}"))
 
             for t in q.traces:
                 n_traces += 1
@@ -441,7 +443,7 @@ def test_matches_geometry_central() raises:
                 )
                 var r = _roundoffs(mine.length, t.length, scale)
                 assert_true(r <= TOLERANCE, tl)
-                var gc_path = List[Point](copy=t.path)
+                var gc_path = t.path.copy()
                 var n = len(gc_path)
                 if (
                     n >= 2
@@ -481,7 +483,7 @@ def test_matches_geometry_central() raises:
                     var gc_points = List[SurfacePoint]()
                     for x in gc_path:
                         gc_points.append(_surface_point(mesh, x))
-                    var gc_length = inf[DType.float64]()
+                    var gc_length = inf[.float64]()
                     try:
                         gc_length = _polyline_length(mesh, lengths, gc_points)
                     except:
@@ -504,7 +506,9 @@ def test_matches_geometry_central() raises:
                     # segment; only the length is right
                     n_log_dup += 1
                     var r = _roundoffs(mine.norm(), l.value.norm(), scale)
-                    assert_true(r <= TOLERANCE, String(label, " log ", l.point))
+                    assert_true(
+                        r <= TOLERANCE, String(t"{label} log {l.point}")
+                    )
                     continue
                 if String(label, " ", l.point) in ties:
                     continue
@@ -522,7 +526,7 @@ def test_matches_geometry_central() raises:
                 worst_log = max(worst_log, r)
                 assert_true(
                     r <= TOLERANCE,
-                    String(label, " log ", l.point, ": ", mine, " ", l.value),
+                    String(t"{label} log {l.point}: {mine} {l.value}"),
                 )
 
             for g in q.grads:
@@ -545,7 +549,7 @@ def test_matches_geometry_central() raises:
                 worst_grad = max(worst_grad, r)
                 assert_true(
                     r <= TOLERANCE,
-                    String(label, " grad ", g.point, ": ", mine, " ", g.value),
+                    String(t"{label} grad {g.point}: {mine} {g.value}"),
                 )
     print(
         "  ",
@@ -647,7 +651,7 @@ def test_flat_grid() raises:
     var h = 0.25
     var geom = _grid(n, h)
     geom.require[Quantity.EDGE_LENGTHS]()
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var lengths = geom.edge_lengths().copy()
     var mmp = GeodesicAlgorithmExact(geom)
     ref mesh = geom.mesh()
     var center = mesh.vertex(4 * n + 4)
@@ -662,30 +666,31 @@ def test_flat_grid() raises:
         var xs = _planar(_position(geom, s))
         # the source's tangent basis: its first halfedge's direction
         var frame: Vector2
-        if s.type == SurfacePointType.VERTEX:
-            var he = mesh.halfedge(s.vertex)
-            frame = _planar(
-                geom.vertex_positions()[mesh.tip_vertex(he)]
-                - geom.vertex_positions()[mesh.tail_vertex(he)]
-            ).normalize()
-        elif s.type == SurfacePointType.EDGE:
-            var he = mesh.halfedge(s.edge)
-            frame = _planar(
-                geom.vertex_positions()[mesh.tip_vertex(he)]
-                - geom.vertex_positions()[mesh.tail_vertex(he)]
-            ).normalize()
-        else:
-            var he = mesh.halfedge(s.face)
-            frame = _planar(
-                geom.vertex_positions()[mesh.tip_vertex(he)]
-                - geom.vertex_positions()[mesh.tail_vertex(he)]
-            ).normalize()
+        match s.type:
+            case .VERTEX:
+                var he = mesh.halfedge(s.vertex)
+                frame = _planar(
+                    geom.vertex_positions()[mesh.tip_vertex(he)]
+                    - geom.vertex_positions()[mesh.tail_vertex(he)]
+                ).normalize()
+            case .EDGE:
+                var he = mesh.halfedge(s.edge)
+                frame = _planar(
+                    geom.vertex_positions()[mesh.tip_vertex(he)]
+                    - geom.vertex_positions()[mesh.tail_vertex(he)]
+                ).normalize()
+            case _:
+                var he = mesh.halfedge(s.face)
+                frame = _planar(
+                    geom.vertex_positions()[mesh.tip_vertex(he)]
+                    - geom.vertex_positions()[mesh.tail_vertex(he)]
+                ).normalize()
         for p in _probes(mesh):
             var label = String(s, " -> ", p)
             var xp = _planar(_position(geom, p))
             var want = (xp - xs).norm()
             var d = mmp.distance(geom, p)
-            assert_true(abs(d - want) <= tol, String(label, ": ", d, " ", want))
+            assert_true(abs(d - want) <= tol, String(t"{label}: {d} {want}"))
             var t = mmp.trace_back(geom, p)
             assert_true(abs(t.length - d) <= tol, label)
             _check_path(mesh, lengths, t.path, p, d, [s], tol, label)
@@ -703,17 +708,18 @@ def test_flat_grid() raises:
             var log_want = (xp - xs) / frame
             assert_true(
                 (log - log_want).norm() <= tol,
-                String(label, " log ", log, " ", log_want),
+                String(t"{label} log {log} {log_want}"),
             )
             # the gradient in the point's tangent basis
             var g = mmp.distance_gradient(geom, p)
             var he: Halfedge
-            if p.type == SurfacePointType.VERTEX:
-                he = mesh.halfedge(p.vertex)
-            elif p.type == SurfacePointType.EDGE:
-                he = mesh.halfedge(p.edge)
-            else:
-                he = mesh.halfedge(p.face)
+            match p.type:
+                case .VERTEX:
+                    he = mesh.halfedge(p.vertex)
+                case .EDGE:
+                    he = mesh.halfedge(p.edge)
+                case _:
+                    he = mesh.halfedge(p.face)
             var pframe = _planar(
                 geom.vertex_positions()[mesh.tip_vertex(he)]
                 - geom.vertex_positions()[mesh.tail_vertex(he)]
@@ -723,7 +729,7 @@ def test_flat_grid() raises:
             var g_want = ((xp - xs) / pframe).normalize()
             assert_true(
                 (g - g_want).norm() <= 1e-12,
-                String(label, " grad ", g, " ", g_want),
+                String(t"{label} grad {g} {g_want}"),
             )
 
 
@@ -778,7 +784,7 @@ def test_around_a_reflex_corner() raises:
             n_hidden += 1
             want = (xc - xs).norm() + (xp - xc).norm()
         var d = mmp.distance(geom, v)
-        assert_true(abs(d - want) <= 1e-13, String(xp, ": ", d, " ", want))
+        assert_true(abs(d - want) <= 1e-13, String(t"{xp}: {d} {want}"))
         var t = mmp.trace_back(geom, v)
         if hidden:
             var through = False
@@ -857,7 +863,7 @@ def test_saddle() raises:
                 )
             var d = mmp.distance(geom, p)
             assert_true(
-                abs(d - want) <= 1e-14, String(s, " -> ", p, ": ", d, " ", want)
+                abs(d - want) <= 1e-14, String(t"{s} -> {p}: {d} {want}")
             )
     assert_true(n_through >= 6)
 
@@ -950,7 +956,7 @@ def test_flat_torus_from_edge_lengths() raises:
         var di = _periodic(w // n - u // n, n)
         var dj = _periodic(w % n - u % n, n)
         lengths[e] = h * sqrt(Float64(di * di + dj * dj))
-    var copy = EdgeData[Float64](copy=lengths)
+    var copy = lengths.copy()
     var geom = EdgeLengthGeometry(mesh^, lengths^)
     ref m = geom.mesh()
     var mmp = GeodesicAlgorithmExact(geom)
@@ -960,7 +966,7 @@ def test_flat_torus_from_edge_lengths() raises:
         var j = _periodic(v.index() % n, n)
         var want = h * sqrt(Float64(i * i + j * j))
         var d = mmp.distance(geom, v)
-        assert_true(abs(d - want) <= 1e-15, String(v, ": ", d, " ", want))
+        assert_true(abs(d - want) <= 1e-15, String(t"{v}: {d} {want}"))
         var t = mmp.trace_back(geom, v)
         _check_path(
             m,
@@ -981,7 +987,7 @@ def test_several_sources() raises:
     var h = 0.2
     var geom = _grid(n, h)
     geom.require[Quantity.EDGE_LENGTHS]()
-    var lengths = EdgeData[Float64](copy=geom.edge_lengths())
+    var lengths = geom.edge_lengths().copy()
     ref mesh = geom.mesh()
     var sources: List[SurfacePoint] = [
         SurfacePoint(mesh.vertex(2 * n + 3)),
@@ -997,7 +1003,7 @@ def test_several_sources() raises:
     for p in _probes(mesh):
         var xp = _planar(_position(geom, p))
         var best = 0
-        var second = inf[DType.float64]()
+        var second = inf[.float64]()
         for i in range(1, len(xs)):
             var di = (xp - xs[i]).norm()
             if di < (xp - xs[best]).norm():
@@ -1051,7 +1057,7 @@ def test_stopping_early() raises:
             n_reached += 1
             assert_true(abs(part[v] - d[v]) <= 1e-15, String(v))
         else:
-            assert_equal(part[v], inf[DType.float64](), String(v))
+            assert_equal(part[v], inf[.float64](), String(v))
     assert_true(n_reached > 100)
 
     # a stop point
@@ -1110,7 +1116,7 @@ def test_errors_and_unreached_components() raises:
     var far = two.mesh().vertex(4)
     mmp.propagate(two, two.mesh().vertex(0))
     assert_equal(mmp.distance(two, two.mesh().vertex(1)), 1.0)
-    assert_equal(mmp.distance(two, far), inf[DType.float64]())
+    assert_equal(mmp.distance(two, far), inf[.float64]())
     assert_equal(mmp.closest_source(two, far).index, -1)
     assert_equal(len(mmp.trace_back(two, far).path), 0)
     assert_equal(mmp.log(two, far), Vector2.zero())
@@ -1136,6 +1142,43 @@ def test_errors_and_unreached_components() raises:
     var quad = make_manifold_surface_mesh_and_geometry(quads, qs)
     with assert_raises(contains="triangular"):
         _ = GeodesicAlgorithmExact(quad)
+
+
+def test_rejects_points_off_the_mesh() raises:
+    """A source, stop point, or query point out of range, or deleted,
+    raises."""
+    var geom = _grid(7, 0.2)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    var mmp = GeodesicAlgorithmExact(geom)
+    var v = SurfacePoint(geom.mesh().vertex(0))
+    mmp.propagate(geom, v)
+    for bad in [
+        SurfacePoint(dead),
+        SurfacePoint(Vertex(1_000_000)),
+        SurfacePoint(Edge(1_000_000), 0.5),
+        SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
+    ]:
+        with assert_raises(contains="there is no element"):
+            mmp.propagate(geom, [v, bad])
+        with assert_raises(contains="there is no element"):
+            mmp.propagate(geom, [v], stop_points=[bad])
+        with assert_raises(contains="there is no element"):
+            _ = mmp.closest_source(geom, bad)
+        with assert_raises(contains="there is no element"):
+            _ = mmp.distance(geom, bad)
+        with assert_raises(contains="there is no element"):
+            _ = mmp.trace_back(geom, bad)
+        with assert_raises(contains="there is no element"):
+            _ = mmp.distance_gradient(geom, bad)
+        with assert_raises(contains="there is no element"):
+            _ = mmp.log(geom, bad)
 
 
 def main() raises:

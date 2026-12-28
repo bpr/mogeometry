@@ -42,12 +42,12 @@ from molina.sparse import CSRMatrix
 
 def _bits(x: Float64) -> String:
     """Returns the bit pattern of `x` as a decimal integer."""
-    return String(Int(bitcast[DType.int64](x)))
+    return String(Int(bitcast[.int64](x)))
 
 
 def _float(word: StringSpan) raises -> Float64:
     """Returns the double whose bit pattern is the decimal integer `word`."""
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 def _matrix(name: String, a: CSRMatrix) -> String:
@@ -68,18 +68,23 @@ def _export(
     var nv = len(positions) // 3
     var vertices = real_array(nv, 3)
     for i in range(len(positions)):
+        # SAFETY: `positions` holds whole points, so `vertices` has as many
+        # entries.
         vertices.unsafe_set(i, positions[i])
     var sc = SimplicialComplex(vertices, int_array_from_rows(faces, 3))
     var out = String("mesh ", name, "\n")
     ref edges = sc[1].simplices
     out += String("edges ", sc[1].num_simplices)
     for i in range(2 * sc[1].num_simplices):
+        # SAFETY: `edges` has two vertices per edge.
         out += String(" ", Int(edges.unsafe_get(i)))
     out += "\n"
     ref tris = sc[2].simplices
     out += String("faces ", sc[2].num_simplices)
     for i in range(sc[2].num_simplices):
         for j in range(3):
+            # SAFETY: `tris` has three vertices per triangle, and there is a
+            # parity for each.
             out += String(" ", Int(tris.unsafe_get(3 * i + j)))
         out += String(" ", Int(sc[2].simplex_parity.unsafe_get(i)))
     out += "\n"
@@ -91,7 +96,7 @@ def _export(
         out += "\n"
     out += _matrix("d0", sc[0].d) + "\n"
     out += _matrix("d1", sc[1].d) + "\n"
-    var d0 = CSRMatrix(copy=sc[0].d)
+    var d0 = sc[0].d.copy()
     var lap = d0.transpose() @ (CSRMatrix.diag(sc[1].star.values) @ d0)
     out += _matrix("laplacian", lap) + "\nend\n"
     return out
@@ -120,20 +125,23 @@ def main() raises:
         while lines[i] != "end":
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    triangles = triangles and atol(y[0]) == 3
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1])):
-                    positions.append(_float(x[2 + k]))
-            elif x[0] == "split" or x[0] == "flip" or x[0] == "collapse":
-                mutated = True
+            match x[0]:
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        triangles = triangles and atol(y[0]) == 3
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1])):
+                        positions.append(_float(x[2 + k]))
+                case "split" | "flip" | "collapse":
+                    mutated = True
+                case _:
+                    pass
         i += 1
         if triangles and not mutated:
             out += _export(name, faces, positions)

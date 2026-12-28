@@ -64,9 +64,7 @@ from mogeometry.surface.barycentric_vector import BarycentricVector
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     Edge,
-    EdgeData,
     Face,
-    Halfedge,
     Vertex,
     VertexData,
 )
@@ -202,9 +200,8 @@ struct _PointsOnLevelSet(Movable):
         var key = p.vertex.index()
         if p.type == SurfacePointType.EDGE:
             key = self.n_vertices + p.edge.index()
-        var found = self.index.get(key)
-        if found:
-            return found.value()
+        if case .some(found) = self.index.get(key):
+            return found
         self.index[key] = len(self.points)
         self.points.append(p)
         return len(self.points) - 1
@@ -237,7 +234,7 @@ def _join(segments: List[_Segment], n_points: Int) -> List[List[_Segment]]:
             break
         used[last] = True
         var chain = List[_Segment]()
-        chain.append(_Segment(copy=segments[last]))
+        chain.append(segments[last].copy())
         # extend the front
         var point = segments[last].end
         while True:
@@ -250,7 +247,7 @@ def _join(segments: List[_Segment], n_points: Int) -> List[List[_Segment]]:
                 break
             var i = candidates[k]
             used[i] = True
-            chain.append(_Segment(copy=segments[i]))
+            chain.append(segments[i].copy())
             point = segments[i].end
         # extend the back
         var front = List[_Segment]()
@@ -265,13 +262,13 @@ def _join(segments: List[_Segment], n_points: Int) -> List[List[_Segment]]:
                 break
             var i = candidates[k]
             used[i] = True
-            front.append(_Segment(copy=segments[i]))
+            front.append(segments[i].copy())
             point = segments[i].start
         var joined = List[_Segment]()
         for k in range(len(front) - 1, -1, -1):
-            joined.append(_Segment(copy=front[k]))
+            joined.append(front[k].copy())
         for s in chain:
-            joined.append(_Segment(copy=s))
+            joined.append(s.copy())
         chains.append(joined^)
     return chains^
 

@@ -55,7 +55,7 @@ from mogeometry.surface.mesh_graph_algorithms import (
 from mogeometry.surface.signpost_intrinsic_triangulation import (
     SignpostIntrinsicTriangulation,
 )
-from mogeometry.surface.surface_point import SurfacePoint
+from mogeometry.surface.surface_point import SurfacePoint, _check_point
 from mogeometry.surface.trace_geodesic import trace_geodesic
 from mogeometry.surface.vector_heat_method import VectorHeatMethodSolver
 from mogeometry.utilities.vector2 import Vector2
@@ -129,8 +129,14 @@ def compute_geodesic_centroidal_voronoi_tessellation(
         The sites (and, if asked for, the cells' shares).
 
     Raises:
-        Error: If there are no sites, or a solve or trace fails.
+        Error: If there are no sites, a solve or trace fails, or an initial
+            site is at an element the mesh does not have (out of range or
+            deleted).
     """
+    for ref p in options.initial_sites:
+        _check_point(
+            geom.mesh(), p, "compute_geodesic_centroidal_voronoi_tessellation"
+        )
     if not options.use_delaunay:
         return _voronoi(geom, options)
     var tri = SignpostIntrinsicTriangulation(geom)
@@ -179,11 +185,11 @@ def _farthest_points(
     """Returns `n` vertices spread by farthest point sampling along edges,
     starting at the vertex farthest from vertex 0."""
     ref mesh = geom.mesh()
-    var nearest = VertexData[Float64](mesh, inf[DType.float64]())
+    var nearest = VertexData[Float64](mesh, inf[.float64]())
     var sites = List[SurfacePoint]()
     var next = Vertex(0)
     var first = vertex_dijkstra_distance_within_radius(
-        geom, Vertex(0), inf[DType.float64]()
+        geom, Vertex(0), inf[.float64]()
     )
     var far = -1.0
     for item in first.items():
@@ -193,7 +199,7 @@ def _farthest_points(
     for _ in range(n):
         sites.append(SurfacePoint(next))
         var d = vertex_dijkstra_distance_within_radius(
-            geom, next, inf[DType.float64]()
+            geom, next, inf[.float64]()
         )
         for item in d.items():
             nearest[item.key] = min(nearest[item.key], item.value)

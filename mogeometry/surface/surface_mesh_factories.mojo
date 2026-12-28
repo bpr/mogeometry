@@ -152,7 +152,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         for h in self.mesh.halfedges():
             orient_before.append(self.mesh.orientation(h))
         self.mesh.orient_faces_by_majority()
-        var param = CornerData[Vector2](copy=self.param)
+        var param = self.param.copy()
         for f in self.mesh.faces():
             var h0 = self.mesh.halfedge(f)
             if self.mesh.orientation(h0) == orient_before[h0.index()]:
@@ -349,25 +349,14 @@ def _check_param(
         return
     if len(param_coordinates) != len(polygons):
         raise Error(
-            String(
-                len(param_coordinates),
-                " lists of texture coordinates for ",
-                len(polygons),
-                " faces",
-            )
+            t"{len(param_coordinates)} lists of texture coordinates for"
+            t" {len(polygons)} faces"
         )
     for i in range(len(polygons)):
         if len(param_coordinates[i]) != len(polygons[i]):
             raise Error(
-                String(
-                    "face ",
-                    i,
-                    " has ",
-                    len(polygons[i]),
-                    " corners and ",
-                    len(param_coordinates[i]),
-                    " texture coordinates",
-                )
+                t"face {i} has {len(polygons[i])} corners and"
+                t" {len(param_coordinates[i])} texture coordinates"
             )
 
 
@@ -381,9 +370,7 @@ def _positions(
     """
     var n = mesh.element_capacity(ElementKind.VERTEX)
     if len(vertex_positions) < n:
-        raise Error(
-            String(len(vertex_positions), " positions for ", n, " vertices")
-        )
+        raise Error(t"{len(vertex_positions)} positions for {n} vertices")
     var values = List[Vector3](capacity=n)
     for i in range(n):
         values.append(vertex_positions[i])

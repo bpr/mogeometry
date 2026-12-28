@@ -69,6 +69,7 @@ var d = solver.compute_distance(geom, [SurfacePoint(v)])  # unsigned
 """
 
 from std.math import hypot
+from std.os import abort
 
 from molina import (
     CSRMatrix,
@@ -95,6 +96,7 @@ from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_point import (
     SurfacePoint,
     SurfacePointType,
+    _check_point,
     shared_edge,
     shared_face,
 )
@@ -118,7 +120,7 @@ struct LevelSetConstraint(Equatable, ImplicitlyCopyable, Writable):
     """Selects the level sets of the distance the sources are held to."""
 
     # ===------------------------------------------------------------------=== #
-    # Aliases
+    # Comptime members
     # ===------------------------------------------------------------------=== #
 
     comptime NONE = LevelSetConstraint(0)
@@ -173,12 +175,13 @@ struct LevelSetConstraint(Equatable, ImplicitlyCopyable, Writable):
         Args:
             writer: The destination.
         """
-        if self._code == 0:
-            writer.write("none")
-        elif self._code == 1:
-            writer.write("zero_set")
-        else:
-            writer.write("multiple")
+        match self._code:
+            case 0:
+                writer.write("none")
+            case 1:
+                writer.write("zero_set")
+            case _:
+                writer.write("multiple")
 
 
 struct SignedHeatOptions(ImplicitlyCopyable, Movable):
@@ -258,13 +261,8 @@ def _halfedge_between(
         if mesh.tip_vertex(he) == b:
             return he
     raise Error(
-        String(
-            "SignedHeatSolver: the nodes ",
-            a,
-            " and ",
-            b,
-            " of an unsigned curve are not joined by an edge",
-        )
+        t"SignedHeatSolver: the nodes {a} and {b} of an unsigned curve are not"
+        t" joined by an edge"
     )
 
 
@@ -273,9 +271,7 @@ def _segment(
 ) raises -> BarycentricVector:
     """Returns the vector from `a` to `b`, raising if they coincide."""
     if a == b:
-        raise Error(
-            String("SignedHeatSolver: consecutive nodes coincide at ", a)
-        )
+        raise Error(t"SignedHeatSolver: consecutive nodes coincide at {a}")
     return BarycentricVector.between(mesh, a, b)
 
 
@@ -461,6 +457,8 @@ def _ground(
     var grounded = List[Bool](length=n, fill=False)
     var seen = List[Bool](length=n_groups, fill=False)
     for i in range(n):
+        # SAFETY: `b` has an entry per vertex, as `group` does (the caller's
+        # contract).
         sums[group[i]] += b.unsafe_get(i)
         sizes[group[i]] += 1
         if not seen[group[i]]:
@@ -470,6 +468,7 @@ def _ground(
     for i in range(n):
         var g = group[i]
         if not grounded[i]:
+            # SAFETY: `b` (as above) and `out` have `n` entries.
             out.unsafe_set(i, b.unsafe_get(i) - sums[g] / Float64(sizes[g]))
     return (grounded^, out^)
 
@@ -519,11 +518,15 @@ def _solve_with_constraints(
         var size = n + a.m
         var big = real_vector(size)
         for i in range(n):
+            # SAFETY: `big` has `n + a.m` entries, and `b` has `n`
+            # (`_ground()`).
             big.unsafe_set(i, b.unsafe_get(i))
         var lhs = CSRMatrix.from_coo(size, size, rows, cols, vals)
         var soln = SparseLU(lhs).solve(big)
         var phi = real_vector(n)
         for i in range(n):
+            # SAFETY: `phi` has `n` entries, and `soln` has as many as `big`:
+            # at least `n`.
             phi.unsafe_set(i, soln.unsafe_get(i))
         return phi^
     # w A^T A, row by row
@@ -556,16 +559,17 @@ def _node_entries(
 ):
     """Adds `scale` times the interpolation weights of `p` at its
     vertices, in row `r`."""
-    if p.type == SurfacePointType.VERTEX:
-        a.add(r, index[p.vertex], scale)
-    elif p.type == SurfacePointType.EDGE:
-        a.add(r, index[mesh.first_vertex(p.edge)], scale * (1.0 - p.t_edge))
-        a.add(r, index[mesh.second_vertex(p.edge)], scale * p.t_edge)
-    else:
-        var k = 0
-        for v in mesh.adjacent_vertices(p.face):
-            a.add(r, index[v], scale * p.face_coords[k])
-            k += 1
+    match p.type:
+        case SurfacePointType.VERTEX:
+            a.add(r, index[p.vertex], scale)
+        case SurfacePointType.EDGE:
+            a.add(r, index[mesh.first_vertex(p.edge)], scale * (1.0 - p.t_edge))
+            a.add(r, index[mesh.second_vertex(p.edge)], scale * p.t_edge)
+        case _:
+            var k = 0
+            for v in mesh.adjacent_vertices(p.face):
+                a.add(r, index[v], scale * p.face_coords[k])
+                k += 1
 
 
 def _level_set_constraints(
@@ -669,7 +673,7 @@ struct SignedHeatSolver(Movable):
         )
         self._n_vertices = mesh.n_vertices()
         self._n_edges = mesh.n_edges()
-        self._mass = CSRMatrix(copy=geom.crouzeix_raviart_mass_matrix())
+        self._mass = geom.crouzeix_raviart_mass_matrix().copy()
         self._double_mass = List[Float64](length=self._n_edges, fill=0.0)
         for e in mesh.edges():
             var area = 0.0
@@ -725,12 +729,19 @@ struct SignedHeatSolver(Movable):
 
         Raises:
             Error: If there are no sources, the geometry has another number of
-            vertices or edges, or a source is malformed (see the module
-            doc string).
+                vertices or edges, a source is malformed (see the module doc
+                string), or a source is at an element the mesh does not have
+                (out of range or deleted).
         """
         self._check(geom)
         if len(curves) == 0 and len(points) == 0:
             raise Error("SignedHeatSolver.compute_distance: no sources")
+        comptime CALLER = "SignedHeatSolver.compute_distance"
+        for ref curve in curves:
+            for ref node in curve.nodes:
+                _check_point(geom.mesh(), node, CALLER)
+        for ref p in points:
+            _check_point(geom.mesh(), p, CALLER)
         var processed = self._preprocess_curves(geom.mesh(), curves)
         var xt = self._integrate_vector_heat_flow(
             geom, processed, points, options
@@ -799,16 +810,9 @@ struct SignedHeatSolver(Movable):
             or mesh.n_edges() != self._n_edges
         ):
             raise Error(
-                String(
-                    "SignedHeatSolver: built on ",
-                    self._n_vertices,
-                    " vertices and ",
-                    self._n_edges,
-                    " edges, given a geometry with ",
-                    mesh.n_vertices(),
-                    " and ",
-                    mesh.n_edges(),
-                )
+                t"SignedHeatSolver: built on {self._n_vertices} vertices and"
+                t" {self._n_edges} edges, given a geometry with"
+                t" {mesh.n_vertices()} and {mesh.n_edges()}"
             )
 
     def _preprocess_curves(
@@ -821,11 +825,8 @@ struct SignedHeatSolver(Movable):
             var n = len(curve.nodes)
             if n < 2:
                 raise Error(
-                    String(
-                        "SignedHeatSolver: a curve of ",
-                        n,
-                        " nodes (at least two are needed)",
-                    )
+                    t"SignedHeatSolver: a curve of {n} nodes (at least two are"
+                    t" needed)"
                 )
             var nodes = List[SurfacePoint]()
             for i in range(n - 1):
@@ -991,13 +992,17 @@ struct SignedHeatSolver(Movable):
             if curve.is_signed:
                 _signed_curve_source(mesh, index, lengths, curve, x0)
             else:
+                guard case .some(ref in_vertex) = (
+                    self._halfedge_vectors_in_vertex
+                ) else:
+                    abort("the vectors were computed above")
                 _unsigned_curve_source(
                     mesh,
                     index,
                     lengths,
                     angles,
                     geom.corner_scaled_angles(),
-                    self._halfedge_vectors_in_vertex.value(),
+                    in_vertex,
                     curve,
                     x0,
                 )
@@ -1008,10 +1013,14 @@ struct SignedHeatSolver(Movable):
         if not options.preserve_source_normals:
             var b = real_vector(2 * ne)
             for i in range(ne):
+                # SAFETY: `b` has `2 ne` entries.
                 b.unsafe_set(2 * i, x0[i].x)
                 b.unsafe_set(2 * i + 1, x0[i].y)
-            var x = self._vector_heat.value().solve(b)
+            guard case .some(ref vector_heat) = self._vector_heat else:
+                abort("_ensure_vector_heat() built the system")
+            var x = vector_heat.solve(b)
             for i in range(ne):
+                # SAFETY: The solution has as many entries as `b`: `2 ne`.
                 xt[i] = Vector2(x.unsafe_get(2 * i), x.unsafe_get(2 * i + 1))
         else:
             xt = self._solve_preserving_normals(
@@ -1035,7 +1044,8 @@ struct SignedHeatSolver(Movable):
         component held at zero: a saddle system in the two-block
         layout."""
         var ne = self._n_edges
-        ref lap = self._double_laplacian.value()
+        guard case .some(ref lap) = self._double_laplacian else:
+            abort("the caller built the double Laplacian")
         var rows = List[Int]()
         var cols = List[Int]()
         var vals = List[Float64]()
@@ -1094,11 +1104,13 @@ struct SignedHeatSolver(Movable):
         var lhs = CSRMatrix.from_coo(size, size, rows, cols, vals)
         var rhs = real_vector(size)
         for i in range(ne):
+            # SAFETY: `rhs` has `2 ne + m` entries.
             rhs.unsafe_set(i, x0[i].x)
             rhs.unsafe_set(ne + i, x0[i].y)
         var soln = SparseLU(lhs).solve(rhs)
         var xt = List[Vector2](capacity=ne)
         for i in range(ne):
+            # SAFETY: The solution has as many entries as `rhs`, `2 ne + m`.
             xt.append(Vector2(soln.unsafe_get(i), soln.unsafe_get(ne + i)))
         return xt^
 
@@ -1137,33 +1149,46 @@ struct SignedHeatSolver(Movable):
                 var w2 = geom.halfedge_cotan_weights()[he_b] * e2.dot(
                     mesh, lengths, yj
                 )
+                # SAFETY: `div` has an entry per vertex (`_check()` compared
+                # the counts), and `v` is live, so its dense index is below
+                # `nv`.
                 div.unsafe_set(i, div.unsafe_get(i) + w1)
                 div.unsafe_set(i, div.unsafe_get(i) + w2)
         geom.unrequire[Q.HALFEDGE_COTAN_WEIGHTS]()
 
         var phi: RealArray
         var constraint = options.level_set_constraint
-        if constraint == LevelSetConstraint.NONE:
-            self._ensure_poisson(geom)
-            phi = self._poisson.value().solve(div)
-        elif constraint == LevelSetConstraint.ZERO_SET:
-            phi = _integrate_with_zero_set(geom, div, curves, points, options)
-        else:
-            phi = _integrate_with_level_sets(geom, div, curves, options)
+        match constraint:
+            case LevelSetConstraint.NONE:
+                self._ensure_poisson(geom)
+                guard case .some(ref poisson) = self._poisson else:
+                    abort("_ensure_poisson() built the system")
+                phi = poisson.solve(div)
+            case LevelSetConstraint.ZERO_SET:
+                phi = _integrate_with_zero_set(
+                    geom, div, curves, points, options
+                )
+            case _:
+                phi = _integrate_with_level_sets(geom, div, curves, options)
         ref mesh2 = geom.mesh()
         var shift: Float64
         for i in range(nv):
+            # SAFETY: `phi` has an entry per vertex: `nv`.
             phi.unsafe_set(i, -phi.unsafe_get(i))
         if len(curves) > 0:
             shift = _average_on_source(
                 mesh2, geom.vertex_indices(), geom.edge_lengths(), phi, curves
             )
         else:
+            # SAFETY: `phi` has `nv` entries, and `compute_distance()` requires
+            # a source, so the mesh has a vertex.
             shift = phi.unsafe_get(0)
             for i in range(nv):
                 shift = min(shift, phi.unsafe_get(i))
         var out = VertexData[Float64](mesh2, 0.0)
         for v in mesh2.vertices():
+            # SAFETY: `phi` has `nv` entries, and `v` is live, so its dense
+            # index is below `nv`.
             out[v] = phi.unsafe_get(geom.vertex_indices()[v]) - shift
         geom.unrequire[Q.VERTEX_INDICES]()
         geom.unrequire[Q.EDGE_LENGTHS]()
@@ -1267,13 +1292,8 @@ def _tangent_halfedge(
     while True:
         if not mesh.is_interior(curr):
             raise Error(
-                String(
-                    (
-                        "SignedHeatSolver: an unsigned curve ends at the"
-                        " boundary vertex "
-                    ),
-                    v,
-                )
+                t"SignedHeatSolver: an unsigned curve ends at the boundary"
+                t" vertex {v}"
             )
         angle += scaled[mesh.corner(curr)]
         if angle >= theta:
@@ -1281,9 +1301,7 @@ def _tangent_halfedge(
         curr = mesh.twin(mesh.next(mesh.next(curr)))
         if curr == start:
             break
-    raise Error(
-        String("SignedHeatSolver: no halfedge at ", v, " for direction ", vec)
-    )
+    raise Error(t"SignedHeatSolver: no halfedge at {v} for direction {vec}")
 
 
 def _corner_weights(
@@ -1610,6 +1628,7 @@ def _integrate_with_zero_set(
     var seen = List[Bool](length=n_components, fill=False)
     for i in range(n):
         if group[i] >= 0:
+            # SAFETY: The caller's `rhs` has an entry per vertex: `n`.
             sums[group[i]] += rhs.unsafe_get(i)
             sizes[group[i]] += 1
             if not seen[group[i]]:
@@ -1618,6 +1637,7 @@ def _integrate_with_zero_set(
     for i in range(n):
         if fixed[i] or grounded[i]:
             continue
+        # SAFETY: `rhs` (as above) and `b` have `n` entries.
         var v = rhs.unsafe_get(i)
         if group[i] >= 0:
             v -= sums[group[i]] / Float64(sizes[group[i]])
@@ -1702,6 +1722,8 @@ def _average_on_source(
             var mid = _mid_segment_point(mesh, a, b)
             var k = 0
             for v in mesh.adjacent_vertices(mid.face):
+                # SAFETY: `phi` has an entry per vertex, and the vertices of a
+                # face are live, with dense indices below that.
                 shift += mid.face_coords[k] * length * phi.unsafe_get(index[v])
                 k += 1
             normalization += length

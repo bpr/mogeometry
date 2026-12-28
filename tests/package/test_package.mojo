@@ -1,6 +1,5 @@
-# Smoke test for the packaged mogeometry (run by conda.recipe/recipe.yaml):
-# imports the installed mogeometry.mojoc (and molina.mojoc, from the molina
-# package), builds a flat triangulated grid, and checks the heat method's
+# Smoke test for the published package (docs/publishing.md): builds a flat
+# triangulated grid with the installed mogeometry, and checks the heat method's
 # geodesic distance from its center against the Euclidean one.
 
 from std.math import sqrt
@@ -49,5 +48,5 @@ def main() raises:
         var r = h * sqrt(Float64(i * i + j * j))
         if r > 0.25:
             worst = max(worst, abs(d[v] - r) / r)
-    assert_true(worst < 0.1, String("worst relative error ", worst))
+    assert_true(worst < 0.1, String(t"worst relative error {worst}"))
     print("mogeometry package OK")

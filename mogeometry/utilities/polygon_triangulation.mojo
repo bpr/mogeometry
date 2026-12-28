@@ -91,9 +91,9 @@ def triangulate_polygon(
     by their place in `polygon` (from 0 to `len(polygon) - 1`), not by
     vertex index. Corners are tried in order starting from corner 1, so a
     polygon whose fan from corner 0 is a triangulation of it (a strictly
-    convex one, for example) gets that fan: `[0, 1, 2, 0, 2, 3, ...]`. The module's doc
-    string describes the method and what happens to input that is not a
-    simple polygon.
+    convex one, for example) gets that fan: `[0, 1, 2, 0, 2, 3, ...]`. The
+    module's doc string describes the method and what happens to input that is
+    not a simple polygon.
 
     Args:
         positions: The vertex positions.
@@ -109,19 +109,12 @@ def triangulate_polygon(
     """
     var n = len(polygon)
     if n < 3:
-        raise Error(
-            String("triangulate_polygon: polygon has ", n, " corners, not 3")
-        )
+        raise Error(t"triangulate_polygon: polygon has {n} corners, not 3")
     for v in polygon:
         if v < 0 or v >= len(positions):
             raise Error(
-                String(
-                    "triangulate_polygon: vertex ",
-                    v,
-                    " out of range (",
-                    len(positions),
-                    " positions)",
-                )
+                t"triangulate_polygon: vertex {v} out of range"
+                t" ({len(positions)} positions)"
             )
     var out = List[Int](capacity=3 * (n - 2))
     if n == 3:

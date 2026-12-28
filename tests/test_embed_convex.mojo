@@ -48,7 +48,7 @@ ellipsoid: the codes' rounding differences grow by its condition."""
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Lines(Movable):
@@ -112,9 +112,7 @@ def test_matches_geometry_central() raises:
             var scaled = EdgeData[Float64](mesh, 0.0)
             for e in mesh.edges():
                 scaled[e] = scale * lengths[e]
-            var geom = EdgeLengthGeometry(
-                ManifoldSurfaceMesh(copy=mesh), scaled^
-            )
+            var geom = EdgeLengthGeometry(mesh.copy(), scaled^)
             var embedder = ConvexEmbedder(geom, options)
             var x = lines.next()
             assert_equal(x[0], "success", label)
@@ -126,7 +124,7 @@ def test_matches_geometry_central() raises:
                 continue
             assert_true(embedder.init(), label)
             var success = embedder.embed()
-            assert_equal(success, x[1] == "1", String(label, ": success"))
+            assert_equal(success, x[1] == "1", String(t"{label}: success"))
             embedder.refresh_vertex_coordinates()
             ref m = embedder.tri.mesh()
             x = lines.next()
@@ -143,7 +141,7 @@ def test_matches_geometry_central() raises:
                         m.vertex(m.next(m.next(h))).index(),
                     ],
                     expected_faces[k],
-                    String(label, ": face ", k),
+                    String(t"{label}: face {k}"),
                 )
                 k += 1
             var size = scale * mean
@@ -154,7 +152,7 @@ def test_matches_geometry_central() raises:
                     size * EPS
                 )
                 worst = max(worst, d)
-                assert_true(d <= TOLERANCE, String(label, ": r ", d))
+                assert_true(d <= TOLERANCE, String(t"{label}: r {d}"))
             x = lines.next()
             assert_equal(x[0], "x", label)
             for v in m.vertices():
@@ -162,7 +160,7 @@ def test_matches_geometry_central() raises:
                 var p = Vector3(_bits(x[i]), _bits(x[i + 1]), _bits(x[i + 2]))
                 var d = (embedder.embedding[v] - p).norm() / (size * EPS)
                 worst = max(worst, d)
-                assert_true(d <= TOLERANCE, String(label, ": x ", d))
+                assert_true(d <= TOLERANCE, String(t"{label}: x {d}"))
             assert_equal(lines.next()[0], "done", label)
             n_queries += 1
     print("worst:", worst, "roundoffs over", n_queries, "queries")
@@ -250,7 +248,7 @@ def test_a_convex_polyhedron_comes_back() raises:
         assert_true(r.success, r.message)
         var e = _congruence_error(geom, r.geometry.value())
         # geometry-central fails at 1e-3 (its margins are absolute)
-        assert_true(e < 1e-6 * scale, String("scale ", scale, ": ", e))
+        assert_true(e < 1e-6 * scale, String(t"scale {scale}: {e}"))
 
 
 def test_texture_coordinates() raises:

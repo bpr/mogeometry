@@ -7,7 +7,12 @@
 from std.collections import Dict
 from std.math import sqrt
 from std.memory import bitcast
-from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from std.testing import (
+    TestSuite,
+    assert_equal,
+    assert_raises,
+    assert_true,
+)
 
 from mogeometry import (
     EdgeData,
@@ -33,7 +38,7 @@ comptime EPS = 2.220446049250313e-16
 
 
 def _bits(word: StringSpan) raises -> Float64:
-    return bitcast[DType.float64](Int64(atol(word)))
+    return bitcast[.float64](Int64(atol(word)))
 
 
 struct Query(Copyable, Movable):
@@ -75,40 +80,41 @@ def _cases() raises -> List[MeshCase]:
         var w = lines[i].split(" ")
         i += 1
         if w[0] != "mesh":
-            raise Error(String("unexpected line: ", w[0]))
+            raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var x = lines[i].split(" ")
             i += 1
-            if x[0] == "end":
-                break
-            elif x[0] == "file":
-                c.file = String(x[1])
-            elif x[0] == "faces":
-                for _ in range(atol(x[1])):
-                    var y = lines[i].split(" ")
-                    i += 1
-                    var face = List[Int]()
-                    for k in range(1, len(y)):
-                        face.append(atol(y[k]))
-                    c.faces.append(face^)
-            elif x[0] == "positions":
-                for k in range(atol(x[1]) // 3):
-                    c.positions.append(
-                        Vector3(
-                            _bits(x[2 + 3 * k]),
-                            _bits(x[3 + 3 * k]),
-                            _bits(x[4 + 3 * k]),
+            match x[0]:
+                case "end":
+                    break
+                case "file":
+                    c.file = String(x[1])
+                case "faces":
+                    for _ in range(atol(x[1])):
+                        var y = lines[i].split(" ")
+                        i += 1
+                        var face = List[Int]()
+                        for k in range(1, len(y)):
+                            face.append(atol(y[k]))
+                        c.faces.append(face^)
+                case "positions":
+                    for k in range(atol(x[1]) // 3):
+                        c.positions.append(
+                            Vector3(
+                                _bits(x[2 + 3 * k]),
+                                _bits(x[3 + 3 * k]),
+                                _bits(x[4 + 3 * k]),
+                            )
                         )
-                    )
-            elif x[0] == "query":
-                var q = Query(atol(x[1]), _bits(x[2]))
-                for j in range(atol(x[3])):
-                    q.vertices.append(atol(x[4 + 2 * j]))
-                    q.distances.append(_bits(x[5 + 2 * j]))
-                c.queries.append(q^)
-            else:
-                raise Error(String("unexpected line: ", x[0]))
+                case "query":
+                    var q = Query(atol(x[1]), _bits(x[2]))
+                    for j in range(atol(x[3])):
+                        q.vertices.append(atol(x[4 + 2 * j]))
+                        q.distances.append(_bits(x[5 + 2 * j]))
+                    c.queries.append(q^)
+                case _:
+                    raise Error(t"unexpected line: {x[0]}")
         out.append(c^)
     return out^
 
@@ -144,16 +150,16 @@ def _check_against_exact(
     var worst = 0.0
     for entry in near.items():
         var want = exact[entry.key]
-        assert_true(entry.value <= radius, String(what, ": beyond the radius"))
+        assert_true(entry.value <= radius, String(t"{what}: beyond the radius"))
         var diff = abs(entry.value - want)
         worst = max(worst, diff)
         assert_true(
             diff <= tol,
-            String(what, ", ", entry.key, ": ", entry.value, " vs MMP ", want),
+            String(t"{what}, {entry.key}: {entry.value} vs MMP {want}"),
         )
     for v in mesh.vertices():
         if exact[v] <= radius - tol:
-            assert_true(v in near, String(what, ", ", v, ": missing"))
+            assert_true(v in near, String(t"{what}, {v}: missing"))
     return worst
 
 
@@ -167,7 +173,7 @@ def test_matches_geometry_central() raises:
     var n_vertices = 0
     for c in _cases():
         var geom = _geometry(c)
-        var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+        var mesh = geom.mesh().copy()
         for q in c.queries:
             var what = String(c.name, " from ", q.center, " r=", q.radius)
             var center = mesh.vertex(q.center)
@@ -179,32 +185,23 @@ def test_matches_geometry_central() raises:
             for j in range(len(q.vertices)):
                 reference[mesh.vertex(q.vertices[j])] = q.distances[j]
             for entry in reference.items():
-                var d = near.get(entry.key)
-                if not d:
+                guard case .some(d) = near.get(entry.key) else:
                     assert_true(
                         entry.value >= q.radius - tol,
-                        String(what, ", ", entry.key, ": missing"),
+                        String(t"{what}, {entry.key}: missing"),
                     )
                     continue
-                var diff = abs(d.value() - entry.value)
+                var diff = abs(d - entry.value)
                 worst_ref = max(worst_ref, diff / (EPS * q.radius))
                 assert_true(
                     diff <= tol,
-                    String(
-                        what,
-                        ", ",
-                        entry.key,
-                        ": ",
-                        d.value(),
-                        " vs ",
-                        entry.value,
-                    ),
+                    String(t"{what}, {entry.key}: {d} vs {entry.value}"),
                 )
             for entry in near.items():
                 if entry.key not in reference:
                     assert_true(
                         entry.value >= q.radius - tol,
-                        String(what, ", ", entry.key, ": extra"),
+                        String(t"{what}, {entry.key}: extra"),
                     )
             var exact = exact_geodesic_distance(geom, center)
             var w = _check_against_exact(near, exact, mesh, q.radius, tol, what)
@@ -255,7 +252,7 @@ def _grid(n: Int, h: Float64) raises -> VertexPositionGeometry:
 def _check_flat_grid(h: Float64) raises:
     var n = 15
     var geom = _grid(n, h)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var c = 7 * n + 7
     var radius = 4.5 * h
     var near = vertex_geodesic_distance_within_radius(
@@ -267,13 +264,13 @@ def _check_flat_grid(h: Float64) raises:
         var dj = Float64(v.index() % n - 7)
         var want = h * sqrt(di * di + dj * dj)
         if want > radius:
-            assert_true(v not in near, String(h, ": ", v, " is beyond"))
+            assert_true(v not in near, String(t"{h}: {v} is beyond"))
             continue
         count += 1
-        assert_true(v in near, String(h, ": ", v, " missing"))
+        assert_true(v in near, String(t"{h}: {v} missing"))
         assert_true(
             abs(near[v] - want) <= 8.0 * EPS * radius,
-            String(h, ": ", v, ": ", near[v], " ", want),
+            String(t"{h}: {v}: {near[v]} {want}"),
         )
     assert_equal(len(near), count)
 
@@ -314,11 +311,12 @@ def test_scaling() raises:
         )
         assert_equal(len(near), len(want), String(scale))
         for entry in want.items():
-            var d = near.get(geom.mesh().vertex(entry.key.index()))
-            assert_true(Bool(d), String(scale, ": ", entry.key))
+            var v = geom.mesh().vertex(entry.key.index())
+            guard case .some(d) = near.get(v) else:
+                raise Error(t"{scale}: {entry.key}")
             assert_true(
-                abs(d.value() / scale - entry.value) <= 16.0 * EPS * radius,
-                String(scale, ": ", entry.key),
+                abs(d / scale - entry.value) <= 16.0 * EPS * radius,
+                String(t"{scale}: {entry.key}"),
             )
 
 
@@ -365,7 +363,7 @@ def test_cube() raises:
     for i in range(8):
         assert_true(
             abs(near[mesh.vertex(i)] - want[i]) <= 1e-15,
-            String(i, ": ", near[mesh.vertex(i)]),
+            String(t"{i}: {near[mesh.vertex(i)]}"),
         )
     # within 2, all but the opposite corner
     near = vertex_geodesic_distance_within_radius(geom, mesh.vertex(0), 2.0)
@@ -421,7 +419,7 @@ def test_flat_torus_from_edge_lengths() raises:
             continue
         count += 1
         assert_true(
-            abs(near[v] - want) <= 1e-15, String(v, ": ", near[v], " ", want)
+            abs(near[v] - want) <= 1e-15, String(t"{v}: {near[v]} {want}")
         )
     assert_equal(len(near), count)
 
@@ -456,7 +454,7 @@ def test_saddle_and_boundary() raises:
         for ref v in f:
             v = used[v]
     var geom = make_manifold_surface_mesh_and_geometry(faces, qs)
-    var mesh = ManifoldSurfaceMesh(copy=geom.mesh())
+    var mesh = geom.mesh().copy()
     var center = mesh.vertex(used[7 * n + 1])
     var radius = 9.0
     var near = vertex_geodesic_distance_within_radius(geom, center, radius)
@@ -501,6 +499,22 @@ def test_isolated_center_and_errors() raises:
         _ = vertex_geodesic_distance_within_radius(
             square, square.mesh().vertex(0), 1.0
         )
+
+
+def test_rejects_a_center_off_the_mesh() raises:
+    """A center out of range, or deleted, raises."""
+    var geom = _grid(7, 0.2)
+    # a collapse leaves the dead endpoint's handle without a dense index
+    var he = geom.mesh().halfedge(Vertex(24))
+    var a = geom.mesh().tail_vertex(he)
+    var b = geom.mesh().tip_vertex(he)
+    _ = geom.mesh_mut().collapse_edge_triangular(geom.mesh().edge(he))
+    var dead = a if geom.mesh().is_dead(a) else b
+    assert_true(geom.mesh().is_dead(dead))
+    geom.refresh()
+    for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
+        with assert_raises(contains="there is no element"):
+            _ = vertex_geodesic_distance_within_radius(geom, bad, 0.5)
 
 
 def main() raises:
