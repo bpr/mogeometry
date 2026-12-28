@@ -87,6 +87,7 @@ remesh(geom, RemeshOptions(target_edge_length=0.02))
 from std.collections import Optional
 from std.math import isfinite
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     normalize_barycentric,
 )
@@ -321,7 +322,7 @@ struct RemeshOptions(ImplicitlyCopyable):
 
 def remesh(
     mut geom: VertexPositionGeometry, options: RemeshOptions = RemeshOptions()
-) raises:
+) raises GeometryError:
     """Remeshes a triangle mesh toward a target edge length.
 
     See the module's doc string for the rounds. The mesh is compressed.
@@ -331,7 +332,7 @@ def remesh(
         options: The target length, rounds, and boundary condition.
 
     Raises:
-        Error: If a face is not a triangle, or the target length is not
+        GeometryError: If a face is not a triangle, or the target length is not
             positive and finite.
     """
     var mm = MutationManager()
@@ -344,7 +345,7 @@ def remesh[
     mut geom: VertexPositionGeometry,
     mut mm: MutationManager[PolicyType],
     options: RemeshOptions = RemeshOptions(),
-) raises:
+) raises GeometryError:
     """Remeshes a triangle mesh toward a target edge length, mutating
     through a manager.
 
@@ -357,7 +358,7 @@ def remesh[
         options: The target length, rounds, and boundary condition.
 
     Raises:
-        Error: If a face is not a triangle, the target length is not
+        GeometryError: If a face is not a triangle, the target length is not
             positive and finite, or the policy raises.
     """
     _check_triangular(geom.mesh(), "remesh")
@@ -387,7 +388,7 @@ def remesh[
 # ===----------------------------------------------------------------------=== #
 
 
-def fix_delaunay(mut geom: VertexPositionGeometry) raises -> Int:
+def fix_delaunay(mut geom: VertexPositionGeometry) raises GeometryError -> Int:
     """Flips edges until every interior edge is Delaunay (its opposite
     angles sum to at most pi), or `100` flips per vertex.
 
@@ -398,7 +399,7 @@ def fix_delaunay(mut geom: VertexPositionGeometry) raises -> Int:
         The number of flips.
 
     Raises:
-        Error: If a face is not a triangle.
+        GeometryError: If a face is not a triangle.
     """
     var mm = MutationManager()
     return fix_delaunay(geom, mm)
@@ -408,7 +409,7 @@ def fix_delaunay[
     PolicyType: MutationPolicy
 ](
     mut geom: VertexPositionGeometry, mut mm: MutationManager[PolicyType]
-) raises -> Int:
+) raises GeometryError -> Int:
     """Flips edges until every interior edge is Delaunay, through a
     manager.
 
@@ -425,7 +426,7 @@ def fix_delaunay[
         The number of flips.
 
     Raises:
-        Error: If a face is not a triangle, or the policy raises.
+        GeometryError: If a face is not a triangle, or the policy raises.
     """
     _check_triangular(geom.mesh(), "fix_delaunay")
     var queue = List[Edge]()
@@ -480,7 +481,7 @@ def smooth_by_laplacian(
     boundary_condition: RemeshBoundaryCondition = (
         RemeshBoundaryCondition.TANGENTIAL
     ),
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Moves each vertex toward the mean of its neighbors, within its
     tangent plane (on the boundary, as the boundary condition allows).
 
@@ -495,7 +496,7 @@ def smooth_by_laplacian(
         The mean distance the vertices moved.
 
     Raises:
-        Error: If a face is not a triangle.
+        GeometryError: If a face is not a triangle.
     """
     var mm = MutationManager()
     return smooth_by_laplacian(geom, mm, step_size, boundary_condition)
@@ -510,7 +511,7 @@ def smooth_by_laplacian[
     boundary_condition: RemeshBoundaryCondition = (
         RemeshBoundaryCondition.TANGENTIAL
     ),
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Moves each vertex toward the mean of its neighbors, through a
     manager.
 
@@ -529,7 +530,7 @@ def smooth_by_laplacian[
         The mean distance the vertices moved.
 
     Raises:
-        Error: If a face is not a triangle, or the policy raises.
+        GeometryError: If a face is not a triangle, or the policy raises.
     """
     _check_triangular(geom.mesh(), "smooth_by_laplacian")
     var moves = List[_Move]()
@@ -555,7 +556,7 @@ def smooth_by_circumcenter(
     boundary_condition: RemeshBoundaryCondition = (
         RemeshBoundaryCondition.TANGENTIAL
     ),
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Moves each vertex toward the area-weighted mean of its faces'
     circumcenters (optimal Delaunay triangulation smoothing), within its
     tangent plane (on the boundary, as the boundary condition allows).
@@ -574,7 +575,7 @@ def smooth_by_circumcenter(
         The mean distance the vertices moved.
 
     Raises:
-        Error: If a face is not a triangle.
+        GeometryError: If a face is not a triangle.
     """
     var mm = MutationManager()
     return smooth_by_circumcenter(geom, mm, step_size, boundary_condition)
@@ -589,7 +590,7 @@ def smooth_by_circumcenter[
     boundary_condition: RemeshBoundaryCondition = (
         RemeshBoundaryCondition.TANGENTIAL
     ),
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Moves each vertex toward the area-weighted mean of its faces'
     circumcenters, through a manager.
 
@@ -609,7 +610,7 @@ def smooth_by_circumcenter[
         The mean distance the vertices moved.
 
     Raises:
-        Error: If a face is not a triangle, or the policy raises.
+        GeometryError: If a face is not a triangle, or the policy raises.
     """
     _check_triangular(geom.mesh(), "smooth_by_circumcenter")
     var moves = List[_Move]()
@@ -644,7 +645,7 @@ def _apply_moves[
     mut geom: VertexPositionGeometry,
     mut mm: MutationManager[PolicyType],
     moves: List[_Move],
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Moves the vertices through the manager; returns the mean distance
     moved (over all vertices)."""
     var total = 0.0
@@ -751,7 +752,7 @@ def _circumcenter(p1: Vector3, p2: Vector3, p3: Vector3) -> Vector3:
 
 def adjust_edge_lengths(
     mut geom: VertexPositionGeometry, options: RemeshOptions = RemeshOptions()
-) raises -> Bool:
+) raises GeometryError -> Bool:
     """Splits the edges longer than 1.5 times the target length and
     collapses those shorter than half of it.
 
@@ -770,7 +771,7 @@ def adjust_edge_lengths(
         Whether any edge was split or collapsed.
 
     Raises:
-        Error: If a face is not a triangle, or the target length is not
+        GeometryError: If a face is not a triangle, or the target length is not
             positive and finite.
     """
     var mm = MutationManager()
@@ -783,7 +784,7 @@ def adjust_edge_lengths[
     mut geom: VertexPositionGeometry,
     mut mm: MutationManager[PolicyType],
     options: RemeshOptions = RemeshOptions(),
-) raises -> Bool:
+) raises GeometryError -> Bool:
     """Splits the long edges and collapses the short ones, through a
     manager.
 
@@ -803,7 +804,7 @@ def adjust_edge_lengths[
         Whether any edge was split or collapsed.
 
     Raises:
-        Error: If a face is not a triangle, the target length is not
+        GeometryError: If a face is not a triangle, the target length is not
             positive and finite, or the policy raises.
     """
     _check_triangular(geom.mesh(), "adjust_edge_lengths")
@@ -885,7 +886,9 @@ def _edge_target(
     return flat_length / (abs(mean) * adaptation + 1.0)
 
 
-def _midpoint(mut geom: VertexPositionGeometry, e: Edge) raises -> Vector3:
+def _midpoint(
+    mut geom: VertexPositionGeometry, e: Edge
+) raises GeometryError -> Vector3:
     """Returns an edge's midpoint."""
     var he = geom.mesh().halfedge(e)
     var a = geom.mesh().tail_vertex(he)
@@ -898,7 +901,7 @@ def _collapse_position(
     mut geom: VertexPositionGeometry,
     e: Edge,
     boundary_condition: RemeshBoundaryCondition,
-) raises -> Optional[Vector3]:
+) raises GeometryError -> Optional[Vector3]:
     """Returns where collapsing `e` puts its vertex under the boundary
     condition, or None if it may not collapse."""
     var he = geom.mesh().halfedge(e)
@@ -925,7 +928,7 @@ def _collapse_position(
 
 def _should_collapse(
     mut geom: VertexPositionGeometry, e: Edge, x: Vector3
-) raises -> Bool:
+) raises GeometryError -> Bool:
     """Returns false if collapsing `e` to `x` would make a face meet a
     neighbor across the ends' links at a dihedral angle under
     `_CREASE_ANGLE`."""
@@ -978,15 +981,19 @@ def _diamond_angle(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Float64:
 # ===----------------------------------------------------------------------=== #
 
 
-def _check_triangular(mesh: ManifoldSurfaceMesh, name: StringLiteral) raises:
+def _check_triangular(
+    mesh: ManifoldSurfaceMesh, name: StringLiteral
+) raises GeometryError:
     """Raises if a face is not a triangle."""
     if not mesh.is_triangular():
-        raise Error(t"{name}: the mesh is not all triangles")
+        raise GeometryError(
+            .unsupported, t"{name}: the mesh is not all triangles"
+        )
 
 
 def _target_length(
     geom: VertexPositionGeometry, options: RemeshOptions, name: StringLiteral
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Returns the flat target length: the option, or if it is negative,
     `-t` times the mean edge length."""
     var target = options.target_edge_length
@@ -998,8 +1005,11 @@ def _target_length(
         mean /= Float64(mesh.n_edges())
         target = abs(target * mean)
     if not (target > 0.0 and isfinite(target)):
-        raise Error(
-            t"{name}: the target edge length must be positive and finite, not"
-            t" {target}"
+        raise GeometryError(
+            .value,
+            (
+                t"{name}: the target edge length must be positive and finite,"
+                t" not {target}"
+            ),
         )
     return target

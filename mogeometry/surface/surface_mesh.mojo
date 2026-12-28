@@ -85,6 +85,7 @@ var manifold = mesh.to_manifold_mesh()
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     Corner,
     CornerData,
@@ -304,7 +305,8 @@ struct SurfaceNavigationIterator[
             The element.
 
         Raises:
-            Error: StopIteration: When the walk is back at its first state.
+            GeometryError: StopIteration: When the walk is back at its first
+                state.
         """
         if self._done:
             raise StopIteration()
@@ -742,7 +744,7 @@ struct SurfaceElementRange[kind: Int](Copyable, Iterator):
             Its handle.
 
         Raises:
-            Error: StopIteration: After the last one.
+            GeometryError: StopIteration: After the last one.
         """
         if self._i >= self._end:
             raise StopIteration()
@@ -823,7 +825,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, polygons: List[List[Int]]) raises:
+    def __init__(out self, polygons: List[List[Int]]) raises GeometryError:
         """Builds a mesh from faces, each a list of 0-based vertex indices.
 
         Vertex and face indices are kept, and halfedges numbered face by
@@ -836,7 +838,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             polygons: The faces (any orientation, any gluing).
 
         Raises:
-            Error: If a face has fewer than three vertices, an index is
+            GeometryError: If a face has fewer than three vertices, an index is
                 negative or unused, or the mesh has too many halfedges for
                 `MESH_INDEX`.
         """
@@ -849,14 +851,19 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         for f in range(n_faces):
             ref poly = polygons[f]
             if len(poly) < 3:
-                raise Error(
-                    t"SurfaceMesh: face {f} has degree {len(poly)}; faces must"
-                    t" have degree >= 3"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"SurfaceMesh: face {f} has degree {len(poly)}; faces"
+                        t" must have degree >= 3"
+                    ),
                 )
             hash = _fnv1a(hash, len(poly))
             for v in poly:
                 if v < 0:
-                    raise Error(t"SurfaceMesh: negative vertex index {v}")
+                    raise GeometryError(
+                        .connectivity, t"SurfaceMesh: negative vertex index {v}"
+                    )
                 n_vertices = max(n_vertices, v)
                 hash = _fnv1a(hash, v)
             n_slots += len(poly)
@@ -866,7 +873,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             or n_slots > _MAX_INDEX
             or n_faces > _MAX_INDEX
         ):
-            raise Error("SurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(.value, "SurfaceMesh: too large for MESH_INDEX")
 
         # == Halfedges, one per side of each face, in order
         var he_next = List[_Index](capacity=n_slots)
@@ -891,7 +898,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 used[poly[k]] = True
         for v in range(n_vertices):
             if not used[v]:
-                raise Error(t"SurfaceMesh: unreferenced vertex {v}")
+                raise GeometryError(
+                    .connectivity, t"SurfaceMesh: unreferenced vertex {v}"
+                )
 
         # == Edges: the halfedges sorted by (lower, higher) end, by two
         # stable counting sorts, so each edge's run is in halfedge order
@@ -984,7 +993,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         _raw_v_halfedge: List[Int],
         _raw_e_halfedge: List[Int],
         _raw_f_halfedge: List[Int],
-    ) raises:
+    ) raises GeometryError:
         """Builds a mesh from its raw arrays, as `RichSurfaceMeshData`
         stores them (geometry-central's array constructor, which trusts its
         input; this one checks every index and then the connectivity).
@@ -1001,7 +1010,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             _raw_f_halfedge: Each face's halfedge.
 
         Raises:
-            Error: If the arrays' lengths disagree, an index is out of
+            GeometryError: If the arrays' lengths disagree, an index is out of
                 range (the mesh has no deleted elements), or the
                 connectivity is inconsistent.
         """
@@ -1016,25 +1025,30 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             or len(_raw_he_edge) != n_h
             or len(_raw_he_orient) != n_h
         ):
-            raise Error("SurfaceMesh: raw arrays of inconsistent lengths")
+            raise GeometryError(
+                .connectivity, "SurfaceMesh: raw arrays of inconsistent lengths"
+            )
         if (
             n_h > _MAX_INDEX
             or n_v > _MAX_INDEX
             or n_e > _MAX_INDEX
             or n_f > _MAX_INDEX
         ):
-            raise Error("SurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(.value, "SurfaceMesh: too large for MESH_INDEX")
 
         def checked(
             values: List[Int], size: Int, what: StaticString
-        ) raises -> List[_Index]:
+        ) raises GeometryError -> List[_Index]:
             var out = List[_Index](capacity=len(values))
             for i in range(len(values)):
                 var x = values[i]
                 if x < 0 or x >= size:
-                    raise Error(
-                        t"SurfaceMesh: raw {what}[{i}] = {x} is out of range (a"
-                        t" general mesh has no deleted elements)"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            t"SurfaceMesh: raw {what}[{i}] = {x} is out of"
+                            t" range (a general mesh has no deleted elements)"
+                        ),
                     )
                 out.append(_Index(x))
             return out^
@@ -1106,7 +1120,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return 0
 
-    def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
+    def renumbering(
+        self, kind: Int, generation: Int
+    ) raises GeometryError -> List[Int]:
         """Returns a renumbering: there are none, as the mesh is never
         renumbered.
 
@@ -1118,9 +1134,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             Nothing; it always raises.
 
         Raises:
-            Error: Always.
+            GeometryError: Always.
         """
-        raise Error("SurfaceMesh: never renumbered")
+        raise GeometryError(.state, "SurfaceMesh: never renumbered")
 
     def has_element(self, kind: Int, index: Int) -> Bool:
         """Returns whether an index holds an element of a kind (the mesh has
@@ -1899,7 +1915,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         var h = self.halfedge(e)
         return EdgeVertices(self.tail_vertex(h), self.tip_vertex(h))
 
-    def diamond_boundary(self, e: Edge) raises -> DiamondBoundary:
+    def diamond_boundary(self, e: Edge) raises GeometryError -> DiamondBoundary:
         """Returns the four halfedges around the two triangles at `e`.
 
         Args:
@@ -1910,7 +1926,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             `h = halfedge(e)` and `t = sibling(h)`.
 
         Raises:
-            Error: If `e` is on the boundary or not manifold, or a face
+            GeometryError: If `e` is on the boundary or not manifold, or a face
                 beside it is not a triangle.
         """
         var h = self.halfedge(e)
@@ -1920,14 +1936,19 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         var htn = self.next(ht)
         var htnn = self.next(htn)
         if ht == h:
-            raise Error("cannot construct diamond_boundary() of boundary edge")
+            raise GeometryError(
+                .unsupported,
+                "cannot construct diamond_boundary() of boundary edge",
+            )
         if self.sibling(ht) != h:
-            raise Error(
-                "cannot construct diamond_boundary() of nonmanifold edge"
+            raise GeometryError(
+                .unsupported,
+                "cannot construct diamond_boundary() of nonmanifold edge",
             )
         if self.next(hnn) != h or self.next(htnn) != ht:
-            raise Error(
-                "cannot construct diamond_boundary() for non-triangular face"
+            raise GeometryError(
+                .unsupported,
+                "cannot construct diamond_boundary() for non-triangular face",
             )
         return DiamondBoundary(hn, hnn, htn, htnn)
 
@@ -2399,7 +2420,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             out.append(face^)
         return out^
 
-    def to_manifold_mesh(self) raises -> ManifoldSurfaceMesh:
+    def to_manifold_mesh(self) raises GeometryError -> ManifoldSurfaceMesh:
         """Returns the mesh as a `ManifoldSurfaceMesh`, glued as this one
         is (`ManifoldSurfaceMesh(polygons, twins)`), so two faces may share
         several edges between the same vertices.
@@ -2411,15 +2432,19 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             The manifold mesh.
 
         Raises:
-            Error: If the mesh is not manifold or not oriented (repair it
-                first: `separate_nonmanifold_edges()`,
+            GeometryError: If the mesh is not manifold or not oriented (repair
+                it first: `separate_nonmanifold_edges()`,
                 `greedily_orient_faces()`, `separate_nonmanifold_vertices()`),
                 or the manifold mesh rejects it.
         """
         if not self.is_manifold():
-            raise Error("must be manifold to create manifold surface mesh")
+            raise GeometryError(
+                .unsupported, "must be manifold to create manifold surface mesh"
+            )
         if not self.is_oriented():
-            raise Error("must be oriented to create manifold surface mesh")
+            raise GeometryError(
+                .unsupported, "must be oriented to create manifold surface mesh"
+            )
         # each halfedge's side, face by face from the face's halfedge
         var n_h = self.n_halfedges()
         var slot = List[Int](length=n_h, fill=INVALID_IND)
@@ -2511,7 +2536,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 break
         self._modification_tick += 1
 
-    def duplicate_face(mut self, f: Face) raises -> Face:
+    def duplicate_face(mut self, f: Face) raises GeometryError -> Face:
         """Adds a copy of a face, on the same vertices and edges, oriented
         as it is (each new halfedge follows its original around the edge).
 
@@ -2522,14 +2547,14 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             The new face.
 
         Raises:
-            Error: If the mesh would have too many halfedges for
+            GeometryError: If the mesh would have too many halfedges for
                 `MESH_INDEX`.
         """
         var old = List[Int]()
         for h in self.adjacent_halfedges(f):
             old.append(h.index())
         if self.n_halfedges() + len(old) > _MAX_INDEX:
-            raise Error("SurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(.value, "SurfaceMesh: too large for MESH_INDEX")
         var new_face = self.n_faces()
         var first_new = self.n_halfedges()
         self._f_halfedge.append(_Index(first_new))
@@ -2631,7 +2656,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return True
 
-    def separate_to_new_edge(mut self, a: Halfedge, b: Halfedge) raises -> Edge:
+    def separate_to_new_edge(
+        mut self, a: Halfedge, b: Halfedge
+    ) raises GeometryError -> Edge:
         """Splits two halfedges of an edge off into a new edge of their own,
         if the edge has more than two.
 
@@ -2644,14 +2671,16 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             has two halfedges or fewer.
 
         Raises:
-            Error: If `a` and `b` are on different edges or are the same
+            GeometryError: If `a` and `b` are on different edges or are the same
                 halfedge.
         """
         var e = self.edge(a)
         if e != self.edge(b):
-            raise Error("halfedges must be incident on same edge")
+            raise GeometryError(
+                .value, "halfedges must be incident on same edge"
+            )
         if a == b:
-            raise Error("halfedges must be distinct")
+            raise GeometryError(.value, "halfedges must be distinct")
         if self.degree(e) <= 2:
             return e
         var keep = self.halfedge(e)
@@ -2671,7 +2700,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return Edge(index=new_e, tag=self._tag)
 
-    def separate_nonmanifold_edges(mut self) raises:
+    def separate_nonmanifold_edges(mut self) raises GeometryError:
         """Splits every edge with more than two faces into edges of two
         faces (and one of one, for an odd count).
 
@@ -2684,7 +2713,8 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         by angle instead.
 
         Raises:
-            Error: If the mesh would have too many edges for `MESH_INDEX`.
+            GeometryError: If the mesh would have too many edges for
+                `MESH_INDEX`.
         """
         var n = self.n_edges()
         for i in range(n):
@@ -2703,7 +2733,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     def separate_nonmanifold_edges(
         mut self, positions: VertexData[Vector3]
-    ) raises:
+    ) raises GeometryError:
         """Splits every edge with more than two faces into edges of two
         faces (and of one), pairing the faces in their order around the
         edge (not in geometry-central).
@@ -2731,7 +2761,8 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             positions: The position of each vertex.
 
         Raises:
-            Error: If the mesh would have too many edges for `MESH_INDEX`.
+            GeometryError: If the mesh would have too many edges for
+                `MESH_INDEX`.
         """
         var n = self.n_edges()
         for i in range(n):
@@ -2750,7 +2781,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     def _pair_faces_by_angle(
         mut self, e: Edge, positions: VertexData[Vector3]
-    ) raises:
+    ) raises GeometryError:
         """Splits non-manifold edge `e` as
         `separate_nonmanifold_edges(positions)` describes."""
         var h0 = self.halfedge(e)
@@ -2856,7 +2887,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             if first == h0.index() or second == h0.index():
                 continue
             if self.n_edges() + 1 > _MAX_INDEX:
-                raise Error("SurfaceMesh: too large for MESH_INDEX")
+                raise GeometryError(
+                    .value, "SurfaceMesh: too large for MESH_INDEX"
+                )
             var new_e = self.n_edges()
             self._e_halfedge.append(_Index(first))
             self._remove_from_sibling_list(first)
@@ -2868,7 +2901,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 self._he_sibling[first] = _Index(second)
                 self._he_sibling[second] = _Index(first)
 
-    def separate_unoriented_edges(mut self) raises -> Int:
+    def separate_unoriented_edges(mut self) raises GeometryError -> Int:
         """Cuts every edge of two faces that disagree on their orientation
         into two boundary edges (not in geometry-central).
 
@@ -2883,7 +2916,8 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             others, whose halfedge is the second halfedge of the cut one).
 
         Raises:
-            Error: If the mesh would have too many edges for `MESH_INDEX`.
+            GeometryError: If the mesh would have too many edges for
+                `MESH_INDEX`.
         """
         var n_cut = 0
         var n = self.n_edges()
@@ -2896,7 +2930,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             if self.orientation(a) != self.orientation(b):
                 continue
             if self.n_edges() + 1 > _MAX_INDEX:
-                raise Error("SurfaceMesh: too large for MESH_INDEX")
+                raise GeometryError(
+                    .value, "SurfaceMesh: too large for MESH_INDEX"
+                )
             self._he_edge[b.index()] = _Index(self.n_edges())
             self._e_halfedge.append(_Index(b.index()))
             self._he_sibling[a.index()] = _Index(a.index())
@@ -2906,7 +2942,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             self._modification_tick += 1
         return n_cut
 
-    def separate_nonmanifold_vertices(mut self) raises -> VertexData[Vertex]:
+    def separate_nonmanifold_vertices(
+        mut self,
+    ) raises GeometryError -> VertexData[Vertex]:
         """Splits every vertex whose faces form several fans (connected
         across its edges) into one vertex per fan.
 
@@ -2918,14 +2956,18 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             Each vertex's original vertex (itself, for the originals).
 
         Raises:
-            Error: If an edge is not manifold (call
+            GeometryError: If an edge is not manifold (call
                 `separate_nonmanifold_edges()` first), or the mesh would
                 have too many vertices for `MESH_INDEX`.
         """
         var n_h = self.n_halfedges()
         if not self.is_edge_manifold():
-            raise Error(
-                "mesh must be edge-manifold for separate_nonmanifold_vertices()"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "mesh must be edge-manifold for"
+                    " separate_nonmanifold_vertices()"
+                ),
             )
         var sets = self._fan_sets()
         var parent = List[Int](capacity=self.n_vertices())
@@ -2940,7 +2982,9 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 if used[orig]:
                     var nv = len(self._v_halfedge)
                     if nv + 1 > _MAX_INDEX:
-                        raise Error("SurfaceMesh: too large for MESH_INDEX")
+                        raise GeometryError(
+                            .value, "SurfaceMesh: too large for MESH_INDEX"
+                        )
                     self._v_halfedge.append(_Index(INVALID_IND))
                     parent.append(orig)
                     entry[comp] = nv
@@ -3042,12 +3086,12 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Validation ---
 
-    def validate_connectivity(self) raises:
+    def validate_connectivity(self) raises GeometryError:
         """Checks the halfedge structure for consistency (geometry-central's
         `validateConnectivity`, for a general mesh).
 
         Raises:
-            Error: Naming the first inconsistency found.
+            GeometryError: Naming the first inconsistency found.
         """
         var n_h = self.n_halfedges()
         var n_v = self.n_vertices()
@@ -3066,7 +3110,7 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             or len(self._v_in_start) != n_v
             or len(self._v_out_start) != n_v
         ):
-            raise Error("array sizes are inconsistent")
+            raise GeometryError(.connectivity, "array sizes are inconsistent")
         for i in range(n_h):
             for x in [
                 Int(self._he_sibling[i]),
@@ -3077,13 +3121,19 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 Int(self._he_out_prev[i]),
             ]:
                 if not 0 <= x < n_h:
-                    raise Error("bad halfedge reference")
+                    raise GeometryError(.connectivity, "bad halfedge reference")
             if not 0 <= Int(self._he_vertex[i]) < n_v:
-                raise Error("he.vertex() - bad vertex reference")
+                raise GeometryError(
+                    .connectivity, "he.vertex() - bad vertex reference"
+                )
             if not 0 <= Int(self._he_edge[i]) < n_e:
-                raise Error("he.edge() - bad edge reference")
+                raise GeometryError(
+                    .connectivity, "he.edge() - bad edge reference"
+                )
             if not 0 <= Int(self._he_face[i]) < n_f:
-                raise Error("he.face() - bad face reference")
+                raise GeometryError(
+                    .connectivity, "he.face() - bad face reference"
+                )
         for i in range(n_v):
             for x in [
                 Int(self._v_halfedge[i]),
@@ -3091,13 +3141,19 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 Int(self._v_out_start[i]),
             ]:
                 if not 0 <= x < n_h:
-                    raise Error("bad vertex halfedge reference")
+                    raise GeometryError(
+                        .connectivity, "bad vertex halfedge reference"
+                    )
         for i in range(n_e):
             if not 0 <= Int(self._e_halfedge[i]) < n_h:
-                raise Error("e.halfedge() - bad halfedge reference")
+                raise GeometryError(
+                    .connectivity, "e.halfedge() - bad halfedge reference"
+                )
         for i in range(n_f):
             if not 0 <= Int(self._f_halfedge[i]) < n_h:
-                raise Error("f.halfedge() - bad halfedge reference")
+                raise GeometryError(
+                    .connectivity, "f.halfedge() - bad halfedge reference"
+                )
 
         # == Sibling cycles stay on their edge and close
         for h in self.halfedges():
@@ -3105,13 +3161,17 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             var count = 0
             while True:
                 if self.edge(cur) != self.edge(h):
-                    raise Error(
-                        "(he sibling) halfedge sibling doesn't have edge =="
-                        " he.edge"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            "(he sibling) halfedge sibling doesn't have edge =="
+                            " he.edge"
+                        ),
                     )
                 if count > n_h:
-                    raise Error(
-                        "(he sibling) halfedge sibling doesn't cycle back"
+                    raise GeometryError(
+                        .connectivity,
+                        "(he sibling) halfedge sibling doesn't cycle back",
                     )
                 cur = self.sibling(cur)
                 count += 1
@@ -3120,25 +3180,35 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
         for e in self.edges():
             for h in self.adjacent_halfedges(e):
                 if self.edge(h) != e:
-                    raise Error("edge.halfedge doesn't match halfedge.edge")
+                    raise GeometryError(
+                        .connectivity,
+                        "edge.halfedge doesn't match halfedge.edge",
+                    )
 
         # == Faces close
         for f in self.faces():
             if self.face(self.halfedge(f)) != f:
-                raise Error("f.halfedge().face() is not f")
+                raise GeometryError(
+                    .connectivity, "f.halfedge().face() is not f"
+                )
             var cur = self.halfedge(f)
             var count = 0
             while True:
                 if self.face(cur) != f:
-                    raise Error("face.halfedge doesn't match halfedge.face")
+                    raise GeometryError(
+                        .connectivity,
+                        "face.halfedge doesn't match halfedge.face",
+                    )
                 cur = self.next(cur)
                 count += 1
                 if count > n_h:
-                    raise Error("next forms non-face loop")
+                    raise GeometryError(
+                        .connectivity, "next forms non-face loop"
+                    )
                 if cur == self.halfedge(f):
                     break
             if count < 2:
-                raise Error("face of degree < 2")
+                raise GeometryError(.connectivity, "face of degree < 2")
 
         # == Vertex lists
         for h in self.halfedges():
@@ -3149,39 +3219,62 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 self.vertex(self._halfedge_at(Int(self._he_out_next[i])))
                 != tail
             ):
-                raise Error("heVertOutNextArr is not outgoing from same vert")
+                raise GeometryError(
+                    .connectivity,
+                    "heVertOutNextArr is not outgoing from same vert",
+                )
             if (
                 self.vertex(self._halfedge_at(Int(self._he_out_prev[i])))
                 != tail
             ):
-                raise Error("heVertOutPrevArr is not outgoing from same vert")
+                raise GeometryError(
+                    .connectivity,
+                    "heVertOutPrevArr is not outgoing from same vert",
+                )
             if (
                 self.tip_vertex(self._halfedge_at(Int(self._he_in_next[i])))
                 != tip
             ):
-                raise Error("heVertInNextArr is not incoming from same vert")
+                raise GeometryError(
+                    .connectivity,
+                    "heVertInNextArr is not incoming from same vert",
+                )
             if (
                 self.tip_vertex(self._halfedge_at(Int(self._he_in_prev[i])))
                 != tip
             ):
-                raise Error("heVertInPrevArr is not incoming from same vert")
+                raise GeometryError(
+                    .connectivity,
+                    "heVertInPrevArr is not incoming from same vert",
+                )
             if Int(self._he_out_prev[Int(self._he_out_next[i])]) != i:
-                raise Error("heVertOutPrevArr is not the inverse of Next")
+                raise GeometryError(
+                    .connectivity, "heVertOutPrevArr is not the inverse of Next"
+                )
             if Int(self._he_in_prev[Int(self._he_in_next[i])]) != i:
-                raise Error("heVertInPrevArr is not the inverse of Next")
+                raise GeometryError(
+                    .connectivity, "heVertInPrevArr is not the inverse of Next"
+                )
         for v in self.vertices():
             var i = v.index()
             if (
                 self.tip_vertex(self._halfedge_at(Int(self._v_in_start[i])))
                 != v
             ):
-                raise Error("vHeInStartArr[v] is not incoming from this vertex")
+                raise GeometryError(
+                    .connectivity,
+                    "vHeInStartArr[v] is not incoming from this vertex",
+                )
             if self.vertex(self._halfedge_at(Int(self._v_out_start[i]))) != v:
-                raise Error(
-                    "vHeOutStartArr[v] is not outgoing from this vertex"
+                raise GeometryError(
+                    .connectivity,
+                    "vHeOutStartArr[v] is not outgoing from this vertex",
                 )
             if self.vertex(self.halfedge(v)) != v:
-                raise Error("vertex.halfedge doesn't match halfedge.vertex")
+                raise GeometryError(
+                    .connectivity,
+                    "vertex.halfedge doesn't match halfedge.vertex",
+                )
 
         # == Orientation flags agree with the ends
         for h in self.halfedges():
@@ -3190,12 +3283,18 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
                 if self.tip_vertex(h) != self.tip_vertex(c) or self.tail_vertex(
                     h
                 ) != self.tail_vertex(c):
-                    raise Error("orientation is inconsistent with endpoints")
+                    raise GeometryError(
+                        .connectivity,
+                        "orientation is inconsistent with endpoints",
+                    )
             else:
                 if self.tip_vertex(h) != self.tail_vertex(
                     c
                 ) or self.tail_vertex(h) != self.tip_vertex(c):
-                    raise Error("orientation is inconsistent with endpoints")
+                    raise GeometryError(
+                        .connectivity,
+                        "orientation is inconsistent with endpoints",
+                    )
 
         # == Each vertex list holds all of its vertex's halfedges
         var n_out = List[Int](length=n_v, fill=0)
@@ -3208,21 +3307,31 @@ struct SurfaceMesh(Copyable, ElementMesh, Movable):
             for _ in self.outgoing_halfedges(v):
                 k += 1
                 if k > n_h:
-                    raise Error("vertex outgoing halfedges has bad cycle")
+                    raise GeometryError(
+                        .connectivity, "vertex outgoing halfedges has bad cycle"
+                    )
             if k != n_out[v.index()]:
-                raise Error(
-                    "not enough halfedges in vertex outgoing loop, must be"
-                    " disconnected component in heVertOutNextArr/Prev"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        "not enough halfedges in vertex outgoing loop, must be"
+                        " disconnected component in heVertOutNextArr/Prev"
+                    ),
                 )
             k = 0
             for _ in self.incoming_halfedges(v):
                 k += 1
                 if k > n_h:
-                    raise Error("vertex incoming halfedges has bad cycle")
+                    raise GeometryError(
+                        .connectivity, "vertex incoming halfedges has bad cycle"
+                    )
             if k != n_in[v.index()]:
-                raise Error(
-                    "not enough halfedges in vertex incoming loop, must be"
-                    " disconnected component in heVertInNextArr/Prev"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        "not enough halfedges in vertex incoming loop, must be"
+                        " disconnected component in heVertInNextArr/Prev"
+                    ),
                 )
 
     # ===------------------------------------------------------------------=== #

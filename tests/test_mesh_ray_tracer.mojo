@@ -27,6 +27,7 @@ from mogeometry import (
     read_manifold_surface_mesh,
     to_surface_point,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/mesh_ray_tracer/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -548,9 +549,9 @@ def test_to_surface_point() raises:
     geom.require[Quantity.VERTEX_POSITIONS]()
     var q = _point(geom, 1, p.face_coords)
     assert_true((q - Vector3(0.25, 0.75, 0)).norm() < 1e-15)
-    with assert_raises(contains="not a hit"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         _ = to_surface_point(RayHitResult(), geom.mesh())
-    with assert_raises(contains="not in the mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = to_surface_point(
             RayHitResult(1.0, 7, Vector3(1, 0, 0)), geom.mesh()
         )
@@ -564,25 +565,25 @@ def test_errors() raises:
     )
     var o = Vector3(0.5, 0.25, -3)
     var up = Vector3(0, 0, 1)
-    with assert_raises(contains="nonzero"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = tracer.trace(o, Vector3.zero())
-    with assert_raises(contains="nonzero"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = tracer.trace(o, Vector3(0, inf[.float64](), 1))
-    with assert_raises(contains="origin"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = tracer.trace(Vector3(nan[.float64](), 0, 0), up)
-    with assert_raises(contains="distances"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = tracer.trace(o, up, min_distance=-1.0)
-    with assert_raises(contains="distances"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = tracer.trace(o, up, min_distance=2.0, max_distance=1.0)
-    with assert_raises(contains="distances"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = tracer.trace(o, up, max_distance=nan[.float64]())
-    with assert_raises(contains="triangulated"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = MeshRayTracer(_cube(False))
-    with assert_raises(contains="out of range"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = MeshRayTracer(
             _soup([[0, 1, 5]], [Vector3(0, 0, 0), Vector3(1, 0, 0)])
         )
-    with assert_raises(contains="not finite"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = MeshRayTracer(
             _soup(
                 [[0, 1, 2]],
@@ -602,7 +603,7 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="triangulated"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = MeshRayTracer(quads)
     # a mesh without faces: every ray misses
     var empty = MeshRayTracer(SimplePolygonMesh())

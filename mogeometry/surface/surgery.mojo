@@ -57,6 +57,7 @@ var parent = result.parent_halfedges[h]  # h in result.mesh
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     Edge,
     EdgeData,
@@ -93,7 +94,7 @@ struct CutMesh(Movable):
 
 def cut_along_edges(
     mesh: ManifoldSurfaceMesh, cut: EdgeData[Bool]
-) raises -> CutMesh:
+) raises GeometryError -> CutMesh:
     """Returns a copy of a mesh cut open along a set of edges, with a map
     from its halfedges to the input's.
 
@@ -107,7 +108,7 @@ def cut_along_edges(
         The cut mesh and each of its halfedges' parent in `mesh`.
 
     Raises:
-        Error: If the mesh would outgrow its index type.
+        GeometryError: If the mesh would outgrow its index type.
     """
     var out = mesh.copy()
     var parents = HalfedgeData[Halfedge](out, Halfedge())

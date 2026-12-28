@@ -41,6 +41,7 @@ var tree = minimal_spanning_tree(geom)  # True on the tree's edges
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     EdgeData,
@@ -156,7 +157,7 @@ struct _MinQueue(Movable, Sized):
 
 def shortest_edge_path(
     mut geom: Some[IntrinsicGeometry], start: Vertex, end: Vertex
-) raises -> List[Halfedge]:
+) raises GeometryError -> List[Halfedge]:
     """Returns a shortest path along edges between two vertices, by
     Dijkstra's algorithm.
 
@@ -174,8 +175,9 @@ def shortest_edge_path(
         `start` is `end` or `end` cannot be reached.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths, or `start` or
-            `end` is not a vertex of the mesh (out of range or deleted).
+        GeometryError: If the geometry cannot compute its edge lengths, or
+            `start` or `end` is not a vertex of the mesh (out of range or
+            deleted).
 
     Examples:
 
@@ -226,7 +228,7 @@ def shortest_edge_path(
 
 def vertex_dijkstra_distance_within_radius(
     mut geom: Some[IntrinsicGeometry], start: Vertex, radius: Float64
-) raises -> Dict[Vertex, Float64]:
+) raises GeometryError -> Dict[Vertex, Float64]:
     """Returns the distance along edges from a vertex to each vertex within
     a radius, by Dijkstra's algorithm.
 
@@ -243,8 +245,8 @@ def vertex_dijkstra_distance_within_radius(
         settled.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths, or `start` is
-            not a vertex of the mesh (out of range or deleted).
+        GeometryError: If the geometry cannot compute its edge lengths, or
+            `start` is not a vertex of the mesh (out of range or deleted).
 
     Examples:
 
@@ -280,7 +282,7 @@ def vertex_dijkstra_distance_within_radius(
 
 def minimal_spanning_tree(
     mut geom: Some[IntrinsicGeometry],
-) raises -> EdgeData[Bool]:
+) raises GeometryError -> EdgeData[Bool]:
     """Returns a spanning tree of the edges of least total length, by
     Kruskal's algorithm.
 
@@ -295,7 +297,7 @@ def minimal_spanning_tree(
         True on each edge of the tree.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths.
+        GeometryError: If the geometry cannot compute its edge lengths.
 
     Examples:
 
@@ -338,7 +340,7 @@ def minimal_spanning_tree(
 
 def spanning_tree_between_vertices(
     mut geom: Some[IntrinsicGeometry], required: List[Vertex]
-) raises -> EdgeData[Bool]:
+) raises GeometryError -> EdgeData[Bool]:
     """Returns a tree of edges joining given vertices: the minimal spanning
     tree with every branch that leads to none of them pruned.
 
@@ -354,8 +356,8 @@ def spanning_tree_between_vertices(
         True on each edge of the tree.
 
     Raises:
-        Error: If the geometry cannot compute its edge lengths, or one of
-            `required` is not a vertex of the mesh (out of range or deleted).
+        GeometryError: If the geometry cannot compute its edge lengths, or one
+            of `required` is not a vertex of the mesh (out of range or deleted).
 
     Examples:
 

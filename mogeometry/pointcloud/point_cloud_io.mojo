@@ -35,6 +35,7 @@ var again = read_point_cloud(bytes^, "obj")
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.pointcloud.point_cloud import (
     PointCloud,
     PointData,
@@ -51,34 +52,44 @@ from mogeometry.utilities.scan import read_file_bytes
 from mogeometry.utilities.vector3 import Vector3
 
 
-def _type_from_filename(filename: String, type: String) raises -> String:
+def _type_from_filename(
+    filename: String, type: String
+) raises GeometryError -> String:
     """Returns the cloud file type: `type` if given, else the filename's
     extension in lower case; `obj` or `ply`."""
     var t = type
     if t == "":
         guard case .some(dot) = filename.rfind(".") else:
-            raise Error(
-                t"Could not auto-detect file type to read/write point cloud"
-                t" from {filename}"
+            raise GeometryError(
+                .format,
+                (
+                    t"Could not auto-detect file type to read/write point cloud"
+                    t" from {filename}"
+                ),
             )
         t = String(filename[byte = dot + 1 :]).lower()
     if t != "obj" and t != "ply":
-        raise Error(
-            t"Detected file type {t} to read/write point cloud from {filename}."
-            t" This is not a supported file type."
+        raise GeometryError(
+            .format,
+            (
+                t"Detected file type {t} to read/write point cloud from"
+                t" {filename}. This is not a supported file type."
+            ),
         )
     return t
 
 
-def _check_type(type: String) raises:
+def _check_type(type: String) raises GeometryError:
     """Raises unless `type` is `obj` or `ply` (the stream forms' check)."""
     if type != "obj" and type != "ply":
-        raise Error(t"Did not recognize point cloud file type {type}")
+        raise GeometryError(
+            .format, t"Did not recognize point cloud file type {type}"
+        )
 
 
 def _geometry(
     var positions: List[Vector3], order: ElementOrder
-) raises -> PointPositionGeometry:
+) raises GeometryError -> PointPositionGeometry:
     """Returns a cloud of the points in `order`, with its geometry."""
     _ = reorder_points(positions, order)
     var cloud = PointCloud(len(positions))
@@ -90,7 +101,7 @@ def read_point_cloud(
     filename: String,
     type: String = "",
     order: ElementOrder = ElementOrder.INPUT,
-) raises -> PointPositionGeometry:
+) raises GeometryError -> PointPositionGeometry:
     """Reads a point cloud from a file.
 
     Args:
@@ -104,8 +115,8 @@ def read_point_cloud(
         The cloud's geometry (holding the cloud and its positions).
 
     Raises:
-        Error: If the type is unknown, the file cannot be read or parsed,
-            or the order is `ElementOrder.RCM`.
+        GeometryError: If the type is unknown, the file cannot be read or
+            parsed, or the order is `ElementOrder.RCM`.
     """
     var t = _type_from_filename(filename, type)
     if t == "obj":
@@ -116,7 +127,7 @@ def read_point_cloud(
     try:
         data = read_file_bytes(filename)
     except e:
-        raise Error(t"couldn't open file {filename}: {e}")
+        raise GeometryError(.file, t"couldn't open file {filename}: {e}")
     var ply = read_ply(data^, String(" in ", filename), False)
     return _geometry(ply.positions.copy(), order)
 
@@ -125,7 +136,7 @@ def read_point_cloud(
     var data: List[Byte],
     type: String,
     order: ElementOrder = ElementOrder.INPUT,
-) raises -> PointPositionGeometry:
+) raises GeometryError -> PointPositionGeometry:
     """Reads a point cloud from a file's contents (geometry-central's
     stream overload).
 
@@ -140,7 +151,7 @@ def read_point_cloud(
         The cloud's geometry (holding the cloud and its positions).
 
     Raises:
-        Error: If the type is not `obj` or `ply`, the data cannot be
+        GeometryError: If the type is not `obj` or `ply`, the data cannot be
             parsed, or the order is `ElementOrder.RCM`.
     """
     _check_type(type)
@@ -153,7 +164,7 @@ def read_point_cloud(
 
 def write_point_cloud_to_bytes(
     geom: PointPositionGeometry, type: String
-) raises -> List[Byte]:
+) raises GeometryError -> List[Byte]:
     """Returns the contents of a point cloud file (geometry-central's
     stream overload of `writePointCloud`).
 
@@ -165,7 +176,7 @@ def write_point_cloud_to_bytes(
         The bytes of the file.
 
     Raises:
-        Error: If the type is not `obj` or `ply`.
+        GeometryError: If the type is not `obj` or `ply`.
     """
     _check_type(type)
     var coords = List[Vector3](capacity=geom.cloud().n_points())
@@ -183,7 +194,7 @@ def write_point_cloud_to_bytes(
 
 def write_point_cloud(
     geom: PointPositionGeometry, filename: String, type: String = ""
-) raises:
+) raises GeometryError:
     """Writes a point cloud to a file.
 
     Args:
@@ -192,7 +203,7 @@ def write_point_cloud(
         type: `obj` or `ply`; by default, the file's extension.
 
     Raises:
-        Error: If the type is unknown, or the file cannot be written.
+        GeometryError: If the type is unknown, or the file cannot be written.
     """
     var t = _type_from_filename(filename, type)
     var data = write_point_cloud_to_bytes(geom, t)
@@ -200,4 +211,4 @@ def write_point_cloud(
         with open(filename, "w") as f:
             f.write_bytes(data)
     except e:
-        raise Error(t"couldn't open output file {filename}: {e}")
+        raise GeometryError(.file, t"couldn't open output file {filename}: {e}")

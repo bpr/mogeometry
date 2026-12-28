@@ -27,6 +27,7 @@ from mogeometry import (
     quadric_error_simplify,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/quadric_error_simplification/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -533,7 +534,7 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="not all triangles"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         quadric_error_simplify(quads)
 
 

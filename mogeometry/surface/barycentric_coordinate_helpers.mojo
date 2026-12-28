@@ -22,6 +22,7 @@ permutations take the mesh.
 
 from std.math import sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import Halfedge
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.utilities.utilities import fmax
@@ -172,7 +173,7 @@ def is_inside_triangle(bary: Vector3) -> Bool:
 
 def halfedge_index_in_triangle(
     mesh: ManifoldSurfaceMesh, he: Halfedge
-) raises -> Int:
+) raises GeometryError -> Int:
     """Returns the position of a halfedge in its face, from the face's
     halfedge.
 
@@ -184,22 +185,23 @@ def halfedge_index_in_triangle(
         0, 1, or 2.
 
     Raises:
-        Error: If the face is not a triangle (`he` is not within two steps
-            of the face's halfedge).
+        GeometryError: If the face is not a triangle (`he` is not within two
+            steps of the face's halfedge).
     """
     var h = mesh.halfedge(mesh.face(he))
     for i in range(3):
         if he == h:
             return i
         h = mesh.next(h)
-    raise Error(
-        "halfedge_index_in_triangle: called on a face that is not a triangle"
+    raise GeometryError(
+        .unsupported,
+        "halfedge_index_in_triangle: called on a face that is not a triangle",
     )
 
 
 def permute_barycentric_to_canonical(
     mesh: ManifoldSurfaceMesh, bary: Vector3, ref_he: Halfedge
-) raises -> Vector3:
+) raises GeometryError -> Vector3:
     """Reorders coordinates ordered from `ref_he`'s tail to start from the
     face's halfedge's tail.
 
@@ -212,7 +214,7 @@ def permute_barycentric_to_canonical(
         The coordinates in the face's order.
 
     Raises:
-        Error: If the face is not a triangle.
+        GeometryError: If the face is not a triangle.
     """
     var k = halfedge_index_in_triangle(mesh, ref_he)
     var out = Vector3.zero()
@@ -223,7 +225,7 @@ def permute_barycentric_to_canonical(
 
 def permute_barycentric_from_canonical(
     mesh: ManifoldSurfaceMesh, bary: Vector3, ref_he: Halfedge
-) raises -> Vector3:
+) raises GeometryError -> Vector3:
     """Reorders coordinates in the face's order to start from `ref_he`'s
     tail.
 
@@ -238,7 +240,7 @@ def permute_barycentric_from_canonical(
         The coordinates, the first at `ref_he`'s tail.
 
     Raises:
-        Error: If the face is not a triangle.
+        GeometryError: If the face is not a triangle.
     """
     var k = halfedge_index_in_triangle(mesh, ref_he)
     var out = Vector3.zero()

@@ -48,6 +48,7 @@ for entry in near.items():
 from std.collections import Dict
 from std.math import pi
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     EdgeData,
@@ -177,7 +178,7 @@ struct _Search:
         angle_sums: VertexData[Float64],
         v: Vertex,
         d: Float64,
-    ) raises:
+    ) raises GeometryError:
         """Records `d` if it is the shortest distance to `v` yet; then a
         saddle or boundary vertex within the radius queues new lines."""
         if case .some(old) = self.distance.get(v):
@@ -196,7 +197,7 @@ struct _Search:
         angle_sums: VertexData[Float64],
         source: Vertex,
         source_distance: Float64,
-    ) raises:
+    ) raises GeometryError:
         """Starts lines from a vertex at a distance, across the opposite
         edge of each face around it and along each edge."""
         for h in mesh.outgoing_halfedges(source):
@@ -227,7 +228,7 @@ struct _Search:
         lengths: EdgeData[Float64],
         angle_sums: VertexData[Float64],
         center: Vertex,
-    ) raises:
+    ) raises GeometryError:
         """Runs the search from a vertex until no line is left."""
         self.distance[center] = 0.0
         self.spawn(mesh, lengths, angle_sums, center, 0.0)
@@ -235,7 +236,7 @@ struct _Search:
             if len(self.spawns) > 0:
                 var s = self.spawns.pop()
                 # skip it if a shorter path has reached it since
-                if self.distance[s.vertex] == s.distance:
+                if self.distance.get(s.vertex) == s.distance:
                     self.spawn(mesh, lengths, angle_sums, s.vertex, s.distance)
                 continue
             if self.next_edge == len(self.edges):
@@ -293,7 +294,7 @@ struct _Search:
 
 def vertex_geodesic_distance_within_radius(
     mut geom: Some[IntrinsicGeometry], center: Vertex, radius: Float64
-) raises -> Dict[Vertex, Float64]:
+) raises GeometryError -> Dict[Vertex, Float64]:
     """Returns the exact geodesic distance from a vertex to each vertex
     within a radius.
 
@@ -310,8 +311,8 @@ def vertex_geodesic_distance_within_radius(
         its distance, in the order they were first reached.
 
     Raises:
-        Error: If a face is not a triangle, or `center` is not a vertex of the
-            mesh (out of range or deleted).
+        GeometryError: If a face is not a triangle, or `center` is not a vertex
+            of the mesh (out of range or deleted).
 
     Examples:
 
@@ -321,9 +322,12 @@ def vertex_geodesic_distance_within_radius(
     ```
     """
     if not geom.mesh().is_triangular():
-        raise Error(
-            "vertex_geodesic_distance_within_radius: the mesh must be"
-            " triangular"
+        raise GeometryError(
+            .unsupported,
+            (
+                "vertex_geodesic_distance_within_radius: the mesh must be"
+                " triangular"
+            ),
         )
     _check_element(
         geom.mesh(), center, "vertex_geodesic_distance_within_radius"

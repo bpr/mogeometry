@@ -57,6 +57,7 @@ flat.require[Quantity.VERTEX_ANGLE_SUMS]()  # 2 pi at interior vertices
 
 from molina import SparseCholesky, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.halfedge_element_types import EdgeData
@@ -71,7 +72,7 @@ comptime _CONVERGED_DEFECT = 1e-10
 
 def _check_triangles(
     mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64]
-) raises:
+) raises GeometryError:
     """Raises unless every face's lengths satisfy the triangle
     inequality."""
     for f in mesh.faces():
@@ -80,15 +81,18 @@ def _check_triangles(
         var b = lengths[mesh.edge(mesh.next(h))]
         var c = lengths[mesh.edge(mesh.next(mesh.next(h)))]
         if not (a < b + c and b < c + a and c < a + b):
-            raise Error(
-                t"uniformize_disk: face {f} breaks the triangle inequality"
-                t" (lengths {a}, {b}, {c}); try with_edge_flips=True"
+            raise GeometryError(
+                .geometry,
+                (
+                    t"uniformize_disk: face {f} breaks the triangle inequality"
+                    t" (lengths {a}, {b}, {c}); try with_edge_flips=True"
+                ),
             )
 
 
 def _step(
     mut geom: EdgeLengthGeometry, interior: List[Int], block: List[Int]
-) raises -> EdgeData[Float64]:
+) raises GeometryError -> EdgeData[Float64]:
     """Returns the lengths after one damped Newton step: half the solution
     `u` of `L u = -K` on the interior vertices, zero on the boundary."""
     geom.require[Quantity.VERTEX_INDICES]()
@@ -127,7 +131,7 @@ def uniformize_disk(
     with_edge_flips: Bool = True,
     *,
     max_iterations: Int = 50,
-) raises -> EdgeLengthGeometry:
+) raises GeometryError -> EdgeLengthGeometry:
     """Returns a flat metric conformal to the geometry's, with the same
     boundary lengths.
 
@@ -147,17 +151,20 @@ def uniformize_disk(
         A geometry with the flat lengths, on a copy of the mesh.
 
     Raises:
-        Error: If the mesh is not triangular, not connected, or has no
+        GeometryError: If the mesh is not triangular, not connected, or has no
             boundary; if, without flips, a step breaks a triangle
             inequality; or if the angle defects have not vanished after
             `max_iterations` steps.
     """
     ref mesh0 = geom.mesh()
     if not mesh0.is_triangular():
-        raise Error("uniformize_disk: the mesh must be triangular")
+        raise GeometryError(
+            .unsupported, "uniformize_disk: the mesh must be triangular"
+        )
     if mesh0.n_boundary_loops() == 0 or mesh0.n_connected_components() != 1:
-        raise Error(
-            "uniformize_disk: the mesh must be connected and have a boundary"
+        raise GeometryError(
+            .unsupported,
+            "uniformize_disk: the mesh must be connected and have a boundary",
         )
     geom.require[Quantity.EDGE_LENGTHS]()
     geom.require[Quantity.VERTEX_INDICES]()
@@ -200,8 +207,11 @@ def uniformize_disk(
             worst = max(worst, abs(flat.vertex_gaussian_curvatures()[v]))
     flat.unrequire[Quantity.VERTEX_GAUSSIAN_CURVATURES]()
     if worst > _CONVERGED_DEFECT:
-        raise Error(
-            t"uniformize_disk: not flat after {max_iterations} steps (an angle"
-            t" defect of {worst})"
+        raise GeometryError(
+            .not_converged,
+            (
+                t"uniformize_disk: not flat after {max_iterations} steps (an"
+                t" angle defect of {worst})"
+            ),
         )
     return flat^

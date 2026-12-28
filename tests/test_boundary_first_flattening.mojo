@@ -21,6 +21,7 @@ from mogeometry import (
     parameterize_bff_from_exterior_angles,
     parameterize_bff_from_scale_factors,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.utilities.utilities import libm_exp
 
@@ -524,7 +525,7 @@ def test_errors() raises:
             Vector3(0, 0, 1),
         ],
     )
-    with assert_raises(contains="disk"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = BFF(tet)
     # an annulus (two boundary loops)
     var faces = List[List[Int]]()
@@ -542,7 +543,7 @@ def test_errors() raises:
         faces.append([a, n + a, n + b])
         faces.append([a, n + b, b])
     var annulus = make_manifold_surface_mesh_and_geometry(faces, ps)
-    with assert_raises(contains="disk"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = BFF(annulus)
     # a disk and a closed component: Euler characteristic 2 + 2, so
     # caught; a disk and a torus would have 2 (geometry-central takes it)
@@ -576,7 +577,7 @@ def test_errors() raises:
     )
     assert_equal(disk_and_torus.mesh().euler_characteristic(), 2)
     assert_equal(disk_and_torus.mesh().n_boundary_loops(), 1)
-    with assert_raises(contains="disk"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = BFF(disk_and_torus)
     # a quad
     var quad = make_manifold_surface_mesh_and_geometry(
@@ -588,19 +589,19 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = BFF(quad)
     # exterior angles that do not turn by 2 pi
     var geom = _polar_disk(3, 8, 0.0, 0.0)
     var bff = BFF(geom)
     var k = VertexData[Float64](geom.mesh(), 0.0)
-    with assert_raises(contains="2 pi"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = bff.flatten_from_exterior_angles(geom, k)
-    with assert_raises(contains="2 pi"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = bff.neumann_to_dirichlet(geom, k)
     # another geometry
     var other = _polar_disk(3, 9, 0.0, 0.0)
-    with assert_raises(contains="built from"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = bff.flatten(other)
 
 

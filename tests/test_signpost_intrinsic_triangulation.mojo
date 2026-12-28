@@ -36,6 +36,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/signpost_intrinsic_triangulation/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -1055,7 +1056,7 @@ def test_other_queries() raises:
 def test_errors() raises:
     var geom = _jittered_grid(4, 0.0)
     var tri = SignpostIntrinsicTriangulation(geom)
-    with assert_raises(contains="at a vertex"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = tri.insert_vertex(SurfacePoint(tri.mesh().vertex(0)))
     # a quad
     var quad = make_manifold_surface_mesh_and_geometry(
@@ -1067,7 +1068,7 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="triangle mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = SignpostIntrinsicTriangulation(quad)
     # not compressed
     var mesh = geom.mesh().copy()
@@ -1075,7 +1076,7 @@ def test_errors() raises:
     _ = mesh.remove_vertex(mesh.vertex(16))
     var lengths = EdgeData[Float64](mesh, 1.0)
     var holes = EdgeLengthGeometry(mesh^, lengths^)
-    with assert_raises(contains="compressed"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = SignpostIntrinsicTriangulation(holes)
 
 
@@ -1086,9 +1087,9 @@ def test_keeps_the_quantities_it_maintains() raises:
     var tri = SignpostIntrinsicTriangulation(geom)
     tri.require[Quantity.EDGE_LENGTHS]()
     tri.unrequire[Quantity.EDGE_LENGTHS]()
-    with assert_raises(contains="unrequired more often"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         tri.unrequire[Quantity.EDGE_LENGTHS]()
-    with assert_raises(contains="unrequired more often"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         tri.unrequire[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
     tri.purge()
     var flips = tri.flip_to_delaunay()

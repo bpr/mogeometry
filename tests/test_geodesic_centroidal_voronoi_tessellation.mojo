@@ -31,6 +31,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = (
     "tests/data/geodesic_centroidal_voronoi_tessellation/reference.txt"
@@ -484,7 +485,7 @@ def test_errors() raises:
     var bob = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
     var options = VoronoiOptions()
     options.n_sites = 0
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_geodesic_centroidal_voronoi_tessellation(bob, options)
 
 
@@ -499,7 +500,7 @@ def test_rejects_sites_off_the_mesh() raises:
     ]
     for use_delaunay in [False, True]:
         options.use_delaunay = use_delaunay
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = compute_geodesic_centroidal_voronoi_tessellation(bob, options)
 
 

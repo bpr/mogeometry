@@ -44,6 +44,7 @@ from std.os import abort
 
 from molina import CSRMatrix, RealArray, SparseCholesky
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.common_subdivision import CommonSubdivision
 from mogeometry.surface.halfedge_element_types import VertexData
@@ -152,7 +153,7 @@ struct AttributeTransfer(Movable):
 
     def __init__(
         out self, mut cs: CommonSubdivision, geom_a: VertexPositionGeometry
-    ) raises:
+    ) raises GeometryError:
         """Prepares transfers on a common subdivision, its mass matrix from
         `A`'s vertex positions.
 
@@ -161,7 +162,7 @@ struct AttributeTransfer(Movable):
             geom_a: Mesh `A`'s geometry.
 
         Raises:
-            Error: If building the matrices fails.
+            GeometryError: If building the matrices fails.
         """
         cs.construct_mesh()
         self.p_a = cs.interpolation_matrix_a()
@@ -173,7 +174,9 @@ struct AttributeTransfer(Movable):
         self._a_to_b = None
         self._b_to_a = None
 
-    def __init__(out self, mut tri: Some[IntrinsicTriangulation]) raises:
+    def __init__(
+        out self, mut tri: Some[IntrinsicTriangulation]
+    ) raises GeometryError:
         """Prepares transfers between an intrinsic triangulation (`B`) and
         its input (`A`), the mass matrix from the triangulation's edge
         lengths.
@@ -182,7 +185,7 @@ struct AttributeTransfer(Movable):
             tri: The triangulation.
 
         Raises:
-            Error: If building the subdivision or the matrices fails.
+            GeometryError: If building the subdivision or the matrices fails.
         """
         tri.require[Quantity.EDGE_LENGTHS]()
         var lengths = tri.edge_lengths().copy()
@@ -204,7 +207,7 @@ struct AttributeTransfer(Movable):
 
     def transfer_a_to_b(
         mut self, values_on_a: VertexData[Float64], method: TransferMethod
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Transfers a function from `A`'s vertices to `B`'s.
 
         Args:
@@ -216,7 +219,7 @@ struct AttributeTransfer(Movable):
             `B` that its handles index).
 
         Raises:
-            Error: If a solve fails.
+            GeometryError: If a solve fails.
         """
         if method == TransferMethod.POINTWISE:
             return self.transfer_a_to_b_pointwise(values_on_a)
@@ -224,7 +227,7 @@ struct AttributeTransfer(Movable):
 
     def transfer_b_to_a(
         mut self, values_on_b: VertexData[Float64], method: TransferMethod
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Transfers a function from `B`'s vertices to `A`'s.
 
         Args:
@@ -235,7 +238,7 @@ struct AttributeTransfer(Movable):
             The function at `A`'s vertices.
 
         Raises:
-            Error: If a solve fails.
+            GeometryError: If a solve fails.
         """
         if method == TransferMethod.POINTWISE:
             return self.transfer_b_to_a_pointwise(values_on_b)
@@ -243,7 +246,7 @@ struct AttributeTransfer(Movable):
 
     def transfer_a_to_b_pointwise(
         self, values_on_a: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the function's value at each of `B`'s vertices.
 
         Args:
@@ -253,7 +256,7 @@ struct AttributeTransfer(Movable):
             The function at `B`'s vertices.
 
         Raises:
-            Error: If the subdivision's mesh is missing.
+            GeometryError: If the subdivision's mesh is missing.
         """
         var out = VertexData[Float64](self.cs.mesh_b, 0.0)
         ref mesh = self.cs.mesh()
@@ -267,7 +270,7 @@ struct AttributeTransfer(Movable):
 
     def transfer_b_to_a_pointwise(
         self, values_on_b: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the function's value at each of `A`'s vertices.
 
         Args:
@@ -277,7 +280,7 @@ struct AttributeTransfer(Movable):
             The function at `A`'s vertices.
 
         Raises:
-            Error: If the subdivision's mesh is missing.
+            GeometryError: If the subdivision's mesh is missing.
         """
         var out = VertexData[Float64](self.cs.mesh_a, 0.0)
         ref mesh = self.cs.mesh()
@@ -291,7 +294,7 @@ struct AttributeTransfer(Movable):
 
     def transfer_a_to_b_l2(
         mut self, values_on_a: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the function on `B` closest in L2 to the one on `A`.
 
         Args:
@@ -301,7 +304,7 @@ struct AttributeTransfer(Movable):
             The function at `B`'s vertices.
 
         Raises:
-            Error: If the factorization or solve fails.
+            GeometryError: If the factorization or solve fails.
         """
         if not self._a_to_b:
             var pbt = self.p_b.transpose()
@@ -315,7 +318,7 @@ struct AttributeTransfer(Movable):
 
     def transfer_b_to_a_l2(
         mut self, values_on_b: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the function on `A` closest in L2 to the one on `B`.
 
         Args:
@@ -325,7 +328,7 @@ struct AttributeTransfer(Movable):
             The function at `A`'s vertices.
 
         Raises:
-            Error: If the factorization or solve fails.
+            GeometryError: If the factorization or solve fails.
         """
         if not self._b_to_a:
             var pat = self.p_a.transpose()
@@ -337,28 +340,32 @@ struct AttributeTransfer(Movable):
         var y = solver.solve(rhs)
         return _from_vector(self.cs.mesh_a, y)
 
-    def construct_a_to_b_matrices(self) raises -> TransferMatrices:
+    def construct_a_to_b_matrices(
+        self,
+    ) raises GeometryError -> TransferMatrices:
         """Returns the L2 transfer system from `A` to `B`.
 
         Returns:
             `P_B^T M P_B` and `P_B^T M P_A`.
 
         Raises:
-            Error: If a product fails.
+            GeometryError: If a product fails.
         """
         var pbt = self.p_b.transpose()
         var mp_b = self.m_cs_galerkin @ self.p_b
         var mp_a = self.m_cs_galerkin @ self.p_a
         return TransferMatrices(pbt @ mp_b, pbt @ mp_a)
 
-    def construct_b_to_a_matrices(self) raises -> TransferMatrices:
+    def construct_b_to_a_matrices(
+        self,
+    ) raises GeometryError -> TransferMatrices:
         """Returns the L2 transfer system from `B` to `A`.
 
         Returns:
             `P_A^T M P_A` and `P_A^T M P_B`.
 
         Raises:
-            Error: If a product fails.
+            GeometryError: If a product fails.
         """
         var pat = self.p_a.transpose()
         var mp_a = self.m_cs_galerkin @ self.p_a
@@ -370,7 +377,7 @@ def transfer_a_to_b(
     mut tri: Some[IntrinsicTriangulation],
     values_on_a: VertexData[Float64],
     method: TransferMethod,
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Transfers a function from an intrinsic triangulation's input to it
     (`AttributeTransfer.transfer_a_to_b()`, once).
 
@@ -383,7 +390,7 @@ def transfer_a_to_b(
         The function at the triangulation's vertices.
 
     Raises:
-        Error: If building the transfer or a solve fails.
+        GeometryError: If building the transfer or a solve fails.
     """
     var transfer = AttributeTransfer(tri)
     return transfer.transfer_a_to_b(values_on_a, method)
@@ -393,7 +400,7 @@ def transfer_b_to_a(
     mut tri: Some[IntrinsicTriangulation],
     values_on_b: VertexData[Float64],
     method: TransferMethod,
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Transfers a function from an intrinsic triangulation to its input
     (`AttributeTransfer.transfer_b_to_a()`, once).
 
@@ -406,7 +413,7 @@ def transfer_b_to_a(
         The function at the input's vertices.
 
     Raises:
-        Error: If building the transfer or a solve fails.
+        GeometryError: If building the transfer or a solve fails.
     """
     var transfer = AttributeTransfer(tri)
     return transfer.transfer_b_to_a(values_on_b, method)
@@ -414,7 +421,7 @@ def transfer_b_to_a(
 
 def _to_vector(
     mesh: ManifoldSurfaceMesh, values: VertexData[Float64]
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Returns values at the vertices as a vector by dense index."""
     var out = RealArray.zeros(mesh.n_vertices())
     var i = 0
@@ -426,7 +433,7 @@ def _to_vector(
 
 def _from_vector(
     mesh: ManifoldSurfaceMesh, x: RealArray
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns a vector by dense index as values at the vertices."""
     var out = VertexData[Float64](mesh, 0.0)
     var i = 0

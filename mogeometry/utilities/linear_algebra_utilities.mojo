@@ -47,6 +47,7 @@ from std.os import abort
 
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.vector2 import Vector2
 
 
@@ -119,7 +120,7 @@ struct ComplexTriplets(Copyable, Movable, Sized):
         """
         self.add(i, j, Vector2(x, 0.0))
 
-    def to_real(self, nrows: Int, ncols: Int) raises -> CSRMatrix:
+    def to_real(self, nrows: Int, ncols: Int) raises GeometryError -> CSRMatrix:
         """Returns the real form of the complex `nrows x ncols` matrix: four
         real entries for each complex one, explicit zeros included (as
         `complex_to_real` stores them).
@@ -132,7 +133,7 @@ struct ComplexTriplets(Copyable, Movable, Sized):
             The `2 nrows x 2 ncols` real matrix.
 
         Raises:
-            Error: If an index is out of range.
+            GeometryError: If an index is out of range.
         """
         var m = 4 * len(self)
         var rows = List[Int](capacity=m)
@@ -157,7 +158,7 @@ struct ComplexTriplets(Copyable, Movable, Sized):
         return CSRMatrix.from_coo(2 * nrows, 2 * ncols, rows, cols, vals)
 
 
-def complex_to_real(z: List[Vector2]) raises -> RealArray:
+def complex_to_real(z: List[Vector2]) raises GeometryError -> RealArray:
     """Returns a complex vector in real form (geometry-central's
     `complex_to_real`).
 
@@ -168,7 +169,7 @@ def complex_to_real(z: List[Vector2]) raises -> RealArray:
         `(z[0].x, z[0].y, z[1].x, ...)`, of length `2 len(z)`.
 
     Raises:
-        Error: If molina cannot allocate the vector.
+        GeometryError: If molina cannot allocate the vector.
     """
     var out = real_vector(2 * len(z))
     for i in range(len(z)):
@@ -196,7 +197,7 @@ def real_to_complex(v: RealArray) -> List[Vector2]:
     return out^
 
 
-def complexify(A: CSRMatrix) raises -> CSRMatrix:
+def complexify(A: CSRMatrix) raises GeometryError -> CSRMatrix:
     """Returns a real matrix as a complex one, in real form: each entry `a` at
     `(i, j)` becomes `a` at `(2i, 2j)` and `(2i + 1, 2j + 1)` (no explicit
     zeros for the imaginary parts).
@@ -208,7 +209,7 @@ def complexify(A: CSRMatrix) raises -> CSRMatrix:
         The `2 nrows x 2 ncols` real form.
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo` does.
+        GeometryError: If molina's `CSRMatrix.from_coo` does.
     """
     var m = 2 * len(A.data)
     var rows = List[Int](capacity=m)
@@ -230,7 +231,7 @@ def _csr_from_row_runs(
     row_start: List[Int],
     cols: List[Int],
     vals: List[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds a matrix from entries grouped by row: row `i`'s are at
     `row_start[i]:row_start[i + 1]` of `cols` and `vals`. A row's entries
     in one column are summed in their order and its columns sorted, so the
@@ -259,7 +260,9 @@ def _csr_from_row_runs(
         for k in range(rs.unsafe_offset(i)[], rs.unsafe_offset(i + 1)[]):
             var j = cp.unsafe_offset(k)[]
             if j < 0 or j >= n_cols:
-                raise Error("_csr_from_row_runs: column index out of range")
+                raise GeometryError(
+                    .index, "_csr_from_row_runs: column index out of range"
+                )
             var at = sp.unsafe_offset(j)[]
             if at >= first:
                 dp.unsafe_offset(at)[] += vp.unsafe_offset(k)[]
@@ -303,7 +306,9 @@ struct CholeskyOrLU(Movable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, A: CSRMatrix, *, try_cholesky: Bool) raises:
+    def __init__(
+        out self, A: CSRMatrix, *, try_cholesky: Bool
+    ) raises GeometryError:
         """Factors `A`: by Cholesky if `try_cholesky` and that succeeds
         (it fails on a matrix that is not numerically definite), else by
         LU.
@@ -314,7 +319,7 @@ struct CholeskyOrLU(Movable):
             try_cholesky: Whether to try Cholesky first.
 
         Raises:
-            Error: If LU fails: `A` is not square, or is singular.
+            GeometryError: If LU fails: `A` is not square, or is singular.
         """
         if try_cholesky:
             try:
@@ -338,7 +343,7 @@ struct CholeskyOrLU(Movable):
         """
         return Bool(self._cholesky)
 
-    def solve(self, b: RealArray) raises -> RealArray:
+    def solve(self, b: RealArray) raises GeometryError -> RealArray:
         """Returns the solution of `A x = b`.
 
         Args:
@@ -348,7 +353,7 @@ struct CholeskyOrLU(Movable):
             `x`.
 
         Raises:
-            Error: If `b` has the wrong length.
+            GeometryError: If `b` has the wrong length.
         """
         if case .some(ref cholesky) = self._cholesky:
             return cholesky.solve(b)

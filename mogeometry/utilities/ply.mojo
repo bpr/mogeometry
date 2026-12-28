@@ -35,6 +35,7 @@ from std.math import isfinite
 from std.memory import bitcast
 from std.sys import size_of
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.scan import ByteReader, read_file_bytes, write_float
 from mogeometry.utilities.vector3 import Vector3
 
@@ -64,7 +65,7 @@ struct PlyMesh(Movable):
 
 def read_ply(
     var data: List[Byte], suffix: String = "", require_faces: Bool = True
-) raises -> PlyMesh:
+) raises GeometryError -> PlyMesh:
     """Reads the positions and faces of a PLY file.
 
     Args:
@@ -78,7 +79,7 @@ def read_ply(
         The positions and faces.
 
     Raises:
-        Error: If the data does not start with `ply` or has no
+        GeometryError: If the data does not start with `ply` or has no
             `end_header`; has a malformed header line, an unsupported
             format or property type, a negative element count, or a
             `property` line before any `element`; has no `vertex` element
@@ -312,7 +313,7 @@ struct PlyElement(Copyable, Movable):
 
     def property(
         ref self, name: String
-    ) raises -> ref[
+    ) raises GeometryError -> ref[
         List[PlyProperty]._InteriorOrigin[origin_of(self.properties)]
     ] PlyProperty:
         """Returns a property.
@@ -324,18 +325,20 @@ struct PlyElement(Copyable, Movable):
             A reference to it.
 
         Raises:
-            Error: If the element has no property by that name.
+            GeometryError: If the element has no property by that name.
         """
         for i in range(len(self.properties)):
             if self.properties[i].name == name:
                 # SAFETY: `i` is below the number of properties; the reference
                 # has the list's origin, so it cannot outlive it.
                 return self.properties.unsafe_ptr().unsafe_offset(i)[]
-        raise Error(t"PLY: element {self.name} has no property {name}")
+        raise GeometryError(
+            .index, t"PLY: element {self.name} has no property {name}"
+        )
 
     def add_property[
         dtype: DType
-    ](mut self, name: String, values: List[Scalar[dtype]]) raises:
+    ](mut self, name: String, values: List[Scalar[dtype]]) raises GeometryError:
         """Adds a property, replacing any of the same name.
 
         A 64-bit integer type (or `Int`) is written as `int` or `uint`
@@ -350,14 +353,17 @@ struct PlyElement(Copyable, Movable):
             values: One value for each element.
 
         Raises:
-            Error: If there is not one value per element, or a 64-bit value
-                does not fit in 32 bits.
+            GeometryError: If there is not one value per element, or a 64-bit
+                value does not fit in 32 bits.
         """
         comptime code = _write_type[dtype]()
         if len(values) != self.count:
-            raise Error(
-                t"PLY: property {name} has {len(values)} values for"
-                t" {self.count} elements of {self.name}"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PLY: property {name} has {len(values)} values for"
+                    t" {self.count} elements of {self.name}"
+                ),
             )
         var prop = PlyProperty(name, code, False)
         prop.values.reserve(len(values))
@@ -367,7 +373,9 @@ struct PlyElement(Copyable, Movable):
 
     def add_list_property[
         dtype: DType
-    ](mut self, name: String, values: List[List[Scalar[dtype]]]) raises:
+    ](
+        mut self, name: String, values: List[List[Scalar[dtype]]]
+    ) raises GeometryError:
         """Adds a list property, replacing any of the same name.
 
         Parameters:
@@ -378,14 +386,17 @@ struct PlyElement(Copyable, Movable):
             values: One list for each element.
 
         Raises:
-            Error: If there is not one list per element, or a 64-bit value
-                does not fit in 32 bits.
+            GeometryError: If there is not one list per element, or a 64-bit
+                value does not fit in 32 bits.
         """
         comptime code = _write_type[dtype]()
         if len(values) != self.count:
-            raise Error(
-                t"PLY: list property {name} has {len(values)} lists for"
-                t" {self.count} elements of {self.name}"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PLY: list property {name} has {len(values)} lists for"
+                    t" {self.count} elements of {self.name}"
+                ),
             )
         var prop = PlyProperty(name, code, True)
         for ref l in values:
@@ -396,7 +407,7 @@ struct PlyElement(Copyable, Movable):
 
     def get_property[
         dtype: DType
-    ](self, name: String) raises -> List[Scalar[dtype]]:
+    ](self, name: String) raises GeometryError -> List[Scalar[dtype]]:
         """Returns a property's values as a type that holds them exactly.
 
         As in happly, the property's type must be of the same kind as
@@ -415,12 +426,14 @@ struct PlyElement(Copyable, Movable):
             One value for each element.
 
         Raises:
-            Error: If there is no such scalar property, or its type is
+            GeometryError: If there is no such scalar property, or its type is
                 not one `dtype` holds.
         """
         ref prop = self.property(name)
         if prop.is_list:
-            raise Error(t"PLY: property {name} is a list property")
+            raise GeometryError(
+                .format, t"PLY: property {name} is a list property"
+            )
         _require_type[dtype](prop, False)
         var out = List[Scalar[dtype]](capacity=len(prop.values))
         for v in prop.values:
@@ -429,7 +442,7 @@ struct PlyElement(Copyable, Movable):
 
     def get_list_property[
         dtype: DType
-    ](self, name: String) raises -> List[List[Scalar[dtype]]]:
+    ](self, name: String) raises GeometryError -> List[List[Scalar[dtype]]]:
         """Returns a list property's values as a type that holds them
         exactly (the types `get_property` accepts).
 
@@ -443,7 +456,7 @@ struct PlyElement(Copyable, Movable):
             One list for each element.
 
         Raises:
-            Error: If there is no such list property, or its type is not
+            GeometryError: If there is no such list property, or its type is not
                 one `dtype` holds.
         """
         ref prop = self.property(name)
@@ -453,7 +466,7 @@ struct PlyElement(Copyable, Movable):
 
     def get_list_property_any_sign[
         dtype: DType
-    ](self, name: String) raises -> List[List[Scalar[dtype]]]:
+    ](self, name: String) raises GeometryError -> List[List[Scalar[dtype]]]:
         """Returns a list property's values, accepting integers of either
         sign (no wider than `dtype`), converted as C does (`uint` 2^32 - 1
         becomes `int32` -1). For indices, which files store either way.
@@ -468,7 +481,7 @@ struct PlyElement(Copyable, Movable):
             One list for each element.
 
         Raises:
-            Error: If there is no such list property, or its type is not
+            GeometryError: If there is no such list property, or its type is not
                 one `dtype` holds, of either sign.
         """
         ref prop = self.property(name)
@@ -516,7 +529,9 @@ struct PlyData(Copyable, Movable):
         self.comments = List[String]()
         self.obj_info = List[String]()
 
-    def __init__(out self, var data: List[Byte], suffix: String = "") raises:
+    def __init__(
+        out self, var data: List[Byte], suffix: String = ""
+    ) raises GeometryError:
         """Reads the contents of a PLY file.
 
         Args:
@@ -524,9 +539,9 @@ struct PlyData(Copyable, Movable):
             suffix: Ends error messages (for example `" in bunny.ply"`).
 
         Raises:
-            Error: If the data is not a PLY file, its header is malformed
-                or unsupported, a value does not fit its type, or it ends
-                early.
+            GeometryError: If the data is not a PLY file, its header is
+                malformed or unsupported, a value does not fit its type, or it
+                ends early.
         """
         var r = ByteReader(data^, "PlyData", suffix)
         var header = _Header(r)
@@ -562,7 +577,7 @@ struct PlyData(Copyable, Movable):
             self.elements.append(element^)
 
     @staticmethod
-    def read(path: String) raises -> Self:
+    def read(path: String) raises GeometryError -> Self:
         """Reads a PLY file.
 
         Args:
@@ -572,7 +587,7 @@ struct PlyData(Copyable, Movable):
             Its contents.
 
         Raises:
-            Error: If the file cannot be read, or as `PlyData(bytes)`.
+            GeometryError: If the file cannot be read, or as `PlyData(bytes)`.
         """
         return Self(read_file_bytes(path), String(" in ", path))
 
@@ -607,7 +622,7 @@ struct PlyData(Copyable, Movable):
 
     def element(
         ref self, name: String
-    ) raises -> ref[
+    ) raises GeometryError -> ref[
         List[PlyElement]._InteriorOrigin[origin_of(self.elements)]
     ] PlyElement:
         """Returns an element.
@@ -619,16 +634,16 @@ struct PlyData(Copyable, Movable):
             A reference to it.
 
         Raises:
-            Error: If there is no element by that name.
+            GeometryError: If there is no element by that name.
         """
         for i in range(len(self.elements)):
             if self.elements[i].name == name:
                 # SAFETY: `i` is below the number of elements; the reference has
                 # the list's origin, so it cannot outlive it.
                 return self.elements.unsafe_ptr().unsafe_offset(i)[]
-        raise Error(t"PLY: no element {name}")
+        raise GeometryError(.index, t"PLY: no element {name}")
 
-    def add_element(mut self, name: String, count: Int) raises:
+    def add_element(mut self, name: String, count: Int) raises GeometryError:
         """Adds an element with no properties, after the others.
 
         Args:
@@ -636,18 +651,18 @@ struct PlyData(Copyable, Movable):
             count: How many of it there are.
 
         Raises:
-            Error: If there is already an element by that name, or the
+            GeometryError: If there is already an element by that name, or the
                 count is negative.
         """
         if self.has_element(name):
-            raise Error(t"PLY: element {name} already exists")
+            raise GeometryError(.value, t"PLY: element {name} already exists")
         if count < 0:
-            raise Error("PLY: negative element count")
+            raise GeometryError(.format, "PLY: negative element count")
         self.elements.append(PlyElement(name, count))
 
     def get_vertex_positions(
         self, element: String = "vertex"
-    ) raises -> List[Vector3]:
+    ) raises GeometryError -> List[Vector3]:
         """Returns the positions held by an element's `x`, `y`, and `z`
         properties (`float` or `double`).
 
@@ -658,7 +673,7 @@ struct PlyData(Copyable, Movable):
             One position for each element.
 
         Raises:
-            Error: If the element or a coordinate is missing or not of a
+            GeometryError: If the element or a coordinate is missing or not of a
                 floating-point type.
         """
         ref e = self.element(element)
@@ -670,7 +685,9 @@ struct PlyData(Copyable, Movable):
             out.append(Vector3(x[i], y[i], z[i]))
         return out^
 
-    def add_vertex_positions(mut self, positions: List[Vector3]) raises:
+    def add_vertex_positions(
+        mut self, positions: List[Vector3]
+    ) raises GeometryError:
         """Adds `double` properties `x`, `y`, and `z` to the `vertex`
         element, adding it if there is none.
 
@@ -678,7 +695,7 @@ struct PlyData(Copyable, Movable):
             positions: One position for each vertex.
 
         Raises:
-            Error: If the `vertex` element has another count.
+            GeometryError: If the `vertex` element has another count.
         """
         if not self.has_element("vertex"):
             self.add_element("vertex", len(positions))
@@ -689,7 +706,7 @@ struct PlyData(Copyable, Movable):
                 v.append(p[c])
             self.element("vertex").add_property[.float64](names[c], v)
 
-    def get_face_indices(self) raises -> List[List[Int]]:
+    def get_face_indices(self) raises GeometryError -> List[List[Int]]:
         """Returns the `face` element's vertex lists, from its
         `vertex_indices` or else `vertex_index` property, of any integer
         type and sign.
@@ -698,7 +715,7 @@ struct PlyData(Copyable, Movable):
             One list of vertex indices for each face.
 
         Raises:
-            Error: If there is no such property.
+            GeometryError: If there is no such property.
         """
         if self.has_element("face"):
             ref f = self.element("face")
@@ -715,11 +732,12 @@ struct PlyData(Copyable, Movable):
                         return out^
                     except:
                         pass
-        raise Error(
-            "PLY: no face vertex indices (vertex_indices or vertex_index)"
+        raise GeometryError(
+            .format,
+            "PLY: no face vertex indices (vertex_indices or vertex_index)",
         )
 
-    def add_face_indices(mut self, faces: List[List[Int]]) raises:
+    def add_face_indices(mut self, faces: List[List[Int]]) raises GeometryError:
         """Adds the `face` element's `vertex_indices` list property, as
         `int`, adding the element if there is none.
 
@@ -727,14 +745,14 @@ struct PlyData(Copyable, Movable):
             faces: Each face's vertex indices.
 
         Raises:
-            Error: If the `face` element has another count, or an index
+            GeometryError: If the `face` element has another count, or an index
                 does not fit in 32 bits.
         """
         if not self.has_element("face"):
             self.add_element("face", len(faces))
         self.element("face").add_list_property[.int]("vertex_indices", faces)
 
-    def to_bytes(self, format: PlyFormat) raises -> List[Byte]:
+    def to_bytes(self, format: PlyFormat) raises GeometryError -> List[Byte]:
         """Returns the contents of a PLY file holding the data.
 
         The header lists the comments, the `obj_info` lines, then each
@@ -750,7 +768,7 @@ struct PlyData(Copyable, Movable):
             The file's bytes.
 
         Raises:
-            Error: If an element's property has values for a different
+            GeometryError: If an element's property has values for a different
                 number of elements.
         """
         var header = String("ply\nformat ", format, " 1.0\n")
@@ -765,9 +783,12 @@ struct PlyData(Copyable, Movable):
             var types = List[Int]()
             for ref p in e.properties:
                 if p.size() != e.count:
-                    raise Error(
-                        t"PLY: property {p.name} has values for {p.size()}"
-                        t" elements of {e.name}, which has {e.count}"
+                    raise GeometryError(
+                        .shape,
+                        (
+                            t"PLY: property {p.name} has values for {p.size()}"
+                            t" elements of {e.name}, which has {e.count}"
+                        ),
                     )
                 if p.is_list:
                     var t = _UINT8
@@ -826,7 +847,7 @@ struct PlyData(Copyable, Movable):
                         _write_binary(out, p.values[i], p.type, big)
         return out^
 
-    def write(self, path: String, format: PlyFormat) raises:
+    def write(self, path: String, format: PlyFormat) raises GeometryError:
         """Writes the data to a PLY file.
 
         Args:
@@ -834,7 +855,7 @@ struct PlyData(Copyable, Movable):
             format: The data's encoding.
 
         Raises:
-            Error: As `to_bytes`, or if the file cannot be written.
+            GeometryError: As `to_bytes`, or if the file cannot be written.
         """
         var bytes = self.to_bytes(format)
         with open(path, "w") as f:
@@ -887,7 +908,9 @@ def _write_type[dtype: DType]() -> Int:
                 return _UINT32
 
 
-def _stored[dtype: DType](v: Scalar[dtype], name: String) raises -> Float64:
+def _stored[
+    dtype: DType
+](v: Scalar[dtype], name: String) raises GeometryError -> Float64:
     """Returns a value as stored, checking that a 64-bit integer fits the
     32-bit type it is written as."""
     comptime if dtype.is_floating_point():
@@ -897,15 +920,21 @@ def _stored[dtype: DType](v: Scalar[dtype], name: String) raises -> Float64:
             var i = Int(v)
             comptime if dtype.is_signed():
                 if i < -(1 << 31) or i >= (1 << 31):
-                    raise Error(
-                        t"PLY: value {i} of property {name} does not fit in a"
-                        t" 32-bit int"
+                    raise GeometryError(
+                        .format,
+                        (
+                            t"PLY: value {i} of property {name} does not fit in"
+                            t" a 32-bit int"
+                        ),
                     )
             else:
                 if v > Scalar[dtype](0xFFFFFFFF):
-                    raise Error(
-                        t"PLY: value {v} of property {name} does not fit in a"
-                        t" 32-bit uint"
+                    raise GeometryError(
+                        .format,
+                        (
+                            t"PLY: value {v} of property {name} does not fit in"
+                            t" a 32-bit uint"
+                        ),
                     )
             return Float64(i)
         else:
@@ -921,7 +950,9 @@ def _converted[dtype: DType](v: Float64) -> Scalar[dtype]:
         return Scalar[dtype](Int(v))
 
 
-def _require_type[dtype: DType](prop: PlyProperty, any_sign: Bool) raises:
+def _require_type[
+    dtype: DType
+](prop: PlyProperty, any_sign: Bool) raises GeometryError:
     """Raises unless `dtype` holds the property's type: the same kind, no
     wider (either integer sign when `any_sign`)."""
     var t = prop.type
@@ -940,16 +971,21 @@ def _require_type[dtype: DType](prop: PlyProperty, any_sign: Bool) raises:
     else:
         ok = False
     if not ok:
-        raise Error(
-            t"PLY: property {prop.name} has type {prop.type_name()}, which"
-            t" {dtype} does not hold"
+        raise GeometryError(
+            .format,
+            (
+                t"PLY: property {prop.name} has type {prop.type_name()}, which"
+                t" {dtype} does not hold"
+            ),
         )
 
 
-def _require_list(prop: PlyProperty) raises:
+def _require_list(prop: PlyProperty) raises GeometryError:
     """Raises unless the property is a list property."""
     if not prop.is_list:
-        raise Error(t"PLY: property {prop.name} is not a list property")
+        raise GeometryError(
+            .format, t"PLY: property {prop.name} is not a list property"
+        )
 
 
 def _lists[dtype: DType](prop: PlyProperty) -> List[List[Scalar[dtype]]]:
@@ -966,7 +1002,9 @@ def _lists[dtype: DType](prop: PlyProperty) -> List[List[Scalar[dtype]]]:
     return out^
 
 
-def _value(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
+def _value(
+    mut r: ByteReader, ascii: Bool, t: Int
+) raises GeometryError -> Float64:
     """Reads one value of type `t`, checking that an ASCII integer fits
     the type."""
     if t >= _FLOAT32:
@@ -1127,14 +1165,14 @@ struct _Header(Movable):
     var obj_info: List[String]
     """The `obj_info` lines' text, after `obj_info `."""
 
-    def __init__(out self, mut r: ByteReader) raises:
+    def __init__(out self, mut r: ByteReader) raises GeometryError:
         """Parses the header of the file `r` reads.
 
         Args:
             r: The reader holding the file's contents.
 
         Raises:
-            Error: If the header is missing, malformed, or unsupported.
+            GeometryError: If the header is missing, malformed, or unsupported.
         """
         var end = _find(r.data, "end_header")
         if not _starts_with(r.data, "ply") or end < 0:
@@ -1217,7 +1255,7 @@ struct _Header(Movable):
                 raise r.err(String(t"unsupported format [{format}]"))
 
 
-def _type_code(r: ByteReader, t: String) raises -> Int:
+def _type_code(r: ByteReader, t: String) raises GeometryError -> Int:
     """Returns the code of a PLY scalar type name."""
     if t == "char" or t == "int8":
         return _INT8
@@ -1254,7 +1292,9 @@ def _type_size(t: Int) -> Int:
 # ===----------------------------------------------------------------------=== #
 
 
-def _real(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
+def _real(
+    mut r: ByteReader, ascii: Bool, t: Int
+) raises GeometryError -> Float64:
     """Reads one scalar of type `t`, as a double."""
     if ascii:
         var x = r.float_()
@@ -1268,7 +1308,7 @@ def _real(mut r: ByteReader, ascii: Bool, t: Int) raises -> Float64:
     return Float64(_int(r, ascii, t))
 
 
-def _int(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
+def _int(mut r: ByteReader, ascii: Bool, t: Int) raises GeometryError -> Int:
     """Reads one scalar of integer type `t`."""
     if ascii:
         return r.int_()
@@ -1287,7 +1327,7 @@ def _int(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
     raise r.err("expected an integer property type")
 
 
-def _count(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
+def _count(mut r: ByteReader, ascii: Bool, t: Int) raises GeometryError -> Int:
     """Reads a list's length, of integer type `t`.
 
     Binary counts are read as unsigned whatever their declared sign, as
@@ -1304,7 +1344,7 @@ def _count(mut r: ByteReader, ascii: Bool, t: Int) raises -> Int:
     raise r.err("a list count must have an integer type")
 
 
-def _skip(mut r: ByteReader, ascii: Bool, prop: _Property) raises:
+def _skip(mut r: ByteReader, ascii: Bool, prop: _Property) raises GeometryError:
     """Moves past one property's value, or all of a list's items."""
     var n = _count(r, ascii, prop.count_type) if prop.is_list else 1
     if ascii:
@@ -1321,7 +1361,7 @@ def _read_vertices(
     ascii: Bool,
     element: _Element,
     mut positions: List[Vector3],
-) raises:
+) raises GeometryError:
     """Reads the vertex element's positions into `positions`."""
     # the coordinate (0, 1, 2) each property holds, or -1
     var axis = List[Int](length=len(element.properties), fill=-1)
@@ -1356,7 +1396,7 @@ def _read_faces(
     ascii: Bool,
     element: _Element,
     mut faces: List[List[Int]],
-) raises:
+) raises GeometryError:
     """Reads the face element's vertex index lists into `faces`."""
     # happly looks for vertex_indices first, then vertex_index
     var index = -1

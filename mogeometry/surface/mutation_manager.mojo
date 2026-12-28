@@ -96,6 +96,7 @@ var mm = MutationManager(CountSplits())
 
 from std.collections import Optional
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     Edge,
     EdgeData,
@@ -126,6 +127,12 @@ trait MutationPolicy(Deinitable, Movable):
     `EdgeFlipPolicy`, `EdgeSplitPolicy`, `EdgeCollapsePolicy`, and
     `FaceSplitPolicy` in one. Each method does nothing unless a policy
     overrides it.
+
+    A policy's methods may raise anything: the manager's then raise a
+    `GeometryError` of kind `external` with the same message. Declare them
+    `raises`, as here, or not raising; Mojo takes a method with another error
+    type, `raises GeometryError` included, for an overload, and it is never
+    called.
     """
 
     def before_vertex_reposition(
@@ -675,7 +682,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             return d.default()
         return d[f]
 
-    def sync(mut self, mesh: ManifoldSurfaceMesh) raises:
+    def sync(mut self, mesh: ManifoldSurfaceMesh) raises GeometryError:
         """Syncs the constraint containers to the mesh (`MeshData.sync()`).
 
         The mutations do this themselves; call it after changing the mesh
@@ -685,7 +692,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             mesh: The mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does (another mesh, too many
+            GeometryError: If `MeshData.sync()` does (another mesh, too many
                 compressions since the last sync).
         """
         if case .some(ref d) = self.repositionable_vertices:
@@ -703,7 +710,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def reposition_vertex(
         mut self, mut geom: VertexPositionGeometry, v: Vertex, offset: Vector3
-    ) raises -> Bool:
+    ) raises GeometryError -> Bool:
         """Moves a vertex by `offset`.
 
         Args:
@@ -715,11 +722,14 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             Whether it moved (false if it may not).
 
         Raises:
-            Error: If the policy does.
+            GeometryError: If the policy does.
         """
         if not self.may_reposition_vertex(v):
             return False
-        self.policy.before_vertex_reposition(geom.mesh(), v, offset)
+        try:
+            self.policy.before_vertex_reposition(geom.mesh(), v, offset)
+        except e:
+            raise GeometryError(.external, e)
         geom.vertex_positions_mut()[v] += offset
         return True
 
@@ -727,7 +737,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def flip_edge(
         mut self, mut mesh: ManifoldSurfaceMesh, e: Edge
-    ) raises -> Bool:
+    ) raises GeometryError -> Bool:
         """Flips an edge.
 
         The edge is flipped three times, as geometry-central does (see the
@@ -742,21 +752,27 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             cannot flip it).
 
         Raises:
-            Error: If the policy does.
+            GeometryError: If the policy does.
         """
         if not self.may_flip_edge(e):
             return False
         if not mesh.flip(e):
             return False
         _ = mesh.flip(e)  # undo the test flip
-        self.policy.before_edge_flip(mesh, e)
+        try:
+            self.policy.before_edge_flip(mesh, e)
+        except e:
+            raise GeometryError(.external, e)
         _ = mesh.flip(e)
-        self.policy.after_edge_flip(mesh, e)
+        try:
+            self.policy.after_edge_flip(mesh, e)
+        except e:
+            raise GeometryError(.external, e)
         return True
 
     def flip_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge
-    ) raises -> Bool:
+    ) raises GeometryError -> Bool:
         """Flips an edge of a geometry's mesh.
 
         Args:
@@ -767,7 +783,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             Whether it was flipped.
 
         Raises:
-            Error: If the policy does.
+            GeometryError: If the policy does.
         """
         return self.flip_edge(geom.mesh_mut(), e)
 
@@ -775,7 +791,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def split_edge(
         mut self, mut mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits an edge of a bare mesh (connectivity only) at parameter
         `t`.
 
@@ -791,7 +807,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            Error: If the mesh cannot split `e`, or the policy raises.
+            GeometryError: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -802,7 +818,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def split_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge, t: Float64
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits an edge at parameter `t`, the new vertex placed there.
 
         Args:
@@ -815,7 +831,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            Error: If the mesh cannot split `e`, or the policy raises.
+            GeometryError: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -825,7 +841,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def split_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge, position: Vector3
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits an edge, the new vertex placed at `position`.
 
         The policy sees the parameter of the point of `e` nearest
@@ -841,7 +857,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            Error: If the mesh cannot split `e`, or the policy raises.
+            GeometryError: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -857,7 +873,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         e: Edge,
         t: Float64,
         position: Vector3,
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits an edge, the new vertex placed at `position`.
 
         The policy sees `t`.
@@ -873,7 +889,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             new vertex; the null `Halfedge()` if `e` may not be split.
 
         Raises:
-            Error: If the mesh cannot split `e`, or the policy raises.
+            GeometryError: If the mesh cannot split `e`, or the policy raises.
         """
         if not self.may_split_edge(e):
             return Halfedge()
@@ -888,7 +904,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def collapse_edge(
         mut self, mut mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Collapses an edge of a bare mesh (connectivity only).
 
         Only the policy sees `t`, where the new vertex would go.
@@ -903,21 +919,28 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses (`collapse_edge_triangular`).
 
         Raises:
-            Error: If a face beside `e` is not a triangle, or the policy raises.
+            GeometryError: If a face beside `e` is not a triangle, or the policy
+                raises.
         """
         if not self.may_collapse_edge(mesh, e):
             return Vertex()
-        self.policy.before_edge_collapse(mesh, e, t)
+        try:
+            self.policy.before_edge_collapse(mesh, e, t)
+        except e:
+            raise GeometryError(.external, e)
         var v = mesh.collapse_edge_triangular(e)
         if v == Vertex():
             return v
         self.sync(mesh)
-        self.policy.after_edge_collapse(mesh, v, t)
+        try:
+            self.policy.after_edge_collapse(mesh, v, t)
+        except e:
+            raise GeometryError(.external, e)
         return v
 
     def collapse_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge, t: Float64
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Collapses an edge to its point at parameter `t`.
 
         Args:
@@ -930,7 +953,8 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses.
 
         Raises:
-            Error: If a face beside `e` is not a triangle, or the policy raises.
+            GeometryError: If a face beside `e` is not a triangle, or the policy
+                raises.
         """
         if not self.may_collapse_edge(geom.mesh(), e):
             return Vertex()
@@ -940,7 +964,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def collapse_edge(
         mut self, mut geom: VertexPositionGeometry, e: Edge, position: Vector3
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Collapses an edge, the surviving vertex moved to `position`.
 
         The policy sees the parameter of the point of `e` nearest
@@ -956,7 +980,8 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses.
 
         Raises:
-            Error: If a face beside `e` is not a triangle, or the policy raises.
+            GeometryError: If a face beside `e` is not a triangle, or the policy
+                raises.
         """
         if not self.may_collapse_edge(geom.mesh(), e):
             return Vertex()
@@ -972,7 +997,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         e: Edge,
         t: Float64,
         position: Vector3,
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Collapses an edge, the surviving vertex moved to `position`.
 
         The policy sees `t`.
@@ -988,24 +1013,31 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             collapsed or the mesh refuses.
 
         Raises:
-            Error: If a face beside `e` is not a triangle, or the policy raises.
+            GeometryError: If a face beside `e` is not a triangle, or the policy
+                raises.
         """
         if not self.may_collapse_edge(geom.mesh(), e):
             return Vertex()
-        self.policy.before_edge_collapse(geom.mesh(), e, t)
+        try:
+            self.policy.before_edge_collapse(geom.mesh(), e, t)
+        except e:
+            raise GeometryError(.external, e)
         var v = geom.mesh_mut().collapse_edge_triangular(e)
         if v == Vertex():
             return v
         geom.vertex_positions_mut()[v] = position
         self.sync(geom.mesh())
-        self.policy.after_edge_collapse(geom.mesh(), v, t)
+        try:
+            self.policy.after_edge_collapse(geom.mesh(), v, t)
+        except e:
+            raise GeometryError(.external, e)
         return v
 
     # Splitting a face
 
     def split_face(
         mut self, mut mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex in a face of a bare mesh (connectivity only),
         joined to each of its vertices.
 
@@ -1020,15 +1052,21 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             The new vertex; the null `Vertex()` if `f` may not be split.
 
         Raises:
-            Error: If `bary` has the wrong length, or the policy raises.
+            GeometryError: If `bary` has the wrong length, or the policy raises.
         """
         if not self.may_split_face(f):
             return Vertex()
         _check_bary(mesh, f, bary)
-        self.policy.before_face_split(mesh, f, bary)
+        try:
+            self.policy.before_face_split(mesh, f, bary)
+        except e:
+            raise GeometryError(.external, e)
         var v = mesh.insert_vertex(f)
         self.sync(mesh)
-        self.policy.after_face_split(mesh, v, bary)
+        try:
+            self.policy.after_face_split(mesh, v, bary)
+        except e:
+            raise GeometryError(.external, e)
         return v
 
     def split_face(
@@ -1036,7 +1074,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         mut geom: VertexPositionGeometry,
         f: Face,
         bary: List[Float64],
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex in a face, at the point with weights `bary`.
 
         Args:
@@ -1049,7 +1087,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             The new vertex; the null `Vertex()` if `f` may not be split.
 
         Raises:
-            Error: If `bary` has the wrong length, or the policy raises.
+            GeometryError: If `bary` has the wrong length, or the policy raises.
         """
         if not self.may_split_face(f):
             return Vertex()
@@ -1069,7 +1107,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         f: Face,
         bary: List[Float64],
         position: Vector3,
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex in a face, at `position`.
 
         The policy sees `bary`.
@@ -1084,16 +1122,22 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             The new vertex; the null `Vertex()` if `f` may not be split.
 
         Raises:
-            Error: If `bary` has the wrong length, or the policy raises.
+            GeometryError: If `bary` has the wrong length, or the policy raises.
         """
         if not self.may_split_face(f):
             return Vertex()
         _check_bary(geom.mesh(), f, bary)
-        self.policy.before_face_split(geom.mesh(), f, bary)
+        try:
+            self.policy.before_face_split(geom.mesh(), f, bary)
+        except e:
+            raise GeometryError(.external, e)
         var v = geom.mesh_mut().insert_vertex(f)
         geom.vertex_positions_mut()[v] = position
         self.sync(geom.mesh())
-        self.policy.after_face_split(geom.mesh(), v, bary)
+        try:
+            self.policy.after_face_split(geom.mesh(), v, bary)
+        except e:
+            raise GeometryError(.external, e)
         return v
 
     # ===------------------------------------------------------------------=== #
@@ -1102,7 +1146,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
 
     def _before_split(
         mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
-    ) raises -> _EdgeConstraints:
+    ) raises GeometryError -> _EdgeConstraints:
         """Returns `e`'s constraints, to give the halves of the split, and
         calls the policy before the split."""
         var kept = _EdgeConstraints(
@@ -1110,7 +1154,10 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
             self.may_collapse_edge(mesh, e),
             self.may_flip_edge(e),
         )
-        self.policy.before_edge_split(mesh, e, t)
+        try:
+            self.policy.before_edge_split(mesh, e, t)
+        except e:
+            raise GeometryError(.external, e)
         return kept
 
     def _after_split(
@@ -1119,7 +1166,7 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         front: Halfedge,
         t: Float64,
         kept: _EdgeConstraints,
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Updates the constraints and calls the policy after a split;
         returns the back half."""
         var back = mesh.twin(
@@ -1137,7 +1184,10 @@ struct MutationManager[PolicyType: MutationPolicy = NoMutationPolicy](Movable):
         if case .some(ref d) = self.flippable_edges:
             d[e1] = kept.flippable
             d[e2] = kept.flippable
-        self.policy.after_edge_split(mesh, front, back, t)
+        try:
+            self.policy.after_edge_split(mesh, front, back, t)
+        except e:
+            raise GeometryError(.external, e)
         return back
 
 
@@ -1169,7 +1219,9 @@ struct _Ends(ImplicitlyCopyable):
     """The position of the tip of the edge's halfedge."""
 
 
-def _ends(mut geom: VertexPositionGeometry, e: Edge) raises -> _Ends:
+def _ends(
+    mut geom: VertexPositionGeometry, e: Edge
+) raises GeometryError -> _Ends:
     """Returns the positions of the tail and tip of `e`'s halfedge."""
     var he = geom.mesh().halfedge(e)
     var a = geom.mesh().tail_vertex(he)
@@ -1188,10 +1240,15 @@ def _edge_allowed(data: Optional[EdgeData[Bool]], e: Edge) -> Bool:
     return d[e]
 
 
-def _check_bary(mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]) raises:
+def _check_bary(
+    mesh: ManifoldSurfaceMesh, f: Face, bary: List[Float64]
+) raises GeometryError:
     """Raises unless `bary` has one weight per vertex of `f`."""
     if len(bary) != mesh.degree(f):
-        raise Error(
-            t"MutationManager.split_face: {len(bary)} weights for a face of"
-            t" degree {mesh.degree(f)}"
+        raise GeometryError(
+            .shape,
+            (
+                t"MutationManager.split_face: {len(bary)} weights for a face of"
+                t" degree {mesh.degree(f)}"
+            ),
         )

@@ -74,6 +74,7 @@ from std.math import floor, sqrt
 from molina import CSRMatrix, RealArray, real_vector
 from molina.utils import probe_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.embedded_geometry_interface import EmbeddedGeometry
 from mogeometry.surface.extrinsic_geometry_interface import ExtrinsicGeometry
@@ -99,15 +100,17 @@ comptime _MAX_ITERATIONS = 20000
 # ===----------------------------------------------------------------------=== #
 
 
-def _check_n_sym(n_sym: Int, name: StaticString) raises:
+def _check_n_sym(n_sym: Int, name: StaticString) raises GeometryError:
     """Raises if `n_sym` is below 1."""
     if n_sym < 1:
-        raise Error(t"{name}: n_sym must be at least 1, not {n_sym}")
+        raise GeometryError(
+            .value, t"{name}: n_sym must be at least 1, not {n_sym}"
+        )
 
 
 def _vertex_energy(
     mut geom: Some[IntrinsicGeometry], n_sym: Int
-) raises -> ComplexTriplets:
+) raises GeometryError -> ComplexTriplets:
     """Returns the vertex connection Laplacian of `n_sym`-th powers of the
     transports, shifted (geometry-central's
     `compute_vertex_connection_laplacian`).
@@ -142,7 +145,7 @@ def _vertex_energy(
 
 def _face_energy(
     mut geom: Some[IntrinsicGeometry], n_sym: Int
-) raises -> ComplexTriplets:
+) raises GeometryError -> ComplexTriplets:
     """Returns the face connection Laplacian of `n_sym`-th powers of the
     transports, shifted (geometry-central's
     `compute_face_connection_laplacian`).
@@ -174,7 +177,7 @@ def _face_energy(
     return t^
 
 
-def _mass_norm(x: RealArray, mass: CSRMatrix) raises -> Float64:
+def _mass_norm(x: RealArray, mass: CSRMatrix) raises GeometryError -> Float64:
     """Returns `sqrt(|x^H M x|)` (geometry-central's `norm(x, M)`)."""
     var mx = mass @ x
     var s = 0.0
@@ -214,7 +217,7 @@ def _phase_change(x: RealArray, y: RealArray, my: RealArray) -> Vector2:
 
 def _smallest_eigenvector(
     energy: CSRMatrix, mass: CSRMatrix
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Returns the eigenvector of the eigenvalue of
     `energy x = lambda mass x` nearest 0, by inverse iteration.
 
@@ -274,7 +277,7 @@ def _dirichlet(
     fixed: List[Bool],
     values: List[Vector2],
     mass: CSRMatrix,
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Solves the energy with the entries fixed (`fixed`, by dense index)
     held at `values`, as geometry-central does.
 
@@ -300,11 +303,12 @@ def _dirichlet(
     return CholeskyOrLU(lhs, try_cholesky=False).solve(mass @ b_real)
 
 
-def _check_curvature_n_sym(n_sym: Int, name: StaticString) raises:
+def _check_curvature_n_sym(n_sym: Int, name: StaticString) raises GeometryError:
     """Raises if `n_sym` is not 2 or 4."""
     if n_sym != 2 and n_sym != 4:
-        raise Error(
-            t"{name}: curvature alignment needs n_sym 2 or 4, not {n_sym}"
+        raise GeometryError(
+            .value,
+            t"{name}: curvature alignment needs n_sym 2 or 4, not {n_sym}",
         )
 
 
@@ -317,7 +321,7 @@ def _as_n_directions(d: Vector2, n_sym: Int) -> Vector2:
 
 def _aligned(
     energy: ComplexTriplets, mass: CSRMatrix, target: List[Vector2]
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Returns the solution of `E x = M d` for the target `d` scaled to
     unit mass norm (`lambda_t = 0` in geometry-central)."""
     var n = len(target)
@@ -338,7 +342,7 @@ def _aligned(
 
 def compute_smoothest_vertex_direction_field(
     mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns the smoothest unit `n_sym`-direction field at the vertices.
 
     The field is the eigenvector of the smallest eigenvalue of the vertex
@@ -355,7 +359,7 @@ def compute_smoothest_vertex_direction_field(
         tangent basis; determined up to a global rotation.
 
     Raises:
-        Error: If `n_sym` is below 1, or a face is not a triangle.
+        GeometryError: If `n_sym` is below 1, or a face is not a triangle.
     """
     _check_n_sym(n_sym, "compute_smoothest_vertex_direction_field")
     comptime Q = Quantity
@@ -376,7 +380,7 @@ def compute_smoothest_vertex_direction_field(
 
 def compute_smoothest_face_direction_field(
     mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
-) raises -> FaceData[Vector2]:
+) raises GeometryError -> FaceData[Vector2]:
     """Returns the smoothest unit `n_sym`-direction field in the faces.
 
     The field is the eigenvector of the smallest eigenvalue of the face
@@ -391,7 +395,7 @@ def compute_smoothest_face_direction_field(
         tangent basis; determined up to a global rotation.
 
     Raises:
-        Error: If `n_sym` is below 1, or a face is not a triangle.
+        GeometryError: If `n_sym` is below 1, or a face is not a triangle.
     """
     _check_n_sym(n_sym, "compute_smoothest_face_direction_field")
     comptime Q = Quantity
@@ -410,15 +414,20 @@ def compute_smoothest_face_direction_field(
     return out^
 
 
-def _check_boundary(mesh: ManifoldSurfaceMesh, name: StaticString) raises:
+def _check_boundary(
+    mesh: ManifoldSurfaceMesh, name: StaticString
+) raises GeometryError:
     """Raises if the mesh has no boundary."""
     if not mesh.has_boundary():
-        raise Error(t"{name}: boundary alignment on a mesh without boundary")
+        raise GeometryError(
+            .unsupported,
+            t"{name}: boundary alignment on a mesh without boundary",
+        )
 
 
 def compute_smoothest_boundary_aligned_vertex_direction_field(
     mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns the smoothest unit `n_sym`-direction field at the vertices
     that is the outward normal at the boundary.
 
@@ -435,8 +444,8 @@ def compute_smoothest_boundary_aligned_vertex_direction_field(
         tangent basis.
 
     Raises:
-        Error: If `n_sym` is below 1, the mesh has no boundary, or a face
-            is not a triangle.
+        GeometryError: If `n_sym` is below 1, the mesh has no boundary, or a
+            face is not a triangle.
     """
     comptime name = "compute_smoothest_boundary_aligned_vertex_direction_field"
     _check_n_sym(n_sym, name)
@@ -476,7 +485,7 @@ def compute_smoothest_boundary_aligned_vertex_direction_field(
 
 def compute_smoothest_boundary_aligned_face_direction_field(
     mut geom: Some[IntrinsicGeometry], n_sym: Int = 1
-) raises -> FaceData[Vector2]:
+) raises GeometryError -> FaceData[Vector2]:
     """Returns the smoothest unit `n_sym`-direction field in the faces
     that is the outward normal in faces on the boundary.
 
@@ -493,8 +502,8 @@ def compute_smoothest_boundary_aligned_face_direction_field(
         tangent basis.
 
     Raises:
-        Error: If `n_sym` is below 1, the mesh has no boundary, or a face
-            is not a triangle.
+        GeometryError: If `n_sym` is below 1, the mesh has no boundary, or a
+            face is not a triangle.
     """
     comptime name = "compute_smoothest_boundary_aligned_face_direction_field"
     _check_n_sym(n_sym, name)
@@ -544,7 +553,7 @@ def compute_smoothest_boundary_aligned_face_direction_field(
 
 def compute_curvature_aligned_vertex_direction_field(
     mut geom: Some[ExtrinsicGeometry], n_sym: Int = 2
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns a smooth unit `n_sym`-direction field at the vertices
     aligned to the principal curvature directions.
 
@@ -563,7 +572,7 @@ def compute_curvature_aligned_vertex_direction_field(
         tangent basis.
 
     Raises:
-        Error: If `n_sym` is not 2 or 4, or a face is not a triangle.
+        GeometryError: If `n_sym` is not 2 or 4, or a face is not a triangle.
     """
     _check_curvature_n_sym(
         n_sym, "compute_curvature_aligned_vertex_direction_field"
@@ -593,7 +602,7 @@ def compute_curvature_aligned_vertex_direction_field(
 
 def compute_curvature_aligned_face_direction_field(
     mut geom: Some[EmbeddedGeometry], n_sym: Int = 2
-) raises -> FaceData[Vector2]:
+) raises GeometryError -> FaceData[Vector2]:
     """Returns a smooth unit `n_sym`-direction field in the faces aligned
     to the principal curvature directions.
 
@@ -611,7 +620,7 @@ def compute_curvature_aligned_face_direction_field(
         tangent basis.
 
     Raises:
-        Error: If `n_sym` is not 2 or 4, or a face is not a triangle.
+        GeometryError: If `n_sym` is not 2 or 4, or a face is not a triangle.
     """
     _check_curvature_n_sym(
         n_sym, "compute_curvature_aligned_face_direction_field"
@@ -662,7 +671,7 @@ def compute_face_index(
     mut geom: Some[IntrinsicGeometry],
     field: VertexData[Vector2],
     n_sym: Int = 1,
-) raises -> FaceData[Int]:
+) raises GeometryError -> FaceData[Int]:
     """Returns the index of a vertex `n_sym`-direction field in each face.
 
     The index is how many times the field's `n_sym`-th power turns going
@@ -680,8 +689,8 @@ def compute_face_index(
         the field's singularities.
 
     Raises:
-        Error: If `n_sym` is below 1, a face is not a triangle, or `field` does
-            not have a value per element of the mesh.
+        GeometryError: If `n_sym` is below 1, a face is not a triangle, or
+            `field` does not have a value per element of the mesh.
     """
     field._check_size(geom.mesh(), "compute_face_index")
     _check_n_sym(n_sym, "compute_face_index")
@@ -711,7 +720,7 @@ def compute_vertex_index(
     mut geom: Some[IntrinsicGeometry],
     field: FaceData[Vector2],
     n_sym: Int = 1,
-) raises -> VertexData[Int]:
+) raises GeometryError -> VertexData[Int]:
     """Returns the index of a face `n_sym`-direction field at each vertex.
 
     The index is how many times the field's `n_sym`-th power turns going
@@ -730,8 +739,8 @@ def compute_vertex_index(
         geometry-central).
 
     Raises:
-        Error: If `n_sym` is below 1, a face is not a triangle, or `field` does
-            not have a value per element of the mesh.
+        GeometryError: If `n_sym` is below 1, a face is not a triangle, or
+            `field` does not have a value per element of the mesh.
     """
     field._check_size(geom.mesh(), "compute_vertex_index")
     _check_n_sym(n_sym, "compute_vertex_index")

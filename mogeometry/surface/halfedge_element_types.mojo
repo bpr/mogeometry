@@ -285,7 +285,8 @@ struct NavigationIterator[NavigatorType: Navigator, origin: ImmOrigin](
             The element.
 
         Raises:
-            Error: StopIteration: When the walk is back at its first state.
+            GeometryError: StopIteration: When the walk is back at its first
+                state.
         """
         if self._done:
             raise StopIteration()
@@ -1121,7 +1122,7 @@ struct ElementRange[kind: Int, filter: Int, origin: ImmOrigin](
             Its handle.
 
         Raises:
-            Error: StopIteration: After the last one.
+            GeometryError: StopIteration: After the last one.
         """
         if not self._dense:
             while self._i < self._end and not self._mesh[]._element_okay[

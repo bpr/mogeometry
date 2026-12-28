@@ -22,6 +22,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 
 comptime REFERENCE = "tests/data/surface_centers/reference.txt"
@@ -384,15 +385,15 @@ def test_errors() raises:
     var geom = _grid(5)
     ref mesh = geom.mesh()
     var weights = VertexData[Float64](mesh, 0.0)
-    with assert_raises(contains="sum to zero"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = find_center(geom, weights)
-    with assert_raises(contains="sum to zero"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = find_center(geom, List[Vertex]())
     weights[mesh.vertex(3)] = 1.0
-    with assert_raises(contains="p must be"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = find_center(geom, weights, 3)
     weights[mesh.vertex(4)] = -1.0
-    with assert_raises(contains="weight"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = find_center(geom, weights)
 
 
@@ -409,9 +410,9 @@ def test_rejects_points_off_the_mesh() raises:
     geom.refresh()
     var solver = VectorHeatMethodSolver(geom)
     for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = find_center(geom, [bad])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = find_center(geom, solver, [bad])
 
 

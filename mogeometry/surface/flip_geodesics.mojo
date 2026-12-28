@@ -79,6 +79,7 @@ print(net.length(), net.min_angle())  # a geodesic: min angle >= pi - eps
 
 from std.math import inf, nan
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     Edge,
     EdgeData,
@@ -251,7 +252,32 @@ struct FlipEdgePath(Copyable, Movable):
         """
         return len(self.segments)
 
-    def get_halfedge_list(self) raises -> List[Halfedge]:
+    def _segment(self, id: Int) raises GeometryError -> _SegmentInfo:
+        """Returns a segment by id."""
+        guard case .some(segment) = self.segments.get(id) else:
+            raise GeometryError(.index, t"FlipEdgePath: no segment {id}")
+        return segment
+
+    def _set_prev(mut self, id: Int, prev: Int) raises GeometryError:
+        """Sets the id of the segment before `id`."""
+        var segment = self._segment(id)
+        segment.prev = prev
+        self.segments[id] = segment
+
+    def _set_next(mut self, id: Int, next: Int) raises GeometryError:
+        """Sets the id of the segment after `id`."""
+        var segment = self._segment(id)
+        segment.next = next
+        self.segments[id] = segment
+
+    def _pop_segment(mut self, id: Int) raises GeometryError -> _SegmentInfo:
+        """Removes a segment by id, and returns it."""
+        try:
+            return self.segments.pop(id)
+        except:
+            raise GeometryError(.index, t"FlipEdgePath: no segment {id}")
+
+    def get_halfedge_list(self) raises GeometryError -> List[Halfedge]:
         """Returns the path's halfedges in order (a loop from its segment
         of smallest id).
 
@@ -259,7 +285,7 @@ struct FlipEdgePath(Copyable, Movable):
             The halfedges.
 
         Raises:
-            Error: If the path is empty.
+            GeometryError: If the path is empty.
         """
         var first = _NONE
         if self.is_closed:
@@ -271,11 +297,11 @@ struct FlipEdgePath(Copyable, Movable):
                 if item.value.prev == _NONE:
                     first = item.key
         if first == _NONE:
-            raise Error("get_halfedge_list: an empty path")
+            raise GeometryError(.state, "get_halfedge_list: an empty path")
         var out = List[Halfedge]()
         var cur = first
         while cur != _NONE:
-            ref s = self.segments[cur]
+            var s = self._segment(cur)
             out.append(s.halfedge)
             cur = s.next
             if cur == first:
@@ -393,15 +419,15 @@ struct _PathState(Movable, SplitObserver):
 
     # Segments.
 
-    def info(self, seg: FlipPathSegment) raises -> _SegmentInfo:
+    def info(self, seg: FlipPathSegment) raises GeometryError -> _SegmentInfo:
         """Returns a segment's halfedge and neighbors."""
-        return self.paths[seg.path].segments[seg.id]
+        return self.paths[seg.path]._segment(seg.id)
 
     def exists(self, seg: FlipPathSegment) -> Bool:
         """Returns whether a segment still exists."""
         return seg.id in self.paths[seg.path].segments
 
-    def is_endpoint(self, seg: FlipPathSegment) raises -> Bool:
+    def is_endpoint(self, seg: FlipPathSegment) raises GeometryError -> Bool:
         """Returns whether a segment starts or ends an open path."""
         var s = self.info(seg)
         return s.prev == _NONE or s.next == _NONE
@@ -457,11 +483,13 @@ struct _PathState(Movable, SplitObserver):
         tri: SignpostIntrinsicTriangulation,
         halfedges: List[Halfedge],
         is_closed: Bool,
-    ) raises:
+    ) raises GeometryError:
         """Adds a path along intrinsic halfedges (geometry-central's
         `FlipEdgePath` constructor)."""
         if len(halfedges) == 0:
-            raise Error("tried to create a path from an empty halfedge list")
+            raise GeometryError(
+                .state, "tried to create a path from an empty halfedge list"
+            )
         ref mesh = tri.mesh()
         var p = len(self.paths)
         self.paths.append(FlipEdgePath(is_closed))
@@ -474,7 +502,7 @@ struct _PathState(Movable, SplitObserver):
             if first == _NONE:
                 first = id
             if prev != _NONE:
-                self.paths[p].segments[prev].next = id
+                self.paths[p]._set_next(prev, id)
             self.add_to_queue(tri, FlipPathSegment(p, id))
             prev = id
         var last = prev
@@ -482,12 +510,15 @@ struct _PathState(Movable, SplitObserver):
         var last_vert = mesh.tip_vertex(halfedges[len(halfedges) - 1])
         if is_closed:
             if last_vert != first_vert:
-                raise Error(
-                    "tried to construct a closed path, but the halfedges do"
-                    " not form a loop"
+                raise GeometryError(
+                    .state,
+                    (
+                        "tried to construct a closed path, but the halfedges do"
+                        " not form a loop"
+                    ),
                 )
-            self.paths[p].segments[first].prev = last
-            self.paths[p].segments[last].next = first
+            self.paths[p]._set_prev(first, last)
+            self.paths[p]._set_next(last, first)
             # the bend at the first vertex (geometry-central never queues it)
             self.add_to_queue(tri, FlipPathSegment(p, first))
         else:
@@ -501,18 +532,22 @@ struct _PathState(Movable, SplitObserver):
         next_id: Int,
         angle_type: SegmentAngleType,
         new_halfedges: List[Halfedge],
-    ) raises:
+    ) raises GeometryError:
         """Replaces the bend before segment `next_id` (its segment and the
         previous one) with a list of halfedges, on the bend's outside."""
         ref mesh = tri.mesh()
-        var next_info = self.paths[p].segments[next_id]
+        var next_info = self.paths[p]._segment(next_id)
         var prev_id = next_info.prev
         var next_next_id = next_info.next
         if prev_id == _NONE:
-            raise Error(
-                "tried to replace a segment whose next is the first of the path"
+            raise GeometryError(
+                .state,
+                (
+                    "tried to replace a segment whose next is the first of the"
+                    " path"
+                ),
             )
-        var prev_info = self.paths[p].segments[prev_id]
+        var prev_info = self.paths[p]._segment(prev_id)
         var he_next = next_info.halfedge
         var he_prev = prev_info.halfedge
         var prev_prev_id = prev_info.prev
@@ -523,8 +558,8 @@ struct _PathState(Movable, SplitObserver):
         else:
             self.pop_outside_segment(mesh, mesh.twin(he_prev))
             self.pop_outside_segment(mesh, mesh.twin(he_next))
-        _ = self.paths[p].segments.pop(prev_id)
-        _ = self.paths[p].segments.pop(next_id)
+        _ = self.paths[p]._pop_segment(prev_id)
+        _ = self.paths[p]._pop_segment(next_id)
         var replaced_loop_of_2 = False
         if prev_prev_id == next_id:
             replaced_loop_of_2 = True
@@ -542,19 +577,19 @@ struct _PathState(Movable, SplitObserver):
             else:
                 self.push_outside_segment(mesh, he, FlipPathSegment(p, id))
             if loop_prev != _NONE:
-                self.paths[p].segments[loop_prev].next = id
+                self.paths[p]._set_next(loop_prev, id)
             self.add_to_queue(tri, FlipPathSegment(p, id))
             if first_added == _NONE:
                 first_added = id
             loop_prev = id
         if loop_prev != _NONE:
-            self.paths[p].segments[loop_prev].next = next_next_id
+            self.paths[p]._set_next(loop_prev, next_next_id)
         if next_next_id != _NONE:
-            self.paths[p].segments[next_next_id].prev = loop_prev
+            self.paths[p]._set_prev(next_next_id, loop_prev)
             self.add_to_queue(tri, FlipPathSegment(p, next_next_id))
         if replaced_loop_of_2:
-            self.paths[p].segments[first_added].prev = loop_prev
-            self.paths[p].segments[loop_prev].next = first_added
+            self.paths[p]._set_prev(first_added, loop_prev)
+            self.paths[p]._set_next(loop_prev, first_added)
             self.add_to_queue(tri, FlipPathSegment(p, first_added))
         # outside segments sharing the edges may be unblocked now
         if left:
@@ -639,13 +674,13 @@ struct _PathState(Movable, SplitObserver):
 
     def min_wedge_angle(
         self, tri: SignpostIntrinsicTriangulation, seg: FlipPathSegment
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the smaller angle of the bend before a segment (`pi` at
         an open path's start)."""
         var s = self.info(seg)
         if s.prev == _NONE:
             return PI
-        var prev = self.paths[seg.path].segments[s.prev]
+        var prev = self.paths[seg.path]._segment(s.prev)
         return self.classify(tri, prev.halfedge, s.halfedge).min_angle
 
     def side_angle(
@@ -653,13 +688,13 @@ struct _PathState(Movable, SplitObserver):
         tri: SignpostIntrinsicTriangulation,
         seg: FlipPathSegment,
         angle_type: SegmentAngleType,
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the angle on one side of the bend before a segment, or
         NaN if that side is now straight (or there is no bend)."""
         var s = self.info(seg)
         if s.prev == _NONE:
             return nan[.float64]()
-        var prev = self.paths[seg.path].segments[s.prev]
+        var prev = self.paths[seg.path]._segment(s.prev)
         var r = self.classify(tri, prev.halfedge, s.halfedge)
         if r.min_type == angle_type:
             return r.min_angle
@@ -705,7 +740,7 @@ struct _PathState(Movable, SplitObserver):
 
     def add_to_queue(
         mut self, tri: SignpostIntrinsicTriangulation, seg: FlipPathSegment
-    ) raises:
+    ) raises GeometryError:
         """Queues both sides of the bend before a segment, unless
         straight (geometry-central's `addToWedgeAngleQueue`; whether the
         wedge is clear is checked when it comes off)."""
@@ -714,7 +749,7 @@ struct _PathState(Movable, SplitObserver):
         var s = self.info(seg)
         if s.prev == _NONE:
             return
-        var prev = self.paths[seg.path].segments[s.prev]
+        var prev = self.paths[seg.path]._segment(s.prev)
         var r = self.classify(tri, prev.halfedge, s.halfedge)
         if r.min_type == SegmentAngleType.SHORTEST:
             return
@@ -723,7 +758,9 @@ struct _PathState(Movable, SplitObserver):
             return
         self.push_wedge(_Wedge(r.max_angle, r.max_type._code, seg.path, seg.id))
 
-    def add_all_to_queue(mut self, tri: SignpostIntrinsicTriangulation) raises:
+    def add_all_to_queue(
+        mut self, tri: SignpostIntrinsicTriangulation
+    ) raises GeometryError:
         """Queues every bend."""
         for p in range(len(self.paths)):
             var ids = List[Int]()
@@ -733,7 +770,9 @@ struct _PathState(Movable, SplitObserver):
             for id in ids:
                 self.add_to_queue(tri, FlipPathSegment(p, id))
 
-    def flush_pending(mut self, tri: SignpostIntrinsicTriangulation) raises:
+    def flush_pending(
+        mut self, tri: SignpostIntrinsicTriangulation
+    ) raises GeometryError:
         """Queues the segments a split changed."""
         var pending = self.pending.copy()
         self.pending.clear()
@@ -749,15 +788,17 @@ struct _PathState(Movable, SplitObserver):
         seg: FlipPathSegment,
         angle_type: SegmentAngleType,
         endpoints_only: Bool,
-    ) raises -> Bool:
+    ) raises GeometryError -> Bool:
         """Returns whether no other path is inside a bend's wedge (with
         `endpoints_only`, whether no path endpoint is)."""
         ref mesh = tri.mesh()
         var s = self.info(seg)
         if s.prev == _NONE:
-            raise Error("wedge_is_clear: called at the start of an open path")
+            raise GeometryError(
+                .state, "wedge_is_clear: called at the start of an open path"
+            )
         var he_next = s.halfedge
-        var he_prev = self.paths[seg.path].segments[s.prev].halfedge
+        var he_prev = self.paths[seg.path]._segment(s.prev).halfedge
         var seg_prev = FlipPathSegment(seg.path, s.prev)
         if (
             not endpoints_only
@@ -766,7 +807,9 @@ struct _PathState(Movable, SplitObserver):
         ):
             return False
         if angle_type == SegmentAngleType.SHORTEST:
-            raise Error("wedge_is_clear: called on a straight bend")
+            raise GeometryError(
+                .state, "wedge_is_clear: called on a straight bend"
+            )
         var bound_prev: Halfedge
         var bound_next: Halfedge
         if angle_type == SegmentAngleType.LEFT_TURN:
@@ -810,7 +853,7 @@ struct _PathState(Movable, SplitObserver):
         mut tri: SignpostIntrinsicTriangulation,
         seg: FlipPathSegment,
         angle_type: SegmentAngleType,
-    ) raises:
+    ) raises GeometryError:
         """Straightens a bend: flips the edges inside its wedge until the
         path can go around the far side, and takes that route if
         shorter."""
@@ -822,7 +865,7 @@ struct _PathState(Movable, SplitObserver):
             self.process_single_edge_loop(tri, seg, angle_type)
             return
         var he_next = s.halfedge
-        var he_prev = self.paths[seg.path].segments[s.prev].halfedge
+        var he_prev = self.paths[seg.path]._segment(s.prev).halfedge
         var init_length = tri.edge_lengths()[tri.mesh().edge(he_prev)] + (
             tri.edge_lengths()[tri.mesh().edge(he_next)]
         )
@@ -883,7 +926,7 @@ struct _PathState(Movable, SplitObserver):
         tri: SignpostIntrinsicTriangulation,
         seg: FlipPathSegment,
         angle_type: SegmentAngleType,
-    ) raises:
+    ) raises GeometryError:
         """Replaces a loop of one edge with the other two edges of the
         triangle on the bend's side."""
         ref mesh = tri.mesh()
@@ -902,7 +945,7 @@ struct _PathState(Movable, SplitObserver):
             second_he = mesh.next(mesh.next(mesh.twin(he)))
         var first_id = self.new_id()
         var second_id = self.new_id()
-        _ = self.paths[p].segments.pop(seg.id)
+        _ = self.paths[p]._pop_segment(seg.id)
         self.pop_outside_segment(mesh, he if left else mesh.twin(he))
         self.paths[p].segments[first_id] = _SegmentInfo(
             first_he, second_id, second_id
@@ -932,7 +975,7 @@ struct _PathState(Movable, SplitObserver):
         mut tri: SignpostIntrinsicTriangulation,
         max_iterations: Int,
         max_relative_length_decrease: Float64,
-    ) raises:
+    ) raises GeometryError:
         """Straightens the sharpest bend until none is left (or a limit)."""
         var check_length = max_relative_length_decrease != 0
         var init_length = self.length(tri) if check_length else -777.0
@@ -963,7 +1006,9 @@ struct _PathState(Movable, SplitObserver):
                 ):
                     break
 
-    def purge_stale(mut self, tri: SignpostIntrinsicTriangulation) raises:
+    def purge_stale(
+        mut self, tri: SignpostIntrinsicTriangulation
+    ) raises GeometryError:
         """Rebuilds the queue from the current bends."""
         self.queue.clear()
         self.add_all_to_queue(tri)
@@ -983,7 +1028,7 @@ struct _PathState(Movable, SplitObserver):
 
     def update_path_after_edge_split(
         mut self, mesh: ManifoldSurfaceMesh, orig_he: Halfedge, front: Halfedge
-    ) raises:
+    ) raises GeometryError:
         """Splits the path segment on a split edge in two (queueing both
         bends as pending)."""
         self.paths_at_edge.sync(mesh)
@@ -992,12 +1037,13 @@ struct _PathState(Movable, SplitObserver):
         if len(self.paths_at_edge[e]) == 0:
             return
         if len(self.paths_at_edge[e]) != 1:
-            raise Error(
-                "update_path_after_edge_split: more than one path on the edge"
+            raise GeometryError(
+                .state,
+                "update_path_after_edge_split: more than one path on the edge",
             )
         var seg = self.paths_at_edge[e][0]
         var p = seg.path
-        var s = self.paths[p].segments[seg.id]
+        var s = self.paths[p]._segment(seg.id)
         var he = s.halfedge
         var next_id = s.next
         var new_back = mesh.prev_orbit_face(
@@ -1012,10 +1058,9 @@ struct _PathState(Movable, SplitObserver):
         else:
             he = mesh.twin(front)
             new_he = mesh.twin(new_back)
-        self.paths[p].segments[seg.id].halfedge = he
-        self.paths[p].segments[seg.id].next = new_id
+        self.paths[p].segments[seg.id] = _SegmentInfo(he, s.prev, new_id)
         if next_id != _NONE:
-            self.paths[p].segments[next_id].prev = new_id
+            self.paths[p]._set_prev(next_id, new_id)
         self.paths[p].segments[new_id] = _SegmentInfo(new_he, seg.id, next_id)
         var new_seg = FlipPathSegment(p, new_id)
         self.pop_outside_segment(mesh, orig_he)
@@ -1026,7 +1071,9 @@ struct _PathState(Movable, SplitObserver):
 
     def on_split[
         T: IntrinsicTriangulation
-    ](mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge) raises:
+    ](
+        mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge
+    ) raises GeometryError:
         """Updates the paths after refinement split an edge.
 
         Parameters:
@@ -1039,7 +1086,7 @@ struct _PathState(Movable, SplitObserver):
             back: The halfedge toward the old tail.
 
         Raises:
-            Error: If more than one path runs along the edge.
+            GeometryError: If more than one path runs along the edge.
         """
         self.update_path_after_edge_split(
             tri.mesh(), tri.mesh().halfedge(old_edge), front
@@ -1076,7 +1123,7 @@ struct FlipEdgeNetwork(Movable):
         mut input: Some[IntrinsicGeometry],
         paths: List[List[Halfedge]],
         extra_marked_vertices: Optional[VertexData[Bool]] = None,
-    ) raises:
+    ) raises GeometryError:
         """Creates a network of paths along edges of an input mesh.
 
         A path is closed if it ends where it starts.
@@ -1088,8 +1135,8 @@ struct FlipEdgeNetwork(Movable):
                 off (defaults to none; path endpoints always are).
 
         Raises:
-            Error: If a path is empty or not connected, or a halfedge is not one
-                of the input mesh (out of range or deleted).
+            GeometryError: If a path is empty or not connected, or a halfedge is
+                not one of the input mesh (out of range or deleted).
         """
         for ref path in paths:
             for he in path:
@@ -1100,8 +1147,8 @@ struct FlipEdgeNetwork(Movable):
         self._s = _PathState(self.tri.mesh())
         for path in paths:
             if len(path) == 0:
-                raise Error(
-                    "tried to create a path from an empty halfedge list"
+                raise GeometryError(
+                    .state, "tried to create a path from an empty halfedge list"
                 )
             var first = path[0]
             var last = path[len(path) - 1]
@@ -1121,7 +1168,7 @@ struct FlipEdgeNetwork(Movable):
     @staticmethod
     def construct_from_dijkstra_path(
         mut geom: Some[IntrinsicGeometry], start: Vertex, end: Vertex
-    ) raises -> Optional[FlipEdgeNetwork]:
+    ) raises GeometryError -> Optional[FlipEdgeNetwork]:
         """Returns a network of one path: a shortest path along edges
         between two vertices.
 
@@ -1135,7 +1182,7 @@ struct FlipEdgeNetwork(Movable):
             connected.
 
         Raises:
-            Error: If building the network fails.
+            GeometryError: If building the network fails.
         """
         var path = shortest_edge_path(geom, start, end)
         if len(path) == 0:
@@ -1148,7 +1195,7 @@ struct FlipEdgeNetwork(Movable):
         points: List[Vertex],
         closed: Bool = False,
         mark_interior: Bool = False,
-    ) raises -> Optional[FlipEdgeNetwork]:
+    ) raises GeometryError -> Optional[FlipEdgeNetwork]:
         """Returns a network of one path through several vertices: shortest
         paths along edges between consecutive ones.
 
@@ -1168,7 +1215,7 @@ struct FlipEdgeNetwork(Movable):
             or not connected, or the pieces cancel out.
 
         Raises:
-            Error: If building the network fails.
+            GeometryError: If building the network fails.
         """
         var halfedges = List[Halfedge]()
         var extra = VertexData[Bool](geom.mesh(), False)
@@ -1205,7 +1252,7 @@ struct FlipEdgeNetwork(Movable):
         mut geom: Some[IntrinsicGeometry],
         in_path: EdgeData[Bool],
         extra_marked_vertices: VertexData[Bool],
-    ) raises -> FlipEdgeNetwork:
+    ) raises GeometryError -> FlipEdgeNetwork:
         """Returns a network of the paths a set of edges forms: paths
         between vertices where other than two of the edges meet (or that
         are marked), and closed loops of the rest.
@@ -1219,7 +1266,7 @@ struct FlipEdgeNetwork(Movable):
             The network.
 
         Raises:
-            Error: If building it fails.
+            GeometryError: If building it fails.
         """
         ref mesh = geom.mesh()
         var count = VertexData[Int](mesh, 0)
@@ -1295,7 +1342,9 @@ struct FlipEdgeNetwork(Movable):
         """
         return self._s.is_marked_vertex
 
-    def set_marked_vertex(mut self, v: Vertex, marked: Bool) raises:
+    def set_marked_vertex(
+        mut self, v: Vertex, marked: Bool
+    ) raises GeometryError:
         """Marks or unmarks a vertex of the triangulation.
 
         Args:
@@ -1303,7 +1352,7 @@ struct FlipEdgeNetwork(Movable):
             marked: Whether paths may not slide off it.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         self._s.is_marked_vertex.sync(self.tri.mesh())
         self._s.is_marked_vertex[v] = marked
@@ -1320,7 +1369,9 @@ struct FlipEdgeNetwork(Movable):
         """
         return self._s.paths_at_edge[e].copy()
 
-    def segment_halfedge(self, seg: FlipPathSegment) raises -> Halfedge:
+    def segment_halfedge(
+        self, seg: FlipPathSegment
+    ) raises GeometryError -> Halfedge:
         """Returns a segment's halfedge.
 
         Args:
@@ -1330,7 +1381,7 @@ struct FlipEdgeNetwork(Movable):
             Its halfedge of the triangulation.
 
         Raises:
-            Error: If the segment does not exist.
+            GeometryError: If the segment does not exist.
         """
         return self._s.info(seg).halfedge
 
@@ -1407,21 +1458,21 @@ struct FlipEdgeNetwork(Movable):
         """
         return self._s.length(self.tri)
 
-    def min_angle(self) raises -> Float64:
+    def min_angle(self) raises GeometryError -> Float64:
         """Returns the smallest angle at any bend of any path.
 
         Returns:
             The angle (infinity if there is no bend).
 
         Raises:
-            Error: If the paths are inconsistent.
+            GeometryError: If the paths are inconsistent.
         """
         var smallest = inf[.float64]()
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
                 if item.value.prev == _NONE:
                     continue
-                var prev = self._s.paths[p].segments[item.value.prev]
+                var prev = self._s.paths[p]._segment(item.value.prev)
                 smallest = min(
                     smallest,
                     self._s.classify(
@@ -1430,7 +1481,7 @@ struct FlipEdgeNetwork(Movable):
                 )
         return smallest
 
-    def min_angle_isotopy(self) raises -> Float64:
+    def min_angle_isotopy(self) raises GeometryError -> Float64:
         """Returns the smallest angle at any bend not blocked by a path
         endpoint (nor at a marked vertex when those are not straightened).
 
@@ -1438,14 +1489,14 @@ struct FlipEdgeNetwork(Movable):
             The angle (infinity if there is none).
 
         Raises:
-            Error: If the paths are inconsistent.
+            GeometryError: If the paths are inconsistent.
         """
         var smallest = inf[.float64]()
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
                 if item.value.prev == _NONE:
                     continue
-                var prev = self._s.paths[p].segments[item.value.prev]
+                var prev = self._s.paths[p]._segment(item.value.prev)
                 if (
                     not self._s.straighten_around_marked_vertices
                     and self._s.is_marked_vertex[
@@ -1468,48 +1519,50 @@ struct FlipEdgeNetwork(Movable):
                     smallest = min(smallest, r.max_angle)
         return smallest
 
-    def get_first(self) raises -> FlipPathSegment:
+    def get_first(self) raises GeometryError -> FlipPathSegment:
         """Returns the first segment of an open path (any, if several).
 
         Returns:
             The segment.
 
         Raises:
-            Error: If every path is closed.
+            GeometryError: If every path is closed.
         """
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
                 if item.value.prev == _NONE:
                     return FlipPathSegment(p, item.key)
-        raise Error("could not find a first segment")
+        raise GeometryError(.state, "could not find a first segment")
 
-    def get_last(self) raises -> FlipPathSegment:
+    def get_last(self) raises GeometryError -> FlipPathSegment:
         """Returns the last segment of an open path (any, if several).
 
         Returns:
             The segment.
 
         Raises:
-            Error: If every path is closed.
+            GeometryError: If every path is closed.
         """
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
                 if item.value.next == _NONE:
                     return FlipPathSegment(p, item.key)
-        raise Error("could not find a last segment")
+        raise GeometryError(.state, "could not find a last segment")
 
-    def get_path_polyline(mut self) raises -> List[List[SurfacePoint]]:
+    def get_path_polyline(
+        mut self,
+    ) raises GeometryError -> List[List[SurfacePoint]]:
         """Returns each path traced across the input mesh.
 
         Returns:
             One list of points per path, consecutive traces joined.
 
         Raises:
-            Error: If a trace fails.
+            GeometryError: If a trace fails.
         """
         return self._polyline()[0].copy()
 
-    def get_path_polyline_was_perfect(mut self) raises -> Bool:
+    def get_path_polyline_was_perfect(mut self) raises GeometryError -> Bool:
         """Returns whether every traced segment of the paths ends at its
         tip's location.
 
@@ -1517,11 +1570,13 @@ struct FlipEdgeNetwork(Movable):
             True if every trace ends on the element of its tip.
 
         Raises:
-            Error: If a trace fails.
+            GeometryError: If a trace fails.
         """
         return self._polyline()[1]
 
-    def get_all_edge_polyline(mut self) raises -> List[List[SurfacePoint]]:
+    def get_all_edge_polyline(
+        mut self,
+    ) raises GeometryError -> List[List[SurfacePoint]]:
         """Returns every edge of the triangulation traced across the input
         mesh.
 
@@ -1529,7 +1584,7 @@ struct FlipEdgeNetwork(Movable):
             One list of points per edge.
 
         Raises:
-            Error: If a trace fails.
+            GeometryError: If a trace fails.
         """
         var out = List[List[SurfacePoint]]()
         var edges = List[Edge]()
@@ -1576,12 +1631,12 @@ struct FlipEdgeNetwork(Movable):
                 return False
         return True
 
-    def validate(self) raises:
+    def validate(self) raises GeometryError:
         """Checks the paths' consistency: connected, endpoints marked,
         stacked on their edges.
 
         Raises:
-            Error: Naming the first inconsistency found.
+            GeometryError: Naming the first inconsistency found.
         """
         ref mesh = self.tri.mesh()
         var seen = HalfedgeData[Bool](mesh, False)
@@ -1593,45 +1648,65 @@ struct FlipEdgeNetwork(Movable):
                 var s = item.value
                 if s.prev == _NONE:
                     if path.is_closed or n_first > 0:
-                        raise Error("too many missing prev ids")
+                        raise GeometryError(
+                            .internal, "too many missing prev ids"
+                        )
                     if not self._s.is_marked_vertex[mesh.vertex(s.halfedge)]:
-                        raise Error("a path's start isn't a marked vertex")
+                        raise GeometryError(
+                            .internal, "a path's start isn't a marked vertex"
+                        )
                     n_first += 1
                 else:
-                    ref prev = path.segments[s.prev]
+                    var prev = path._segment(s.prev)
                     if prev.next != item.key:
-                        raise Error("prev's next is not the segment")
+                        raise GeometryError(
+                            .internal, "prev's next is not the segment"
+                        )
                     if mesh.tip_vertex(prev.halfedge) != mesh.vertex(
                         s.halfedge
                     ):
-                        raise Error("prev is not connected to the segment")
+                        raise GeometryError(
+                            .internal, "prev is not connected to the segment"
+                        )
                 if s.next == _NONE:
                     if path.is_closed or n_last > 0:
-                        raise Error("too many missing next ids")
+                        raise GeometryError(
+                            .internal, "too many missing next ids"
+                        )
                     if not self._s.is_marked_vertex[
                         mesh.tip_vertex(s.halfedge)
                     ]:
-                        raise Error("a path's end isn't a marked vertex")
+                        raise GeometryError(
+                            .internal, "a path's end isn't a marked vertex"
+                        )
                     n_last += 1
                 else:
-                    ref next = path.segments[s.next]
+                    var next = path._segment(s.next)
                     if next.prev != item.key:
-                        raise Error("next's prev is not the segment")
+                        raise GeometryError(
+                            .internal, "next's prev is not the segment"
+                        )
                 if not self._s.edge_in_path(mesh.edge(s.halfedge)):
-                    raise Error("a path halfedge is not on its edge's stack")
+                    raise GeometryError(
+                        .internal, "a path halfedge is not on its edge's stack"
+                    )
                 seen[s.halfedge] = True
             if not path.is_closed and (n_first != 1 or n_last != 1):
-                raise Error("an open path without one start and one end")
+                raise GeometryError(
+                    .internal, "an open path without one start and one end"
+                )
         for e in mesh.edges():
             var h = mesh.halfedge(e)
             if self._s.edge_in_path(e) and not (seen[h] or seen[mesh.twin(h)]):
-                raise Error("an edge has segments but no path runs along it")
+                raise GeometryError(
+                    .internal, "an edge has segments but no path runs along it"
+                )
 
     # ===------------------------------------------------------------------=== #
     # Mutators
     # ===------------------------------------------------------------------=== #
 
-    def add_path(mut self, halfedges: List[Halfedge]) raises:
+    def add_path(mut self, halfedges: List[Halfedge]) raises GeometryError:
         """Adds a path along halfedges of the triangulation (closed if it
         ends where it starts); it must not lie along other paths.
 
@@ -1639,11 +1714,13 @@ struct FlipEdgeNetwork(Movable):
             halfedges: The halfedges, in order.
 
         Raises:
-            Error: If the list is empty, or a halfedge is not one of the mesh
-                (out of range or deleted).
+            GeometryError: If the list is empty, or a halfedge is not one of the
+                mesh (out of range or deleted).
         """
         if len(halfedges) == 0:
-            raise Error("tried to create a path from an empty halfedge list")
+            raise GeometryError(
+                .state, "tried to create a path from an empty halfedge list"
+            )
         for he in halfedges:
             _check_element(self.tri.mesh(), he, "FlipEdgeNetwork.add_path")
         var closed = self.tri.mesh().vertex(
@@ -1653,7 +1730,7 @@ struct FlipEdgeNetwork(Movable):
 
     def locally_shorten_at(
         mut self, seg: FlipPathSegment, angle_type: SegmentAngleType
-    ) raises:
+    ) raises GeometryError:
         """Straightens one bend (the one before a segment), on the given
         side.
 
@@ -1662,7 +1739,7 @@ struct FlipEdgeNetwork(Movable):
             angle_type: Which side to straighten.
 
         Raises:
-            Error: If the paths are inconsistent.
+            GeometryError: If the paths are inconsistent.
         """
         self._s.locally_shorten_at(self.tri, seg, angle_type)
 
@@ -1670,7 +1747,7 @@ struct FlipEdgeNetwork(Movable):
         mut self,
         max_iterations: Int = -1,
         max_relative_length_decrease: Float64 = 0.0,
-    ) raises:
+    ) raises GeometryError:
         """Straightens the sharpest bend left, again and again, until the
         paths are geodesics.
 
@@ -1682,7 +1759,7 @@ struct FlipEdgeNetwork(Movable):
                 0).
 
         Raises:
-            Error: If the paths are inconsistent.
+            GeometryError: If the paths are inconsistent.
         """
         # one refresh of the triangulation's quantities, not one per flip
         var was_deferring = self.tri._begin_deferral()
@@ -1695,12 +1772,12 @@ struct FlipEdgeNetwork(Movable):
             raise err^
         self.tri._end_deferral(was_deferring)
 
-    def make_delaunay(mut self) raises:
+    def make_delaunay(mut self) raises GeometryError:
         """Flips the triangulation to Delaunay away from the paths (their
         edges are fixed meanwhile, and unmarked after).
 
         Raises:
-            Error: If a flip's update does.
+            GeometryError: If a flip's update does.
         """
         self.tri.set_marked_edges(self._path_edges())
         _ = self.tri.flip_to_delaunay()
@@ -1711,7 +1788,7 @@ struct FlipEdgeNetwork(Movable):
         circumradius_thresh: Float64 = inf[.float64](),
         max_insertions: Int = -1,
         angle_bound: Float64 = 25.0,
-    ) raises:
+    ) raises GeometryError:
         """Refines the triangulation away from the paths (their edges are
         fixed meanwhile, split ones staying in the paths, and unmarked
         after).
@@ -1726,7 +1803,7 @@ struct FlipEdgeNetwork(Movable):
                 to 25).
 
         Raises:
-            Error: If refinement or a path update fails.
+            GeometryError: If refinement or a path update fails.
         """
         self.tri.set_marked_edges(self._path_edges())
         _ = self.tri.delaunay_refine_observed(
@@ -1739,7 +1816,7 @@ struct FlipEdgeNetwork(Movable):
         self._s.is_marked_vertex.sync(self.tri.mesh())
         self._s.flush_pending(self.tri)
 
-    def bezier_subdivide(mut self, n_rounds: Int) raises:
+    def bezier_subdivide(mut self, n_rounds: Int) raises GeometryError:
         """Turns the network's curve into a Bezier curve of geodesic pieces
         with its marked vertices as control points, by `n_rounds` rounds of
         de Casteljau subdivision.
@@ -1750,7 +1827,7 @@ struct FlipEdgeNetwork(Movable):
             n_rounds: The number of rounds.
 
         Raises:
-            Error: If the network is not a simple open curve.
+            GeometryError: If the network is not a simple open curve.
         """
         var old = self._s.straighten_around_marked_vertices
         self._s.straighten_around_marked_vertices = False
@@ -1764,16 +1841,17 @@ struct FlipEdgeNetwork(Movable):
         self._bezier_recursive(n_rounds, first, last)
         self._s.straighten_around_marked_vertices = old
 
-    def rewind(mut self) raises:
+    def rewind(mut self) raises GeometryError:
         """Undoes every recorded flip and removes the paths.
 
         Raises:
-            Error: If rewinding was not enabled, or a flip cannot be
+            GeometryError: If rewinding was not enabled, or a flip cannot be
                 undone.
         """
         if not self._s.support_rewinding:
-            raise Error(
-                "rewind() needs set_support_rewinding(True) before the flips"
+            raise GeometryError(
+                .state,
+                "rewind() needs set_support_rewinding(True) before the flips",
             )
         for p in range(len(self._s.paths)):
             for item in self._s.paths[p].segments.items():
@@ -1794,15 +1872,17 @@ struct FlipEdgeNetwork(Movable):
             raise err^
         self.tri._end_deferral(was_deferring)
 
-    def reinitialize_path(mut self, paths: List[List[Halfedge]]) raises:
+    def reinitialize_path(
+        mut self, paths: List[List[Halfedge]]
+    ) raises GeometryError:
         """Rewinds, then adds new paths along input halfedges.
 
         Args:
             paths: Each path as halfedges of the input mesh.
 
         Raises:
-            Error: As `rewind()`, if a path is empty, or a halfedge is not one
-                of the input mesh (out of range or deleted).
+            GeometryError: As `rewind()`, if a path is empty, or a halfedge is
+                not one of the input mesh (out of range or deleted).
         """
         for ref path in paths:
             for he in path:
@@ -1814,8 +1894,8 @@ struct FlipEdgeNetwork(Movable):
         self.rewind()
         for path in paths:
             if len(path) == 0:
-                raise Error(
-                    "tried to create a path from an empty halfedge list"
+                raise GeometryError(
+                    .state, "tried to create a path from an empty halfedge list"
                 )
             var closed = self.tri.input_mesh().vertex(
                 path[0]
@@ -1836,7 +1916,9 @@ struct FlipEdgeNetwork(Movable):
             out[e] = self._s.edge_in_path(e)
         return out^
 
-    def _polyline(mut self) raises -> Tuple[List[List[SurfacePoint]], Bool]:
+    def _polyline(
+        mut self,
+    ) raises GeometryError -> Tuple[List[List[SurfacePoint]], Bool]:
         """Traces the paths; whether each trace ended at its tip."""
         var out = List[List[SurfacePoint]]()
         var perfect = True
@@ -1860,7 +1942,7 @@ struct FlipEdgeNetwork(Movable):
             out.append(line^)
         return (out^, perfect)
 
-    def _segment_after(self, v: Vertex) raises -> FlipPathSegment:
+    def _segment_after(self, v: Vertex) raises GeometryError -> FlipPathSegment:
         """Returns the segment leaving a vertex (the null segment if none),
         for a simple curve."""
         ref mesh = self.tri.mesh()
@@ -1871,11 +1953,15 @@ struct FlipEdgeNetwork(Movable):
                 var s = stack[0]
                 if self._s.info(s).halfedge == he:
                     if found.id != _NONE:
-                        raise Error("multiple paths at a vertex in bezier")
+                        raise GeometryError(
+                            .state, "multiple paths at a vertex in bezier"
+                        )
                     found = s
         return found
 
-    def _segment_before(self, v: Vertex) raises -> FlipPathSegment:
+    def _segment_before(
+        self, v: Vertex
+    ) raises GeometryError -> FlipPathSegment:
         """Returns the segment arriving at a vertex (the null segment if
         none), for a simple curve."""
         ref mesh = self.tri.mesh()
@@ -1886,13 +1972,15 @@ struct FlipEdgeNetwork(Movable):
                 var s = stack[0]
                 if mesh.twin(self._s.info(s).halfedge) == he:
                     if found.id != _NONE:
-                        raise Error("multiple paths at a vertex in bezier")
+                        raise GeometryError(
+                            .state, "multiple paths at a vertex in bezier"
+                        )
                     found = s
         return found
 
     def _bezier_recursive(
         mut self, n_rounds: Int, first_control: Vertex, last_control: Vertex
-    ) raises:
+    ) raises GeometryError:
         """One round of de Casteljau subdivision between two control
         points, then each half (geometry-central's
         `bezierSubdivideRecursive`)."""
@@ -1959,7 +2047,9 @@ struct FlipEdgeNetwork(Movable):
                     if (1.0 + use_vertex_eps) * next_len > half:
                         break
                     if c == ends[r]:
-                        raise Error("couldn't find the segment to split")
+                        raise GeometryError(
+                            .state, "couldn't find the segment to split"
+                        )
                     running = next_len
                     c = FlipPathSegment(c.path, self._s.info(c).next)
                 var he = self._s.info(c).halfedge

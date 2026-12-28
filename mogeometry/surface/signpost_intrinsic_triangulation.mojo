@@ -81,6 +81,7 @@ var p = tri.equivalent_point_on_intrinsic(SurfacePoint(f, bary))
 
 from std.math import isfinite
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     halfedge_index_in_triangle,
 )
@@ -189,7 +190,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, mut input: Some[IntrinsicGeometry]) raises:
+    def __init__(
+        out self, mut input: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Creates the triangulation of an input mesh, a copy of it at
         first.
 
@@ -199,18 +202,24 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                 required quantities).
 
         Raises:
-            Error: If the input mesh is not compressed or not a
+            GeometryError: If the input mesh is not compressed or not a
                 triangle mesh.
         """
         if not input.mesh().is_compressed():
-            raise Error(
-                "SignpostIntrinsicTriangulation: the input mesh must be"
-                " compressed (call compress())"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "SignpostIntrinsicTriangulation: the input mesh must be"
+                    " compressed (call compress())"
+                ),
             )
         if not input.mesh().is_triangular():
-            raise Error(
-                "SignpostIntrinsicTriangulation: the input must be a"
-                " triangle mesh"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "SignpostIntrinsicTriangulation: the input must be a"
+                    " triangle mesh"
+                ),
             )
         input.require[Quantity.EDGE_LENGTHS]()
         var input_lengths = input.edge_lengths().copy()
@@ -301,17 +310,17 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         # origin, `self`.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
-    def _sync_input(mut self) raises:
+    def _sync_input(mut self) raises GeometryError:
         """Syncs the edge lengths to the mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: the constructor sets the edge lengths, and nothing drops them:
         # they are the input.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
 
-    def _compute[quantity: Int](mut self) raises:
+    def _compute[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity: the halfedge vectors in vertices from the
         signposts, the rest from the edge lengths.
 
@@ -319,7 +328,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle.
+            GeometryError: If a face is not a triangle.
         """
         comptime if quantity == Quantity.HALFEDGE_VECTORS_IN_VERTEX:
             var vecs = HalfedgeData[Vector2](self._mesh, Vector2.zero())
@@ -402,7 +411,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         """
         return self._edge_is_original
 
-    def common_subdivision(mut self) raises -> ref[self] CommonSubdivision:
+    def common_subdivision(
+        mut self,
+    ) raises GeometryError -> ref[self] CommonSubdivision:
         """Returns the common subdivision of the input mesh (`A`) and the
         triangulation (`B`), building it (by tracing every edge) if the
         triangulation changed since.
@@ -414,7 +425,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             A reference to it (valid until the next mutation).
 
         Raises:
-            Error: If a trace is not a path of edge crossings.
+            GeometryError: If a trace is not a path of edge crossings.
         """
         if not self._cs or self._cs_tick != self._mesh.modification_tick():
             self._cs = self._build_common_subdivision()
@@ -426,14 +437,16 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             origin_of(self)
         ]()[]
 
-    def common_subdivision_copy(mut self) raises -> CommonSubdivision:
+    def common_subdivision_copy(
+        mut self,
+    ) raises GeometryError -> CommonSubdivision:
         """Returns a copy of the common subdivision (`common_subdivision()`).
 
         Returns:
             The subdivision.
 
         Raises:
-            Error: If building it fails.
+            GeometryError: If building it fails.
         """
         return self.common_subdivision().copy()
 
@@ -460,7 +473,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
 
     def trace_intrinsic_halfedge_along_input(
         mut self, he: Halfedge, trim_end: Bool = True
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Traces a halfedge of the triangulation across the input mesh.
 
         An input edge, or a piece of one (split, unflipped), is returned
@@ -480,7 +493,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             the end.
 
         Raises:
-            Error: If the trace does.
+            GeometryError: If the trace does.
         """
         var tail = self._mesh.vertex(he)
         var tip = self._mesh.tip_vertex(he)
@@ -491,7 +504,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                 or self._shared.vertex_locations[tip].type
                 != SurfacePointType.VERTEX
             ):
-                raise Error("the original edge flags are out of date")
+                raise GeometryError(
+                    .mismatch, "the original edge flags are out of date"
+                )
             return [
                 self._shared.vertex_locations[tail],
                 self._shared.vertex_locations[tip],
@@ -523,7 +538,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
 
     def trace_input_halfedge_along_intrinsic(
         mut self, input_he: Halfedge, trim_end: Bool = True
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Traces a halfedge of the input mesh across the triangulation.
 
         An input edge the triangulation still has, whole or in pieces (split,
@@ -543,7 +558,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             the end.
 
         Raises:
-            Error: If the trace does.
+            GeometryError: If the trace does.
         """
         ref input_mesh = self._shared.input.mesh()
         var tail = self._mesh.vertex(input_mesh.vertex(input_he).index())
@@ -599,7 +614,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
 
     def equivalent_point_on_intrinsic(
         mut self, point_on_input: SurfacePoint
-    ) raises -> SurfacePoint:
+    ) raises GeometryError -> SurfacePoint:
         """Returns the point of the triangulation at a point of the input.
 
         An input vertex is its vertex; any other point is found by
@@ -613,7 +628,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             The same point of the surface, on the triangulation.
 
         Raises:
-            Error: If the trace does.
+            GeometryError: If the trace does.
         """
         ref input_mesh = self._shared.input.mesh()
         if point_on_input.type == SurfacePointType.VERTEX:
@@ -659,7 +674,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
 
     def equivalent_point_on_input(
         mut self, point_on_intrinsic: SurfacePoint
-    ) raises -> SurfacePoint:
+    ) raises GeometryError -> SurfacePoint:
         """Returns the point of the input at a point of the triangulation.
 
         A vertex is its location; any other point is found by tracing from
@@ -673,7 +688,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             The same point of the surface, on the input mesh.
 
         Raises:
-            Error: If the trace does.
+            GeometryError: If the trace does.
         """
         if point_on_intrinsic.type == SurfacePointType.VERTEX:
             return self._shared.vertex_locations[point_on_intrinsic.vertex]
@@ -719,7 +734,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
     # Low-level mutators
     # ===------------------------------------------------------------------=== #
 
-    def flip_edge_if_not_delaunay(mut self, e: Edge) raises -> Bool:
+    def flip_edge_if_not_delaunay(
+        mut self, e: Edge
+    ) raises GeometryError -> Bool:
         """Flips an edge if it is not intrinsically Delaunay.
 
         Args:
@@ -730,7 +747,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             flip is not possible).
 
         Raises:
-            Error: If updating the geometry does.
+            GeometryError: If updating the geometry does.
         """
         if self.is_fixed(e):
             return False
@@ -739,7 +756,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         var d = self._layout_diamond(self._mesh.halfedge(e))
         return self._flip(e, (d.p1 - d.p3).norm())
 
-    def flip_edge_if_possible(mut self, e: Edge) raises -> Bool:
+    def flip_edge_if_possible(mut self, e: Edge) raises GeometryError -> Bool:
         """Flips an edge if the two triangles beside it form a convex
         quadrilateral.
 
@@ -752,7 +769,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             quadrilateral's, or the flip is not possible).
 
         Raises:
-            Error: If updating the geometry does.
+            GeometryError: If updating the geometry does.
         """
         if self.is_fixed(e):
             return False
@@ -772,7 +789,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         reverse_angle: Float64,
         is_original: Bool,
         reverse_flip: Bool = False,
-    ) raises:
+    ) raises GeometryError:
         """Flips an edge with its new length and signposts given (for
         experts).
 
@@ -786,11 +803,13 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                 counterclockwise (defaults to False).
 
         Raises:
-            Error: If the edge cannot be flipped.
+            GeometryError: If the edge cannot be flipped.
         """
         for _ in range(3 if reverse_flip else 1):
             if not self._mesh.flip(e, False):
-                raise Error("flip_edge_manual: could not flip the edge")
+                raise GeometryError(
+                    .unsupported, "flip_edge_manual: could not flip the edge"
+                )
         self._lengths()[e] = new_length
         var he = self._mesh.halfedge(e)
         self._signpost_angle[he] = forward_angle
@@ -806,7 +825,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         self._mark_fresh()
         self._record_flip(e)
 
-    def insert_vertex(mut self, point: SurfacePoint) raises -> Vertex:
+    def insert_vertex(
+        mut self, point: SurfacePoint
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex at a point of the triangulation: in a face,
         splitting it in three, or on an edge, splitting it and the faces
         beside it.
@@ -818,16 +839,21 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             The new vertex.
 
         Raises:
-            Error: If the point is at a vertex, or placing the vertex on
+            GeometryError: If the point is at a vertex, or placing the vertex on
                 the input fails.
         """
         if point.type == SurfacePointType.VERTEX:
-            raise Error("insert_vertex: cannot insert a vertex at a vertex")
+            raise GeometryError(
+                .unsupported,
+                "insert_vertex: cannot insert a vertex at a vertex",
+            )
         if point.type == SurfacePointType.EDGE:
             return self._mesh.vertex(self._insert_vertex_edge(point).front)
         return self._insert_vertex_face(point)
 
-    def split_edge(mut self, he: Halfedge, t: Float64) raises -> Halfedge:
+    def split_edge(
+        mut self, he: Halfedge, t: Float64
+    ) raises GeometryError -> Halfedge:
         """Splits an edge at a point along a halfedge.
 
         Args:
@@ -839,13 +865,15 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             edge's first halfedge.
 
         Raises:
-            Error: If placing the vertex on the input fails.
+            GeometryError: If placing the vertex on the input fails.
         """
         return self._insert_vertex_edge(
             SurfacePoint.along_halfedge(self._mesh, he, t)
         ).front
 
-    def remove_inserted_vertex(mut self, v: Vertex) raises -> Face:
+    def remove_inserted_vertex(
+        mut self, v: Vertex
+    ) raises GeometryError -> Face:
         """Removes an inserted vertex: flips edges at it until it has
         three, then merges its three faces.
 
@@ -860,7 +888,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             bring it to degree three).
 
         Raises:
-            Error: If updating the geometry does.
+            GeometryError: If updating the geometry does.
         """
         if self._shared.vertex_locations[v].type == SurfacePointType.VERTEX:
             return Face()
@@ -911,7 +939,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _sync_all(mut self) raises:
+    def _sync_all(mut self) raises GeometryError:
         """Syncs every container to the mesh after it grew."""
         # SAFETY: the constructor sets the edge lengths, the input, and requires
         # the other three, which mutations maintain. `purge()` keeps what is
@@ -977,7 +1005,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             )
         self._vectors_in_vertex()[he] = self.halfedge_vector(he)
 
-    def _flip(mut self, e: Edge, new_length: Float64) raises -> Bool:
+    def _flip(
+        mut self, e: Edge, new_length: Float64
+    ) raises GeometryError -> Bool:
         """Flips an edge to a new length, updating the signposts and face
         bases; false if the length is not finite or the flip impossible."""
         if not isfinite(new_length):
@@ -996,7 +1026,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         self._record_flip(e)
         return True
 
-    def _insert_vertex_edge(mut self, point: SurfacePoint) raises -> _Split:
+    def _insert_vertex_edge(
+        mut self, point: SurfacePoint
+    ) raises GeometryError -> _Split:
         """Inserts a vertex on an edge: geometry-central's
         `insertVertex_edge`."""
         var e = point.edge
@@ -1052,7 +1084,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         self._record_split(e, front, back)
         return _Split(front, back)
 
-    def _insert_vertex_face(mut self, point: SurfacePoint) raises -> Vertex:
+    def _insert_vertex_face(
+        mut self, point: SurfacePoint
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex in a face: geometry-central's
         `insertVertex_face`."""
         var f = point.face
@@ -1066,7 +1100,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
         for he in self._mesh.adjacent_halfedges(f):
             new_lengths[i] = (new_coord - coords[i]).norm()
             if not isfinite(new_lengths[i]):
-                raise Error("insert_vertex: a new edge length is not finite")
+                raise GeometryError(
+                    .geometry, "insert_vertex: a new edge length is not finite"
+                )
             old_halfedges[i] = he
             i += 1
 
@@ -1084,7 +1120,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _resolve_new_vertex(
         mut self, new_v: Vertex, point: SurfacePoint, along: _Along
-    ) raises:
+    ) raises GeometryError:
         """Gives a new vertex its signposts, its faces' bases, and its
         location on the input (interpolated along the input edge the split
         edge lies along, else traced from a neighbor): geometry-central's
@@ -1165,7 +1201,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             if cur == first:
                 break
 
-    def _build_common_subdivision(mut self) raises -> CommonSubdivision:
+    def _build_common_subdivision(
+        mut self,
+    ) raises GeometryError -> CommonSubdivision:
         """Builds the common subdivision by tracing every edge:
         geometry-central's `constructCommonSubdivision`, with every
         parallel marker."""
@@ -1203,9 +1241,12 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                 var t = self.recover_trace_t_values(trace)
                 for i in range(1, len(trace) - 1):
                     if trace[i].type != SurfacePointType.EDGE:
-                        raise Error(
-                            "common subdivision: an edge's trace must cross"
-                            " only edges"
+                        raise GeometryError(
+                            .internal,
+                            (
+                                "common subdivision: an edge's trace must cross"
+                                " only edges"
+                            ),
                         )
                     var pid = cs.add_point(
                         CSIntersectionType.EDGE_TRANSVERSE,
@@ -1255,8 +1296,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                         if eb == Edge() or self._input_edge[c] == ea.index():
                             eb = c
                     if eb == Edge():
-                        raise Error(
-                            "common subdivision: no edge along an input edge"
+                        raise GeometryError(
+                            .internal,
+                            "common subdivision: no edge along an input edge",
                         )
                     var pid = cs.add_point(
                         CSIntersectionType.EDGE_PARALLEL,
@@ -1267,9 +1309,12 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                     out.append(pid)
                     var ids = cs.points_along_b[eb].copy()
                     if len(ids) != 2:
-                        raise Error(
-                            "common subdivision: an edge along an input edge"
-                            " is crossed"
+                        raise GeometryError(
+                            .internal,
+                            (
+                                "common subdivision: an edge along an input"
+                                " edge is crossed"
+                            ),
                         )
                     ids.insert(1, pid)
                     cs.points_along_b[eb] = ids^
@@ -1277,7 +1322,9 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
             cs.points_along_a[ea] = out^
         return cs^
 
-    def _t_along(self, input_edge: Edge, v: Vertex) raises -> Float64:
+    def _t_along(
+        self, input_edge: Edge, v: Vertex
+    ) raises GeometryError -> Float64:
         """Returns where a vertex located on an input edge is along it."""
         ref input_mesh = self._shared.input.mesh()
         ref p = self._shared.vertex_locations[v]
@@ -1289,6 +1336,7 @@ struct SignpostIntrinsicTriangulation(IntrinsicTriangulation):
                 return 1.0
         elif p.type == SurfacePointType.EDGE and p.edge == input_edge:
             return p.t_edge
-        raise Error(
-            "split_edge: a neighbor of a vertex on an input edge is not on it"
+        raise GeometryError(
+            .internal,
+            "split_edge: a neighbor of a vertex on an input edge is not on it",
         )

@@ -36,6 +36,7 @@ geom.refresh()                       # the normals are recomputed
 
 from std.math import acos, atan2, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import (
     GeometryCache,
     GeometryLevel,
@@ -96,7 +97,7 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         out self,
         var mesh: ManifoldSurfaceMesh,
         var vertex_positions: VertexData[Vector3],
-    ) raises:
+    ) raises GeometryError:
         """Creates a geometry with the given positions.
 
         Args:
@@ -105,7 +106,7 @@ struct VertexPositionGeometry(EmbeddedGeometry):
                 built on `mesh` or a copy of it).
 
         Raises:
-            Error: If `vertex_positions` belongs to another mesh.
+            GeometryError: If `vertex_positions` belongs to another mesh.
         """
         vertex_positions.sync(mesh)
         self._c = GeometryCache(mesh.modification_tick())
@@ -139,17 +140,17 @@ struct VertexPositionGeometry(EmbeddedGeometry):
         # does.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
-    def _sync_input(mut self) raises:
+    def _sync_input(mut self) raises GeometryError:
         """Syncs the positions to the mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: `_init_input()`, which every constructor calls, stores the
         # input, and `refresh()` and `purge()` never drop it.
         self._c.vertex_positions.unsafe_value().sync(self._mesh)
 
-    def _compute[quantity: Int](mut self) raises:
+    def _compute[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity (from the positions where geometry-central
         does).
 
@@ -157,7 +158,7 @@ struct VertexPositionGeometry(EmbeddedGeometry):
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle where that is needed.
+            GeometryError: If a face is not a triangle where that is needed.
         """
         self._compute_embedded[quantity]()
 
@@ -211,7 +212,7 @@ struct VertexPositionGeometry(EmbeddedGeometry):
 
     def vertex_positions_mut(
         mut self,
-    ) raises -> ref[self] VertexData[Vector3]:
+    ) raises GeometryError -> ref[self] VertexData[Vector3]:
         """Returns the positions, to change.
 
         Syncs them to the mesh first (new vertices are at the origin), and
@@ -221,7 +222,7 @@ struct VertexPositionGeometry(EmbeddedGeometry):
             A mutable reference to the positions.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: `_init_input()`, which every constructor calls, stores the
         # input, and `refresh()` and `purge()` never drop it. `self._c` is a

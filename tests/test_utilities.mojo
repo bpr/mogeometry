@@ -16,6 +16,7 @@ from std.testing import (
     assert_true,
 )
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.scan import ByteReader
 
 from mogeometry import (
@@ -1488,13 +1489,13 @@ def test_triangulate_degenerate() raises:
     )
     _check_cycle(6, triangulate_polygon(eight, _identity(6)), "eight")
     var two: List[Int] = [0, 1]
-    with assert_raises(contains="corners"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = triangulate_polygon(line, two)
     var out: List[Int] = [0, 1, 2, 4]
-    with assert_raises(contains="out of range"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = triangulate_polygon(line, out)
     var negative: List[Int] = [0, 1, 2, -1]
-    with assert_raises(contains="out of range"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = triangulate_polygon(line, negative)
 
 

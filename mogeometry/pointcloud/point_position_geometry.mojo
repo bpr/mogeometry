@@ -95,6 +95,7 @@ from std.sys.intrinsics import prefetch
 from molina import CSRMatrix
 from molina.parallel import chunk_scratch, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.pointcloud.local_triangulation import (
     PointTriangle,
     build_local_triangulations,
@@ -503,7 +504,7 @@ struct PointPositionGeometry(Movable):
         var cloud: PointCloud,
         var positions: PointData[Vector3],
         k_neighbors: Int = 30,
-    ) raises:
+    ) raises GeometryError:
         """Creates the geometry of a cloud.
 
         Args:
@@ -513,14 +514,17 @@ struct PointPositionGeometry(Movable):
                 30, geometry-central's `kNeighborSize`).
 
         Raises:
-            Error: If `positions` belongs to another cloud, or
+            GeometryError: If `positions` belongs to another cloud, or
                 `k_neighbors` is not positive.
         """
         positions.sync(cloud)
         if k_neighbors < 1:
-            raise Error(
-                t"PointPositionGeometry: k_neighbors must be positive, found"
-                t" {k_neighbors}"
+            raise GeometryError(
+                .value,
+                (
+                    t"PointPositionGeometry: k_neighbors must be positive,"
+                    t" found {k_neighbors}"
+                ),
             )
         self._point_indices = PointData[Int](cloud, 0)
         self._neighbors = Neighborhoods(
@@ -551,7 +555,7 @@ struct PointPositionGeometry(Movable):
         var positions: PointData[Vector3],
         normals: PointData[Vector3],
         k_neighbors: Int = 30,
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Creates the geometry of a cloud with known normals
         (geometry-central's `PointPositionNormalGeometry`).
 
@@ -565,7 +569,7 @@ struct PointPositionGeometry(Movable):
             The geometry.
 
         Raises:
-            Error: If a container belongs to another cloud.
+            GeometryError: If a container belongs to another cloud.
         """
         var out = Self(cloud^, positions^, k_neighbors)
         out._normals = normals.copy()
@@ -580,7 +584,7 @@ struct PointPositionGeometry(Movable):
         var positions: PointData[Vector3],
         frames: PointData[List[Vector3]],
         k_neighbors: Int = 30,
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Creates the geometry of a cloud with known frames
         (geometry-central's `PointPositionFrameGeometry`).
 
@@ -595,17 +599,20 @@ struct PointPositionGeometry(Movable):
             The geometry.
 
         Raises:
-            Error: If a container belongs to another cloud or a frame does
-                not have three vectors.
+            GeometryError: If a container belongs to another cloud or a frame
+                does not have three vectors.
         """
         var out = Self(cloud^, positions^, k_neighbors)
         frames._check_size(out._cloud, "PointPositionGeometry.with_frames")
         for p in out._cloud.points():
             ref f = frames[p]
             if len(f) != 3:
-                raise Error(
-                    t"PointPositionGeometry.with_frames: frame of {p} has"
-                    t" {len(f)} vectors; expected 3"
+                raise GeometryError(
+                    .shape,
+                    (
+                        t"PointPositionGeometry.with_frames: frame of {p} has"
+                        t" {len(f)} vectors; expected 3"
+                    ),
                 )
             out._tangent_basis[p] = TangentBasis(f[0], f[1])
             out._normals[p] = f[2]
@@ -651,7 +658,7 @@ struct PointPositionGeometry(Movable):
     # The cache
     # ===------------------------------------------------------------------=== #
 
-    def require[q: Int](mut self) raises:
+    def require[q: Int](mut self) raises GeometryError:
         """Computes a quantity, and what it depends on, if it is not
         computed, and keeps it until it is unrequired as many times.
 
@@ -659,7 +666,7 @@ struct PointPositionGeometry(Movable):
             q: A `PointQuantity` value.
 
         Raises:
-            Error: If a computation fails (too few points for the
+            GeometryError: If a computation fails (too few points for the
                 neighborhoods, a degenerate tufted triangulation), or as
                 `refresh_quantities()` does.
         """
@@ -692,18 +699,21 @@ struct PointPositionGeometry(Movable):
         """
         return self._count[q] > 0
 
-    def refresh_quantities(mut self) raises:
+    def refresh_quantities(mut self) raises GeometryError:
         """Recomputes every required quantity from the positions (and the
         given normals or frames), dropping the rest.
 
         Raises:
-            Error: If a computation fails, `k_neighbor_size` is not positive,
-                or the positions were replaced by another cloud's.
+            GeometryError: If a computation fails, `k_neighbor_size` is not
+                positive, or the positions were replaced by another cloud's.
         """
         if self.k_neighbor_size < 1:
-            raise Error(
-                t"PointPositionGeometry: k_neighbor_size must be positive,"
-                t" found {self.k_neighbor_size}"
+            raise GeometryError(
+                .value,
+                (
+                    t"PointPositionGeometry: k_neighbor_size must be positive,"
+                    t" found {self.k_neighbor_size}"
+                ),
             )
         self._positions.sync(self._cloud)
         self._input_changed = False
@@ -735,7 +745,7 @@ struct PointPositionGeometry(Movable):
             q == PointQuantity.TANGENT_BASIS and self._given == 2
         )
 
-    def _ensure(mut self, q: Int) raises:
+    def _ensure(mut self, q: Int) raises GeometryError:
         if self._have[q]:
             return
         for d in PointQuantity.dependencies(q):
@@ -963,7 +973,7 @@ struct PointPositionGeometry(Movable):
 
     def local_triangulations(
         mut self, with_degeneracy_heuristic: Bool = True
-    ) raises -> PointData[List[PointTriangle]]:
+    ) raises GeometryError -> PointData[List[PointTriangle]]:
         """Returns each point's triangles of its local Delaunay
         triangulation (geometry-central's `buildLocalTriangulations`).
 
@@ -976,7 +986,7 @@ struct PointPositionGeometry(Movable):
             For each point, its triangles.
 
         Raises:
-            Error: If the neighborhoods cannot be computed.
+            GeometryError: If the neighborhoods cannot be computed.
         """
         self.require[PointQuantity.NEIGHBORS]()
         self.require[PointQuantity.TANGENT_COORDINATES]()
@@ -1039,7 +1049,7 @@ struct PointPositionGeometry(Movable):
 
         parallel_ranges(self._cloud.n_points(), _PARALLEL_POINTS, points)
 
-    def _compute_tangent_coordinates(mut self) raises:
+    def _compute_tangent_coordinates(mut self) raises GeometryError:
         var n = self._cloud.n_points()
         # SAFETY: the loop writes an entry per neighbor of every point, which is
         # all of them, before one is read.
@@ -1098,7 +1108,7 @@ struct PointPositionGeometry(Movable):
             coords^,
         )
 
-    def _compute_tangent_transport(mut self) raises:
+    def _compute_tangent_transport(mut self) raises GeometryError:
         var n = self._cloud.n_points()
         # SAFETY: the loop writes an entry per neighbor of every point, which is
         # all of them, before one is read.
@@ -1154,7 +1164,7 @@ struct PointPositionGeometry(Movable):
             rotations^,
         )
 
-    def _compute_tufted_triangulation(mut self) raises:
+    def _compute_tufted_triangulation(mut self) raises GeometryError:
         var local = build_local_triangulations(
             self._cloud, self._neighbors, self._tangent_coordinates, True
         )
@@ -1178,10 +1188,13 @@ struct PointPositionGeometry(Movable):
                     used[t.c.index()] = True
             for i in range(n):
                 if not used[i]:
-                    raise Error(
-                        t"PointPositionGeometry: point {i} is in no local"
-                        t" triangle (its neighborhood is degenerate: every"
-                        t" neighbor at the point?)"
+                    raise GeometryError(
+                        .geometry,
+                        (
+                            t"PointPositionGeometry: point {i} is in no local"
+                            t" triangle (its neighborhood is degenerate: every"
+                            t" neighbor at the point?)"
+                        ),
                     )
         # SAFETY: `gather` writes three entries per triangle, `start[n]` in all,
         # before one is read.
@@ -1213,7 +1226,7 @@ struct PointPositionGeometry(Movable):
             build_intrinsic_tufted_cover_flat(corners, positions, 1e-5, False)
         )
 
-    def _compute_connection_laplacian(mut self) raises:
+    def _compute_connection_laplacian(mut self) raises GeometryError:
         # each stored entry off the diagonal adds two blocks (8 entries), in
         # the Laplacian's row-major order; a row's start is a prefix sum,
         # so rows run in parallel
@@ -1276,7 +1289,7 @@ struct PointPositionGeometry(Movable):
         var n = 2 * self._cloud.n_points()
         self._connection_laplacian = CSRMatrix.from_coo(n, n, rows, cols, vals)
 
-    def _compute_gradient(mut self) raises:
+    def _compute_gradient(mut self) raises GeometryError:
         # point i's triplets (its own, then one per neighbor) start at
         # starts[i] + i, so points run in parallel
         var n = self._cloud.n_points()

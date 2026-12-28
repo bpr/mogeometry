@@ -46,6 +46,7 @@ for site in result.site_locations:
 
 from std.math import inf
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import Vertex, VertexData
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
@@ -117,7 +118,7 @@ struct VoronoiResult(Movable):
 def compute_geodesic_centroidal_voronoi_tessellation(
     mut geom: Some[IntrinsicGeometry],
     options: VoronoiOptions = VoronoiOptions(),
-) raises -> VoronoiResult:
+) raises GeometryError -> VoronoiResult:
     """Moves sites to the centers of their geodesic Voronoi cells, by
     Lloyd's algorithm with soft cells (see the module doc string).
 
@@ -129,9 +130,9 @@ def compute_geodesic_centroidal_voronoi_tessellation(
         The sites (and, if asked for, the cells' shares).
 
     Raises:
-        Error: If there are no sites, a solve or trace fails, or an initial
-            site is at an element the mesh does not have (out of range or
-            deleted).
+        GeometryError: If there are no sites, a solve or trace fails, or an
+            initial site is at an element the mesh does not have (out of range
+            or deleted).
     """
     for ref p in options.initial_sites:
         _check_point(
@@ -181,7 +182,7 @@ def _rhs(
 
 def _farthest_points(
     mut geom: Some[IntrinsicGeometry], n: Int
-) raises -> List[SurfacePoint]:
+) raises GeometryError -> List[SurfacePoint]:
     """Returns `n` vertices spread by farthest point sampling along edges,
     starting at the vertex farthest from vertex 0."""
     ref mesh = geom.mesh()
@@ -216,7 +217,7 @@ def _share(
     mut geom: Some[IntrinsicGeometry],
     site: SurfacePoint,
     norm: VertexData[Float64],
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns a site's share of each vertex: its diffused heat over
     everyone's."""
     var share = solver.scalar_diffuse(geom, _rhs(geom, [site]))
@@ -227,15 +228,15 @@ def _share(
 
 def _voronoi(
     mut geom: Some[IntrinsicGeometry], options: VoronoiOptions
-) raises -> VoronoiResult:
+) raises GeometryError -> VoronoiResult:
     """Runs the iterations on `geom` itself."""
     var solver = VectorHeatMethodSolver(geom, options.t_coef)
     var sites = options.initial_sites.copy()
     if len(sites) == 0:
         sites = _farthest_points(geom, options.n_sites)
     if len(sites) == 0:
-        raise Error(
-            "compute_geodesic_centroidal_voronoi_tessellation: no sites"
+        raise GeometryError(
+            .value, "compute_geodesic_centroidal_voronoi_tessellation: no sites"
         )
     geom.require[Quantity.VERTEX_DUAL_AREAS]()
     for _ in range(options.iterations):

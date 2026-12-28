@@ -75,6 +75,7 @@ var path = tri.trace_input_halfedge_along_intrinsic(h)
 
 from std.math import inf, isfinite
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     displacement_length,
     halfedge_index_in_triangle,
@@ -140,7 +141,7 @@ def _rotate(v: Vector3) -> Vector3:
 
 def _he_bary(
     mesh: ManifoldSurfaceMesh, he: Halfedge, t: Float64
-) raises -> Vector3:
+) raises GeometryError -> Vector3:
     """Returns the barycentric coordinates, in its face, of the point `t`
     along a halfedge."""
     var i = halfedge_index_in_triangle(mesh, he)
@@ -265,7 +266,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         out self,
         mut input: Some[IntrinsicGeometry],
         mollify_eps: Float64 = 1e-5,
-    ) raises:
+    ) raises GeometryError:
         """Creates the triangulation of an input mesh, a copy of it at
         first.
 
@@ -276,18 +277,24 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
                 edge length; 0 for none (defaults to 1e-5).
 
         Raises:
-            Error: If the input mesh is not compressed or not a triangle
+            GeometryError: If the input mesh is not compressed or not a triangle
                 mesh.
         """
         if not input.mesh().is_compressed():
-            raise Error(
-                "IntegerCoordinatesIntrinsicTriangulation: the input mesh"
-                " must be compressed (call compress())"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "IntegerCoordinatesIntrinsicTriangulation: the input mesh"
+                    " must be compressed (call compress())"
+                ),
             )
         if not input.mesh().is_triangular():
-            raise Error(
-                "IntegerCoordinatesIntrinsicTriangulation: the input must be"
-                " a triangle mesh"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "IntegerCoordinatesIntrinsicTriangulation: the input must"
+                    " be a triangle mesh"
+                ),
             )
         input.require[Quantity.EDGE_LENGTHS]()
         var input_lengths = input.edge_lengths().copy()
@@ -359,24 +366,24 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         # origin, `self`.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
-    def _sync_input(mut self) raises:
+    def _sync_input(mut self) raises GeometryError:
         """Syncs the edge lengths to the mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: the constructor sets the edge lengths, and nothing drops them:
         # they are the input.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
 
-    def _compute[quantity: Int](mut self) raises:
+    def _compute[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity from the edge lengths.
 
         Parameters:
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle.
+            GeometryError: If a face is not a triangle.
         """
         self._compute_intrinsic[quantity]()
 
@@ -423,11 +430,11 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         """
         return 1 if _maintained(quantity) else 0
 
-    def _sync_all(mut self) raises:
+    def _sync_all(mut self) raises GeometryError:
         """Syncs every container to the mesh after it grew.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: the constructor sets the edge lengths, the input, and requires
         # the other three, which mutations maintain. `purge()` keeps what is
@@ -456,14 +463,16 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         """
         return self._nc
 
-    def common_subdivision_copy(mut self) raises -> CommonSubdivision:
+    def common_subdivision_copy(
+        mut self,
+    ) raises GeometryError -> CommonSubdivision:
         """Returns a copy of the common subdivision (`common_subdivision()`).
 
         Returns:
             The subdivision.
 
         Raises:
-            Error: If building it fails.
+            GeometryError: If building it fails.
         """
         return self.common_subdivision().copy()
 
@@ -546,7 +555,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
     # Mutators
     # ===------------------------------------------------------------------=== #
 
-    def flip_edge_if_not_delaunay(mut self, e: Edge) raises -> Bool:
+    def flip_edge_if_not_delaunay(
+        mut self, e: Edge
+    ) raises GeometryError -> Bool:
         """Flips an edge if it is not intrinsically Delaunay.
 
         Args:
@@ -556,14 +567,14 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             Whether it was flipped.
 
         Raises:
-            Error: If updating the triangulation does.
+            GeometryError: If updating the triangulation does.
         """
         if self.is_fixed(e) or self.is_delaunay(e):
             return False
         var d = self._layout_diamond(self._mesh.halfedge(e))
         return self._flip(e, (d.p1 - d.p3).norm())
 
-    def flip_edge_if_possible(mut self, e: Edge) raises -> Bool:
+    def flip_edge_if_possible(mut self, e: Edge) raises GeometryError -> Bool:
         """Flips an edge if the two triangles beside it form a convex
         quadrilateral.
 
@@ -574,7 +585,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             Whether it was flipped.
 
         Raises:
-            Error: If updating the triangulation does.
+            GeometryError: If updating the triangulation does.
         """
         if self.is_fixed(e):
             return False
@@ -611,7 +622,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         var s = a1 + a2
         return min(a1 / s, a2 / s)
 
-    def insert_vertex(mut self, point: SurfacePoint) raises -> Vertex:
+    def insert_vertex(
+        mut self, point: SurfacePoint
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex at a point of the triangulation, in a face or
         on an edge; a point at a vertex returns that vertex.
 
@@ -622,7 +635,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The new vertex.
 
         Raises:
-            Error: If placing it on the input fails.
+            GeometryError: If placing it on the input fails.
         """
         if point.type == SurfacePointType.VERTEX:
             return point.vertex
@@ -631,7 +644,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             return self._mesh.vertex(self.split_edge(he, point.t_edge))
         return self.split_face(point.face, point.face_coords)
 
-    def split_edge(mut self, he: Halfedge, t: Float64) raises -> Halfedge:
+    def split_edge(
+        mut self, he: Halfedge, t: Float64
+    ) raises GeometryError -> Halfedge:
         """Splits an edge at a point along a halfedge.
 
         Args:
@@ -643,7 +658,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             edge's first halfedge (along the boundary, inside).
 
         Raises:
-            Error: If placing the vertex fails.
+            GeometryError: If placing the vertex fails.
         """
         if self._mesh.is_boundary(self._mesh.edge(he)):
             var h = he
@@ -654,7 +669,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             return self._split_boundary_edge(h, s)
         return self._split_interior_edge(he, t)
 
-    def split_face(mut self, f: Face, bary: Vector3) raises -> Vertex:
+    def split_face(
+        mut self, f: Face, bary: Vector3
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex in a face.
 
         Args:
@@ -665,7 +682,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The new vertex.
 
         Raises:
-            Error: If placing it on the input fails.
+            GeometryError: If placing it on the input fails.
         """
         # SAFETY: the constructor sets the edge lengths, and nothing drops them:
         # they are the input.
@@ -702,7 +719,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         self._mark_fresh()
         return new_v
 
-    def remove_inserted_vertex(mut self, v: Vertex) raises -> Face:
+    def remove_inserted_vertex(
+        mut self, v: Vertex
+    ) raises GeometryError -> Face:
         """Removes an inserted vertex: flips edges at it (the most
         flippable first, loops before others) until it has three, then
         merges its faces.
@@ -716,7 +735,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             bring it to degree three).
 
         Raises:
-            Error: If updating the triangulation does.
+            GeometryError: If updating the triangulation does.
         """
         if self._shared.vertex_locations[v].type == SurfacePointType.VERTEX:
             return Face()
@@ -768,7 +787,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         self._mark_fresh()
         return merged
 
-    def move_vertex(mut self, v: Vertex, vec: Vector2) raises -> Vertex:
+    def move_vertex(
+        mut self, v: Vertex, vec: Vector2
+    ) raises GeometryError -> Vertex:
         """Moves an inserted vertex along a tangent vector: inserts a vertex
         where it leads, then removes the old one.
 
@@ -780,7 +801,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The new vertex.
 
         Raises:
-            Error: If the trace or the insertion fails.
+            GeometryError: If the trace or the insertion fails.
         """
         var r = trace_geodesic(self, SurfacePoint(v), vec)
         var new_v = self.insert_vertex(r.end_point)
@@ -793,7 +814,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def trace_input_halfedge(
         self, input_he: Halfedge
-    ) raises -> List[NormalCoordinatesCurve]:
+    ) raises GeometryError -> List[NormalCoordinatesCurve]:
         """Follows an input halfedge across the triangulation, as normal
         coordinate curves: one per stretch between vertices of the
         triangulation (a stretch along an intrinsic edge is the single
@@ -806,7 +827,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The stretches, in order from the halfedge's tail.
 
         Raises:
-            Error: If the coordinates are inconsistent.
+            GeometryError: If the coordinates are inconsistent.
         """
         ref input_mesh = self._shared.input.mesh()
         var v_trace = input_mesh.vertex(input_he)
@@ -868,11 +889,13 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             he = self._mesh.twin(self._mesh.next(self._mesh.next(he)))
             if he == self._mesh.halfedge(v):
                 break
-        raise Error("trace_input_halfedge: the input halfedge was not found")
+        raise GeometryError(
+            .internal, "trace_input_halfedge: the input halfedge was not found"
+        )
 
     def trace_input_halfedge_along_intrinsic(
         mut self, input_he: Halfedge, trim_end: Bool = True
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Traces a halfedge of the input mesh across the triangulation:
         its tail, each crossing (laid out straight between vertices of
         the triangulation), the vertices it passes, its tip.
@@ -885,7 +908,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The path on the triangulation.
 
         Raises:
-            Error: If the coordinates are inconsistent.
+            GeometryError: If the coordinates are inconsistent.
         """
         var components = self.trace_input_halfedge(input_he)
         ref input_mesh = self._shared.input.mesh()
@@ -919,7 +942,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def trace_intrinsic_halfedge_along_input(
         mut self, he: Halfedge, trim_end: Bool = True
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Traces a halfedge of the triangulation across the input mesh,
         from the common subdivision: its tail's location, each crossing
         with an input edge, its tip's location.
@@ -932,7 +955,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The path on the input mesh.
 
         Raises:
-            Error: If building the common subdivision does.
+            GeometryError: If building the common subdivision does.
         """
         ref cs = self.common_subdivision()
         var e = self._mesh.edge(he)
@@ -952,7 +975,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def equivalent_point_on_input(
         mut self, point_on_intrinsic: SurfacePoint
-    ) raises -> SurfacePoint:
+    ) raises GeometryError -> SurfacePoint:
         """Returns the point of the input at a point of the triangulation.
 
         Args:
@@ -962,7 +985,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The same point of the surface, on the input mesh.
 
         Raises:
-            Error: If placing it fails.
+            GeometryError: If placing it fails.
         """
         if point_on_intrinsic.type == SurfacePointType.VERTEX:
             return self._shared.vertex_locations[point_on_intrinsic.vertex]
@@ -977,7 +1000,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def equivalent_point_on_intrinsic(
         mut self, point_on_input: SurfacePoint
-    ) raises -> SurfacePoint:
+    ) raises GeometryError -> SurfacePoint:
         """Not implemented, as in geometry-central.
 
         Args:
@@ -987,11 +1010,15 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             Nothing.
 
         Raises:
-            Error: Always.
+            GeometryError: Always.
         """
-        raise Error("equivalent_point_on_intrinsic is not implemented")
+        raise GeometryError(
+            .unsupported, "equivalent_point_on_intrinsic is not implemented"
+        )
 
-    def common_subdivision(mut self) raises -> ref[self] CommonSubdivision:
+    def common_subdivision(
+        mut self,
+    ) raises GeometryError -> ref[self] CommonSubdivision:
         """Returns the common subdivision of the input mesh (`A`) and the
         triangulation (`B`), building it if the triangulation changed
         since.
@@ -1000,7 +1027,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             A reference to it (valid until the next mutation).
 
         Raises:
-            Error: If the coordinates are inconsistent.
+            GeometryError: If the coordinates are inconsistent.
         """
         if not self._cs or self._cs_tick != self._mesh.modification_tick():
             self._cs = self._build_common_subdivision()
@@ -1014,7 +1041,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def identify_input_edge(
         self, curve: NormalCoordinatesCurve
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Returns the input halfedge a curve of the coordinates belongs to
         (the inverse of `trace_input_halfedge()`).
 
@@ -1026,7 +1053,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             The input halfedge, from the curve's start vertex.
 
         Raises:
-            Error: If the curve does not start at an input vertex.
+            GeometryError: If the curve does not start at an input vertex.
         """
         ref input_mesh = self._shared.input.mesh()
         var first = curve.crossings[0]
@@ -1041,11 +1068,15 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             self._mesh, self._mesh.corner(he)
         )
         if p < 0:
-            raise Error("identify_input_edge: a crossing with a negative index")
+            raise GeometryError(
+                .value, "identify_input_edge: a crossing with a negative index"
+            )
         var prev = self._mesh.next(self._mesh.next(he))
         ref src = self._shared.vertex_locations[self._mesh.vertex(prev)]
         if src.type != SurfacePointType.VERTEX:
-            raise Error("identify_input_edge: the curve must start at a vertex")
+            raise GeometryError(
+                .value, "identify_input_edge: the curve must start at a vertex"
+            )
         var r = (
             p
             + self._nc.roundabouts[prev]
@@ -1057,7 +1088,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _flip(mut self, e: Edge, new_length: Float64) raises -> Bool:
+    def _flip(
+        mut self, e: Edge, new_length: Float64
+    ) raises GeometryError -> Bool:
         """Flips an edge to a new length, updating its coordinates and the
         geometry."""
         if not isfinite(new_length):
@@ -1120,7 +1153,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         self._angle_sums()[new_v] = angle_sum
         self._update_halfedge_vectors_in_vertex(new_v)
 
-    def _shared_input_edge(self, he: Halfedge) raises -> Edge:
+    def _shared_input_edge(self, he: Halfedge) raises GeometryError -> Edge:
         """Returns the input edge a halfedge along one lies on (from an
         end located on it, else by the roundabout at its tail)."""
         ref src = self._shared.vertex_locations[self._mesh.vertex(he)]
@@ -1131,12 +1164,17 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             return dst.edge
         return self._shared.input.mesh().edge(self._get_shared_input_edge(he))
 
-    def _get_shared_input_edge(self, he: Halfedge) raises -> Halfedge:
+    def _get_shared_input_edge(
+        self, he: Halfedge
+    ) raises GeometryError -> Halfedge:
         """Returns the input halfedge along a halfedge from an input
         vertex, by its roundabout."""
         ref p = self._shared.vertex_locations[self._mesh.vertex(he)]
         if p.type != SurfacePointType.VERTEX:
-            raise Error("only edges leaving input vertices can be identified")
+            raise GeometryError(
+                .unsupported,
+                "only edges leaving input vertices can be identified",
+            )
         var i = self._nc.roundabouts[he]
         while i < 0:
             i += self._nc.roundabout_degrees[self._mesh.vertex(he)]
@@ -1144,14 +1182,17 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _split_boundary_edge(
         mut self, he: Halfedge, t: Float64
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits a boundary edge (its interior halfedge `he`) `t` along
         it."""
         var e = self._mesh.edge(he)
         if self._nc.edge_coords[e] >= 0:
-            raise Error(
-                "split_edge: a boundary edge crossed by input edges (it"
-                " should lie along one)"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "split_edge: a boundary edge crossed by input edges (it"
+                    " should lie along one)"
+                ),
             )
         var input_edge = self._shared_input_edge(he)
         ref input_mesh = self._shared.input.mesh()
@@ -1219,7 +1260,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _split_interior_edge(
         mut self, he_in: Halfedge, t_in: Float64
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits an interior edge `t_in` along the halfedge `he_in`."""
         var e = self._mesh.edge(he_in)
         var input_point: SurfacePoint
@@ -1303,7 +1344,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         self._mark_split(e, front, back)
         return front
 
-    def _mark_split(mut self, e: Edge, front: Halfedge, back: Halfedge) raises:
+    def _mark_split(
+        mut self, e: Edge, front: Halfedge, back: Halfedge
+    ) raises GeometryError:
         """Finishes a split: a marked edge's halves stay marked; the
         quantities are fresh; the split is logged."""
         if case .some(ref marked) = self._shared.marked_edges:
@@ -1315,7 +1358,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _crossing_curves(
         self, he: Halfedge
-    ) raises -> Tuple[
+    ) raises GeometryError -> Tuple[
         List[NormalCoordinatesCurve], List[Float64], List[Float64]
     ]:
         """Returns, for each input edge crossing a halfedge: its curve (from
@@ -1344,7 +1387,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _compute_edge_split_data(
         self, he: Halfedge, t: Float64
-    ) raises -> _EdgeSplitData:
+    ) raises GeometryError -> _EdgeSplitData:
         """Returns where a point `t` along a halfedge is on the input, and
         which of its segments between crossings holds it."""
         ref input_mesh = self._shared.input.mesh()
@@ -1406,14 +1449,16 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         ref tip = locs[self._mesh.tip_vertex(he)]
         var f = shared_face(input_mesh, tail, tip)
         if f == Face():
-            raise Error("edge split: the ends share no input face")
+            raise GeometryError(
+                .internal, "edge split: the ends share no input face"
+            )
         var a = tail.in_face(input_mesh, f).face_coords
         var b = tip.in_face(input_mesh, f).face_coords
         return _EdgeSplitData(SurfacePoint(f, (1 - t) * a + t * b), 0)
 
     def _compute_face_split_data(
         self, f: Face, bary: Vector3
-    ) raises -> _FaceSplitData:
+    ) raises GeometryError -> _FaceSplitData:
         """Returns where a point of a face is on the input, and the crossing
         counts of the edges a vertex there would have to the corners:
         geometry-central's `computeFaceSplitData`."""
@@ -1441,7 +1486,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             elif input_he == input_mesh.next(input_mesh.next(ih0)):
                 b = _rotate(b)
             else:
-                raise Error("face split: the input face is not a triangle")
+                raise GeometryError(
+                    .unsupported, "face split: the input face is not a triangle"
+                )
             return _FaceSplitData(SurfacePoint(input_face, b), [0, 0, 0])
         if n0 <= 0 and n1 <= 0 and n2 <= 0:
             # no crossings: inside one input face
@@ -1568,7 +1615,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
                 continue
             var first_he = self._nc.triangle_inequality_violation(self._mesh, f)
             if first_he == Halfedge():
-                raise Error("face split: expected a fan triangle")
+                raise GeometryError(
+                    .internal, "face split: expected a fan triangle"
+                )
             var long_he = self._index_in_face(first_he)
             if ic == (long_he + 1) % 3 or ic == (long_he + 2) % 3:
                 continue
@@ -1597,7 +1646,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         if not found:
             var first_he = self._nc.triangle_inequality_violation(self._mesh, f)
             if first_he == Halfedge():
-                raise Error("face split: expected a fan triangle")
+                raise GeometryError(
+                    .internal, "face split: expected a fan triangle"
+                )
             var long_he = self._index_in_face(first_he)
             var index = counts[long_he] - 1
             var input_he = self._curve_input_halfedge(curves[long_he][index])
@@ -1694,7 +1745,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _curve_input_halfedge(
         self, curve: NormalCoordinatesCurve
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Returns the input halfedge a stretch of an input edge between
         two vertices lies on, oriented along it (`identify_input_edge()`,
         but also for a stretch starting at a vertex on the input edge)."""
@@ -1710,7 +1761,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _point_on_input(
         self, curve: NormalCoordinatesCurve, t: Float64
-    ) raises -> SurfacePoint:
+    ) raises GeometryError -> SurfacePoint:
         """Returns the input point `t` of the way along a stretch of an
         input edge, placed along the whole input edge."""
         ref input_mesh = self._shared.input.mesh()
@@ -1736,7 +1787,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         curves: List[List[NormalCoordinatesCurve]],
         boundary_crossings: List[List[Float64]],
         curve_times: List[List[Float64]],
-    ) raises -> _Pair:
+    ) raises GeometryError -> _Pair:
         """Returns the `pos`-th point along a side of a face (0 its tail,
         then the crossings, then its tip), in the face and on the input."""
         var k = self._index_in_face(he)
@@ -1757,7 +1808,7 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
 
     def _trace_next_curve(
         self, old: NormalCoordinatesCurve
-    ) raises -> Optional[NormalCoordinatesCurve]:
+    ) raises GeometryError -> Optional[NormalCoordinatesCurve]:
         """Returns the stretch of an input edge after one ending at a vertex
         of the triangulation that is on the input edge (located on it), or
         None if the input edge ends there."""
@@ -1777,7 +1828,9 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             for c in self._mesh.adjacent_corners(v):
                 if self._nc.strict_degree(self._mesh, c) > 0:
                     return self._nc.topological_trace(self._mesh, c, 0)
-            raise Error("trace_input_halfedge: the input edge stops")
+            raise GeometryError(
+                .internal, "trace_input_halfedge: the input edge stops"
+            )
         var incoming = self._mesh.corner(
             self._mesh.next(self._mesh.next(self._mesh.twin(last.halfedge)))
         )
@@ -1792,9 +1845,13 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
         for c in self._mesh.adjacent_corners(v):
             if self._nc.strict_degree(self._mesh, c) > 0 and c != incoming:
                 return self._nc.topological_trace(self._mesh, c, 0)
-        raise Error("trace_input_halfedge: the input edge stops")
+        raise GeometryError(
+            .internal, "trace_input_halfedge: the input edge stops"
+        )
 
-    def _build_common_subdivision(mut self) raises -> CommonSubdivision:
+    def _build_common_subdivision(
+        mut self,
+    ) raises GeometryError -> CommonSubdivision:
         """Builds the common subdivision from the coordinates:
         geometry-central's `constructCommonSubdivision`, but placing a
         crossing along the whole input edge (see the module doc string)."""
@@ -1885,17 +1942,21 @@ struct IntegerCoordinatesIntrinsicTriangulation(IntrinsicTriangulation):
             ref ids = cs.points_along_b[e]
             for i in range(len(ids)):
                 if ids[i] < 0:
-                    raise Error(
-                        t"common subdivision: missed a crossing on edge"
-                        t" {e.index()}"
+                    raise GeometryError(
+                        .internal,
+                        (
+                            t"common subdivision: missed a crossing on edge"
+                            t" {e.index()}"
+                        ),
                     )
             for i in range(1, len(ids) - 1):
                 if (
                     cs.points[ids[i]].intersection_type
                     == CSIntersectionType.VERTEX_VERTEX
                 ):
-                    raise Error(
-                        "common subdivision: a vertex in the middle of an edge"
+                    raise GeometryError(
+                        .internal,
+                        "common subdivision: a vertex in the middle of an edge",
                     )
         return cs^
 
@@ -1915,7 +1976,7 @@ def _vertex_halfedge(mesh: ManifoldSurfaceMesh, v: Vertex, i: Int) -> Halfedge:
 
 def _t_on(
     mesh: ManifoldSurfaceMesh, e: Edge, p: SurfacePoint
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Returns where a point at an end of an edge or on it is along it."""
     if p.type == SurfacePointType.EDGE and p.edge == e:
         return p.t_edge
@@ -1925,7 +1986,10 @@ def _t_on(
             return 0.0
         if p.vertex == mesh.tip_vertex(h):
             return 1.0
-    raise Error("common subdivision: a stretch's end is not on its input edge")
+    raise GeometryError(
+        .internal,
+        "common subdivision: a stretch's end is not on its input edge",
+    )
 
 
 def _compatible(mesh: ManifoldSurfaceMesh, p: SurfacePoint, f: Face) -> Bool:

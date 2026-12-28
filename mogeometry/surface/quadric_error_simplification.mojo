@@ -68,6 +68,7 @@ quadric_error_simplify(geom, 1e-4)
 
 from std.math import isfinite, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import Edge, Vertex
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.mutation_manager import (
@@ -369,7 +370,7 @@ def _rotate(
 
 def quadric_error_simplify(
     mut geom: VertexPositionGeometry, tol: Float64 = 0.05
-) raises:
+) raises GeometryError:
     """Collapses edges, cheapest quadric error first, until the cheapest
     costs more than `tol`.
 
@@ -380,7 +381,7 @@ def quadric_error_simplify(
         tol: The largest cost of a collapse (a sum of squared distances).
 
     Raises:
-        Error: If a face is not a triangle.
+        GeometryError: If a face is not a triangle.
     """
     var mm = MutationManager()
     quadric_error_simplify(geom, tol, mm)
@@ -392,7 +393,7 @@ def quadric_error_simplify[
     mut geom: VertexPositionGeometry,
     tol: Float64,
     mut mm: MutationManager[PolicyType],
-) raises:
+) raises GeometryError:
     """Collapses edges, cheapest quadric error first, through a mutation
     manager.
 
@@ -408,10 +409,13 @@ def quadric_error_simplify[
         mm: The mutation manager.
 
     Raises:
-        Error: If a face is not a triangle, or the policy raises.
+        GeometryError: If a face is not a triangle, or the policy raises.
     """
     if not geom.mesh().is_triangular():
-        raise Error("quadric_error_simplify: the mesh is not all triangles")
+        raise GeometryError(
+            .unsupported,
+            "quadric_error_simplify: the mesh is not all triangles",
+        )
     var state = _State(geom)
     var queue = _Queue()
     for e in geom.mesh().edges():
@@ -531,7 +535,9 @@ struct _State(Movable):
     var versions: List[Int]
     """How many collapses each vertex has survived, by index."""
 
-    def __init__(out self, mut geom: VertexPositionGeometry) raises:
+    def __init__(
+        out self, mut geom: VertexPositionGeometry
+    ) raises GeometryError:
         """Builds the quadrics from the faces and the boundary edges."""
         geom.require[Quantity.VERTEX_POSITIONS]()
         ref mesh = geom.mesh()
@@ -572,7 +578,7 @@ struct _State(Movable):
 
     def push(
         self, mut geom: VertexPositionGeometry, mut queue: _Queue, e: Edge
-    ) raises:
+    ) raises GeometryError:
         """Queues the collapse of `e` at its cost now (unless that is not
         finite)."""
         var he = geom.mesh().halfedge(e)
@@ -609,7 +615,7 @@ struct _State(Movable):
 
 def _turns_a_face_over(
     mut geom: VertexPositionGeometry, e: Edge, x: Vector3
-) raises -> Bool:
+) raises GeometryError -> Bool:
     """Returns whether collapsing `e` to `x` would reverse or zero the
     normal of a face that survives it."""
     var he = geom.mesh().halfedge(e)

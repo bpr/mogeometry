@@ -34,6 +34,7 @@ print(uv[geom.mesh().vertex(0)])  # the first vertex's position
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     EdgeData,
@@ -147,7 +148,7 @@ def _placed_neighbors(
 
 def _layout(
     mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64]
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns the positions of a flat metric's vertices, laid out
     triangle by triangle from the mesh's first halfedge."""
     var coords = VertexData[Vector2](mesh, Vector2(0.0, 0.0))
@@ -203,7 +204,7 @@ def _layout(
 
 def parameterize_disk(
     mut geom: Some[IntrinsicGeometry],
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns a flattening of a disk, conformal and keeping the boundary's
     lengths.
 
@@ -218,18 +219,23 @@ def parameterize_disk(
         Each vertex's position in the plane.
 
     Raises:
-        Error: If the mesh is not a connected triangulated disk, or the
+        GeometryError: If the mesh is not a connected triangulated disk, or the
             uniformization fails (see `uniformize_disk()`).
     """
     ref mesh = geom.mesh()
     if not mesh.is_triangular():
-        raise Error("parameterize_disk: the mesh must be triangular")
+        raise GeometryError(
+            .unsupported, "parameterize_disk: the mesh must be triangular"
+        )
     if (
         mesh.n_boundary_loops() != 1
         or mesh.euler_characteristic() != 2
         or mesh.n_connected_components() != 1
     ):
-        raise Error("parameterize_disk: the mesh must be a topological disk")
+        raise GeometryError(
+            .unsupported,
+            "parameterize_disk: the mesh must be a topological disk",
+        )
     var flat = uniformize_disk(geom)
     flat.require[Quantity.EDGE_LENGTHS]()
     var coords = _layout(flat.mesh(), flat.edge_lengths())

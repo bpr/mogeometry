@@ -77,6 +77,7 @@ catmull_clark_subdivide(geom)  # quads
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     Edge,
@@ -101,7 +102,7 @@ from mogeometry.utilities.vector3 import Vector3
 # ===----------------------------------------------------------------------=== #
 
 
-def linear_subdivide(mut geom: VertexPositionGeometry) raises:
+def linear_subdivide(mut geom: VertexPositionGeometry) raises GeometryError:
     """Splits each face of degree `n` into `n` quads, through its centroid
     and its edges' midpoints.
 
@@ -112,7 +113,7 @@ def linear_subdivide(mut geom: VertexPositionGeometry) raises:
         geom: The geometry; its mesh is subdivided in place.
 
     Raises:
-        Error: If the mesh would outgrow its index type.
+        GeometryError: If the mesh would outgrow its index type.
     """
     geom.require[Quantity.VERTEX_POSITIONS]()
     var points = _linear_points(geom.mesh(), geom.vertex_positions())
@@ -120,7 +121,9 @@ def linear_subdivide(mut geom: VertexPositionGeometry) raises:
     _quad_subdivide(geom, points^)
 
 
-def catmull_clark_subdivide(mut geom: VertexPositionGeometry) raises:
+def catmull_clark_subdivide(
+    mut geom: VertexPositionGeometry,
+) raises GeometryError:
     """Splits each face of degree `n` into `n` quads and smooths, by
     Catmull and Clark's rules.
 
@@ -131,7 +134,7 @@ def catmull_clark_subdivide(mut geom: VertexPositionGeometry) raises:
         geom: The geometry; its mesh is subdivided in place.
 
     Raises:
-        Error: If the mesh would outgrow its index type.
+        GeometryError: If the mesh would outgrow its index type.
     """
     geom.require[Quantity.VERTEX_POSITIONS]()
     var points = _catmull_clark_points(geom.mesh(), geom.vertex_positions())
@@ -231,7 +234,7 @@ def _put(mut points: List[Vector3], i: Int, p: Vector3):
 
 def _quad_subdivide(
     mut geom: VertexPositionGeometry, var points: _QuadPoints
-) raises:
+) raises GeometryError:
     """Splits every edge and then every face into quads, as
     geometry-central does, and places the vertices.
 
@@ -240,7 +243,7 @@ def _quad_subdivide(
         points: Where the vertices go.
 
     Raises:
-        Error: If the mesh would outgrow its index type, or two faces
+        GeometryError: If the mesh would outgrow its index type, or two faces
             cannot be merged.
     """
     ref mesh = geom.mesh_mut()
@@ -269,9 +272,12 @@ def _quad_subdivide(
         for h in incoming:
             if mesh.vertex(h).index() < n_original:
                 if mesh.remove_edge(mesh.edge(h)) == Face():
-                    raise Error(
-                        t"subdivide: cannot merge the faces beside edge"
-                        t" {mesh.edge(h).index()}"
+                    raise GeometryError(
+                        .unsupported,
+                        (
+                            t"subdivide: cannot merge the faces beside edge"
+                            t" {mesh.edge(h).index()}"
+                        ),
                     )
 
     var positions = VertexData[Vector3](mesh, Vector3.zero())
@@ -287,7 +293,7 @@ def _quad_subdivide(
 # ===----------------------------------------------------------------------=== #
 
 
-def loop_subdivide(mut geom: VertexPositionGeometry) raises:
+def loop_subdivide(mut geom: VertexPositionGeometry) raises GeometryError:
     """Splits each triangle into four and smooths, by Loop's rules.
 
     See the module's doc string for the rules, on the boundary too. The
@@ -297,8 +303,8 @@ def loop_subdivide(mut geom: VertexPositionGeometry) raises:
         geom: The geometry of a triangle mesh; subdivided in place.
 
     Raises:
-        Error: If a face is not a triangle, or the mesh would outgrow its
-            index type.
+        GeometryError: If a face is not a triangle, or the mesh would outgrow
+            its index type.
     """
     var mm = MutationManager()
     loop_subdivide(geom, mm)
@@ -306,7 +312,9 @@ def loop_subdivide(mut geom: VertexPositionGeometry) raises:
 
 def loop_subdivide[
     PolicyType: MutationPolicy
-](mut geom: VertexPositionGeometry, mut mm: MutationManager[PolicyType]) raises:
+](
+    mut geom: VertexPositionGeometry, mut mm: MutationManager[PolicyType]
+) raises GeometryError:
     """Splits each triangle into four and smooths, by Loop's rules,
     splitting and flipping through a mutation manager.
 
@@ -322,12 +330,14 @@ def loop_subdivide[
         mm: The mutation manager.
 
     Raises:
-        Error: If a face is not a triangle, the manager may not split an
+        GeometryError: If a face is not a triangle, the manager may not split an
             edge or flip a new one, the policy raises, or the mesh would
             outgrow its index type.
     """
     if not geom.mesh().is_triangular():
-        raise Error("loop_subdivide: the mesh is not all triangles")
+        raise GeometryError(
+            .unsupported, "loop_subdivide: the mesh is not all triangles"
+        )
     geom.require[Quantity.VERTEX_POSITIONS]()
     var points = _LoopPoints(geom.mesh(), geom.vertex_positions())
     geom.unrequire[Quantity.VERTEX_POSITIONS]()
@@ -340,8 +350,9 @@ def loop_subdivide[
         var old_b = geom.mesh().tail_vertex(h)
         var front = mm.split_edge(geom, e, points.edge_points[e])
         if front == Halfedge():
-            raise Error(
-                t"loop_subdivide: the manager may not split edge {e.index()}"
+            raise GeometryError(
+                .unsupported,
+                t"loop_subdivide: the manager may not split edge {e.index()}",
             )
         ref split = geom.mesh()
         var center = split.vertex(front)
@@ -352,7 +363,9 @@ def loop_subdivide[
 
     for e in to_flip:
         if not mm.flip_edge(geom, e):
-            raise Error(t"loop_subdivide: cannot flip edge {e.index()}")
+            raise GeometryError(
+                .unsupported, t"loop_subdivide: cannot flip edge {e.index()}"
+            )
 
     ref positions = geom.vertex_positions_mut()
     for i in range(len(points.vertices)):

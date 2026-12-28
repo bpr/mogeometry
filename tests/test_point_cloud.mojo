@@ -18,6 +18,7 @@ from std.testing import (
 
 from molina import CSRMatrix, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.knn import _Node, _build_subtree
 from mogeometry.utilities.parallel_utilities import mut_ptr
 from mogeometry.utilities.scan import read_file_bytes
@@ -771,7 +772,7 @@ def test_point_cloud_basics() raises:
         assert_equal(vals[p], 77)
     assert_equal(String(cloud), "PointCloud(256 points)")
     assert_equal(String(cloud.point(3)), "p_3")
-    with assert_raises(contains="negative"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = PointCloud(-1)
 
 
@@ -798,11 +799,11 @@ def test_point_lists() raises:
     var empty = PointLists[Vector2](cloud)
     for p in cloud.points():
         assert_equal(len(empty[p]), 0)
-    with assert_raises(contains="expected 5 starts"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = PointLists[Int](cloud, [0, 1, 2], [1, 2])
-    with assert_raises(contains="from 0 to the number"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = PointLists[Int](cloud, [0, 1, 2, 3, 3], [1, 2])
-    with assert_raises(contains="decrease at point 1"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = PointLists[Int](cloud, [0, 2, 1, 2, 2], [1, 2])
 
 
@@ -953,7 +954,7 @@ def test_heat_solver_basics() raises:
         assert_true(lm[p].is_finite())
     assert_equal(lm[s7].norm(), 0.0)
     var other = _random_cloud(100, 1)
-    with assert_raises(contains="built on 256 points"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = solver.compute_distance(other, other.cloud().point(0))
 
 
@@ -1240,15 +1241,21 @@ def test_tufted_laplacian_of_soups() raises:
         )
         assert_true(flat.vertex_parents == listed.vertex_parents)
         assert_true((flat.laplacian() - listed.laplacian()).max_abs() == 0.0)
-    with assert_raises(contains="whole number of triangles"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = build_intrinsic_tufted_cover_flat([0, 1, 2, 3], pos)
-    with assert_raises(contains="negative vertex index"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = build_intrinsic_tufted_cover_flat([0, 1, -2], pos)
-    with assert_raises(contains="positions for"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = build_intrinsic_tufted_cover_flat([0, 1, 9], pos)
-    with assert_raises(contains="repeats a vertex"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = build_tufted_laplacian([[0, 1, 1]], pos)
-    with assert_raises(contains="unreferenced vertex"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = build_tufted_laplacian([[0, 2, 3]], pos)
 
 
@@ -1364,7 +1371,7 @@ def test_poisson_disk_samples_are_apart_and_maximal() raises:
             sq, srng, PoissonDiskOptions(min_dist=0.1 * width)
         )
         assert_true(60 < len(got) < 72, String(len(got)))
-    with assert_raises(contains="must be positive"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = sampler.sample(geom, rng, PoissonDiskOptions(min_dist=0.0))
 
 
@@ -1381,7 +1388,7 @@ def test_read_write_point_clouds() raises:
         assert_equal(back.cloud().n_points(), 256)
         for i in range(256):
             assert_true(back.positions()[i] == geom.positions()[i])
-    with assert_raises(contains="not a supported file type"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         write_point_cloud(geom, "build/test_cloud.stl")
 
 
@@ -1448,16 +1455,16 @@ def test_point_cloud_bytes() raises:
         for i in range(100):
             assert_true(back.positions()[i] == geom.positions()[i])
     for type in ["", "PLY", "stl"]:
-        with assert_raises(contains="Did not recognize point cloud file type"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
             _ = write_point_cloud_to_bytes(geom, type)
-        with assert_raises(contains="Did not recognize point cloud file type"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
             _ = read_point_cloud(List[Byte](), type)
     # an OBJ's faces are ignored; a PLY needs a vertex element
     var obj = "v 1 2 3\nv 4 5 6\nv 7 8 9.5\nf 1 2 3\n"
     var tri = read_point_cloud(List[Byte](obj.as_bytes()), "obj")
     assert_equal(tri.cloud().n_points(), 3)
     assert_true(tri.positions()[2] == Vector3(7.0, 8.0, 9.5))
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = read_point_cloud(
             List[Byte]("ply\nformat ascii 1.0\nend_header\n".as_bytes()), "ply"
         )
@@ -1517,7 +1524,7 @@ def test_reorder_points() raises:
     assert_equal(new_point[8], 6)
     for i in range(9):
         assert_true(corners[new_point[i]] == before[i])
-    with assert_raises(contains="RCM"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = reorder_points(corners, ElementOrder.RCM)
     var empty = List[Vector3]()
     assert_equal(len(reorder_points(empty, ElementOrder.SPATIAL)), 0)
@@ -1595,7 +1602,7 @@ def test_read_point_cloud_in_spatial_order() raises:
         for i in range(200):
             assert_true(from_file.positions()[i] == pts[i])
             assert_true(from_bytes.positions()[i] == pts[i])
-        with assert_raises(contains="RCM"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
             _ = read_point_cloud(path, order=ElementOrder.RCM)
 
 
@@ -1648,9 +1655,9 @@ def test_nearest_neighbors() raises:
     assert_equal(len(others), 6)
     for i in others:
         assert_true(i != 0)
-    with assert_raises(contains="k+1 is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = finder.k_nearest_neighbors(0, len(pts))
-    with assert_raises(contains="k is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = finder.k_nearest(Vector3.zero(), len(pts) + 1)
     # coincident points: the source is dropped even if a twin ties it
     var twins: List[Vector3] = [
@@ -1764,7 +1771,7 @@ def test_all_nearest_neighbors() raises:
     var copies = finder.all_k_nearest_neighbors(5)
     for j in range(5):
         assert_equal(copies[last_copy * 5 + j], 7 * 5 * 4 + j)
-    with assert_raises(contains="k+1 is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = finder.all_k_nearest_neighbors(len(pts))
     var empty = NearestNeighborFinder(List[Vector3]())
     assert_equal(len(empty.all_k_nearest_neighbors(3)), 0)
@@ -1774,12 +1781,12 @@ def test_geometry_errors() raises:
     """Too few points for the neighborhoods, a degenerate neighborhood, and
     a solver given another cloud."""
     var small = _random_cloud(10, 3)
-    with assert_raises(contains="k+1 is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         small.require[PointQuantity.NEIGHBORS]()
     var cloud = PointCloud(40)
     var pos = PointData[Vector3](cloud, Vector3.zero())  # all coincident
     var degenerate = PointPositionGeometry(cloud^, pos^, 5)
-    with assert_raises(contains="in no local triangle"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         degenerate.require[PointQuantity.TUFTED_TRIANGULATION]()
 
 
@@ -1833,20 +1840,20 @@ def test_heat_solver_rejects_points_off_the_cloud() raises:
     var normals = PointData[Vector3](geom.cloud(), Vector3(0, 0, 1))
     comptime NONE = "there is no element"
     for bad in [Point(-1), Point(1_000_000)]:
-        with assert_raises(contains=NONE):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_distance(geom, [p, bad])
-        with assert_raises(contains=NONE):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.extend_scalars(geom, [p, bad], [1.0, 2.0])
-        with assert_raises(contains=NONE):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.transport_tangent_vectors(
                 geom, [p, bad], [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
             )
-        with assert_raises(contains=NONE):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_log_map(geom, bad)
-        with assert_raises(contains=NONE):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_signed_distance(geom, [[p, bad]], normals)
     var other = PointCloud(8)
-    with assert_raises(contains="expected a container"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = solver.compute_signed_distance(
             geom,
             [[p, geom.cloud().point(8)]],
@@ -1863,7 +1870,7 @@ def test_poisson_disk_rejects_points_off_the_mesh() raises:
     ]
     var sampler = PoissonDiskSampler(geom)
     var rng = RandomGenerator(1)
-    with assert_raises(contains="there is no element"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = sampler.sample(geom, rng, options)
 
 
@@ -1884,7 +1891,7 @@ def test_changing_the_neighborhood_size() raises:
         assert_equal(len(geom.neighbors().neighbors[p]), 12)
     _assert_same_matrices(geom.laplacian(), want.laplacian())
     geom.k_neighbor_size = -1
-    with assert_raises(contains="must be positive"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         geom.refresh_quantities()
 
 
@@ -1892,7 +1899,7 @@ def test_failed_point_require_is_not_counted() raises:
     """A `require()` that raises keeps no count, so a refresh does not try
     the quantity again."""
     var small = _random_cloud(10, 3)
-    with assert_raises(contains="k+1 is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         small.require[PointQuantity.NEIGHBORS]()
     small.refresh_quantities()
 
@@ -1904,10 +1911,10 @@ def test_replaced_positions_and_frames() raises:
     geom.require[PointQuantity.NORMALS]()
     var other = PointCloud(8)
     geom.positions_mut() = PointData[Vector3](other, Vector3.zero())
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         geom.refresh_quantities()
     var g = _random_cloud(80, 42)
-    with assert_raises(contains="expected a container"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = PointPositionGeometry.with_frames(
             g.cloud().copy(),
             g.positions().copy(),
@@ -1922,11 +1929,11 @@ def test_local_triangulations_check_their_input() raises:
     var fewer = _random_cloud(80, 42)
     fewer.k_neighbor_size = 9
     fewer.require[PointQuantity.TANGENT_COORDINATES]()
-    with assert_raises(contains="for a cloud of 8"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = build_local_triangulations(
             PointCloud(8), geom.neighbors(), geom.tangent_coordinates()
         )
-    with assert_raises(contains="differ in number"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = build_local_triangulations(
             geom.cloud(), geom.neighbors(), fewer.tangent_coordinates()
         )
@@ -1938,15 +1945,15 @@ def test_nearest_neighbor_counts() raises:
         [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(2, 0, 0)]
     )
     for k in [-1, -5, Int.min]:
-        with assert_raises(contains="is negative"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
             _ = finder.k_nearest(Vector3.zero(), k)
-        with assert_raises(contains="is negative"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
             _ = finder.k_nearest_neighbors(0, k)
-        with assert_raises():
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
             _ = finder.all_k_nearest_neighbors(k)
-    with assert_raises(contains="k+1 is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = finder.k_nearest_neighbors(0, Int.max)
-    with assert_raises(contains="k+1 is greater"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = finder.all_k_nearest_neighbors(Int.max)
 
 
@@ -1957,7 +1964,7 @@ def test_tufted_cover_of_the_largest_index() raises:
         Vector3(1, 0, 0),
         Vector3(0, 1, 0),
     ]
-    with assert_raises(contains="positions for"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = build_intrinsic_tufted_cover_flat([0, 1, Int.max], pos)
 
 

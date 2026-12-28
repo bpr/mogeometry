@@ -519,6 +519,10 @@ Record each decision here, with its reason, when it is made.
   geometry-central's `SquareSolver` always uses). Complex scalars in
   molina would be a large port for three algorithms. The cost is four
   stored entries per complex one. `docs/plan.md` has the reasoning.
+- **A policy's methods are plain `raises`,** unlike everything else: they are
+  the caller's code. An implementation with another error type does not
+  override the trait's method, and Mojo says nothing, so do not type them.
+  The manager reports their errors as `.external`.
 - **`MutationManager` takes its policy as a type parameter and the mesh
   as an argument.** geometry-central's manager holds references to the
   mesh and geometry and a run-time list of policy objects (virtual
@@ -642,7 +646,8 @@ Record each decision here, with its reason, when it is made.
   reference data), but write Mojo, not transliterated C++: snake_case
   names (`compute_distance`, `vertex_dual_areas`), structs instead of
   class hierarchies (traits where geometry-central has virtual
-  interfaces), raising errors instead of exceptions or silent garbage.
+  interfaces), raising a `GeometryError` (`mogeometry/errors.mojo`) of the
+  right kind instead of exceptions or silent garbage.
   Record each renaming that is not mechanical in the module's doc
   string.
 - Parallelize only after the serial port matches the reference, and
@@ -671,7 +676,7 @@ Record each decision here, with its reason, when it is made.
   flag.
 - Public symbols get doc strings in the stdlib's form: a verb-phrase
   summary, then `Parameters:`, `Args:`, `Returns:`, `Raises:`
-  (`Error: If ...`), and the other sections in the guide's order,
+  (`GeometryError: If ...`), and the other sections in the guide's order,
   `Examples:` last (see `docs/writing-docs.md`). The doc-check warning
   count must not get worse than `docs/docstring-baseline.txt`.
 

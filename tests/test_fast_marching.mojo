@@ -28,6 +28,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/fast_marching/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -238,7 +239,9 @@ def test_fmm_matches_geometry_central() raises:
                 curves.append(curve^)
             if q.threw:
                 n_threw += 1
-                with assert_raises(contains="share a face"):
+                with assert_raises(
+                    check=lambda (e: GeometryError): e.kind == .value
+                ):
                     _ = fmm_distance(geom, curves, signed=q.signed)
                 continue
             var got: VertexData[Float64]
@@ -695,7 +698,7 @@ def test_errors_and_unreached_components() raises:
     assert_equal(d[two.mesh().vertex(4)], inf[.float64]())
     var grid = _grid(6, 0.2)
     ref mesh = grid.mesh()
-    with assert_raises(contains="share a face"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = fmm_distance(
             grid,
             [InitialDistance(mesh.vertex(0)), InitialDistance(mesh.vertex(35))],
@@ -709,7 +712,7 @@ def test_errors_and_unreached_components() raises:
         Vector3(0, 1, 0),
     ]
     var quad = make_manifold_surface_mesh_and_geometry(quads, qs)
-    with assert_raises(contains="triangle"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = fmm_distance(quad, [InitialDistance(quad.mesh().vertex(0))])
 
 
@@ -729,7 +732,7 @@ def test_rejects_sources_off_the_mesh() raises:
         SurfacePoint(Vertex(1_000_000)),
         SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
     ]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = fmm_distance(geom, [InitialDistance(bad)])
 
 

@@ -25,6 +25,7 @@ for q in hoods.neighbors[p]:
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.pointcloud.point_cloud import (
     Point,
     PointCloud,
@@ -47,7 +48,7 @@ struct Neighborhoods(Copyable, Movable):
         cloud: PointCloud,
         positions: PointData[Vector3],
         n_neighbors: Int,
-    ) raises:
+    ) raises GeometryError:
         """Finds every point's `n_neighbors` nearest other points.
 
         Args:
@@ -56,7 +57,7 @@ struct Neighborhoods(Copyable, Movable):
             n_neighbors: How many neighbors per point.
 
         Raises:
-            Error: If the cloud has no more than `n_neighbors` points.
+            GeometryError: If the cloud has no more than `n_neighbors` points.
         """
         var points = List[Vector3](capacity=cloud.n_points())
         for p in cloud.points():

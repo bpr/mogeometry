@@ -27,6 +27,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 
 # ===----------------------------------------------------------------------=== #
@@ -296,7 +297,7 @@ def test_index_out_of_range_raises() raises:
     var soup = _grid(3, 3)
     soup.polygons[2][1] = 9
     var before = soup.copy()
-    with assert_raises(contains="out of range"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = soup.reorder(ElementOrder.SPATIAL)
     assert_true(soup.polygons == before.polygons)
 

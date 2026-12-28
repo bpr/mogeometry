@@ -47,6 +47,7 @@ nc.apply_flipped_data(mesh, e, data)
 
 from std.math import acos, atan2, cos, sin
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     Corner,
     Edge,
@@ -395,14 +396,14 @@ struct NormalCoordinates(Copyable, Movable):
                 if he == mesh.halfedge(v):
                     break
 
-    def sync(mut self, mesh: ManifoldSurfaceMesh) raises:
+    def sync(mut self, mesh: ManifoldSurfaceMesh) raises GeometryError:
         """Syncs the containers to the mesh after it grew.
 
         Args:
             mesh: The mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         self.edge_coords.sync(mesh)
         self.roundabouts.sync(mesh)
@@ -575,7 +576,7 @@ struct NormalCoordinates(Copyable, Movable):
 
     def apply_vertex_insertion_data(
         mut self, mesh: ManifoldSurfaceMesh, v: Vertex, counts: List[Int]
-    ) raises:
+    ) raises GeometryError:
         """Stores the coordinates of a new vertex's three edges, in the
         order of `mesh.adjacent_edges(v)`.
 
@@ -585,13 +586,14 @@ struct NormalCoordinates(Copyable, Movable):
             counts: The three coordinates.
 
         Raises:
-            Error: If the vertex is not of degree 3, or a curve would
+            GeometryError: If the vertex is not of degree 3, or a curve would
                 touch it.
         """
         if mesh.degree(v) != 3:
-            raise Error(
+            raise GeometryError(
+                .value,
                 "apply_vertex_insertion_data: the new vertex has degree "
-                + String(mesh.degree(v))
+                + String(mesh.degree(v)),
             )
         var i = 0
         for e in mesh.adjacent_edges(v):
@@ -599,7 +601,9 @@ struct NormalCoordinates(Copyable, Movable):
             i += 1
         for c in mesh.adjacent_corners(v):
             if self.strict_degree(mesh, c) != 0:
-                raise Error("inserted vertices cannot touch curves")
+                raise GeometryError(
+                    .unsupported, "inserted vertices cannot touch curves"
+                )
 
     def compute_interior_edge_split_data_combinatorial(
         self, mesh: ManifoldSurfaceMesh, e: Edge, i_seg: Int
@@ -662,7 +666,7 @@ struct NormalCoordinates(Copyable, Movable):
         lengths: EdgeData[Float64],
         e: Edge,
         location: Float64,
-    ) raises -> List[Int]:
+    ) raises GeometryError -> List[Int]:
         """Returns the coordinates of the three edges at a vertex inserted
         on a boundary edge, `location` along its interior halfedge.
 
@@ -677,11 +681,15 @@ struct NormalCoordinates(Copyable, Movable):
             The coordinates of the new edges toward `j`, `k`, and `i`.
 
         Raises:
-            Error: If `e` is not on the boundary.
+            GeometryError: If `e` is not on the boundary.
         """
         if not mesh.is_boundary(e):
-            raise Error(
-                "compute_boundary_edge_split_data_geodesic: not a boundary edge"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "compute_boundary_edge_split_data_geodesic: not a boundary"
+                    " edge"
+                ),
             )
         var he = mesh.halfedge(e)
         var t = location
@@ -774,7 +782,7 @@ struct NormalCoordinates(Copyable, Movable):
 
     def topological_trace(
         self, mesh: ManifoldSurfaceMesh, he_start: Halfedge, index_start: Int
-    ) raises -> NormalCoordinatesCurve:
+    ) raises GeometryError -> NormalCoordinatesCurve:
         """Follows a curve forward from a crossing until it ends at a
         vertex, reaches the boundary, or closes.
 
@@ -788,7 +796,7 @@ struct NormalCoordinates(Copyable, Movable):
             the boundary repeats its last crossing.
 
         Raises:
-            Error: If an index is out of range (bad coordinates).
+            GeometryError: If an index is out of range (bad coordinates).
         """
         var he = he_start
         var index = index_start
@@ -796,7 +804,9 @@ struct NormalCoordinates(Copyable, Movable):
         while True:
             var n = self.edge_coords[mesh.edge(he)]
             if index >= n:
-                raise Error(t"invalid tracing index: {index} of {n}")
+                raise GeometryError(
+                    .index, t"invalid tracing index: {index} of {n}"
+                )
             path.crossings.append(NormalCoordinatesCrossing(index, he))
             if self.step_topological_curve(mesh, he, index):
                 break
@@ -809,7 +819,7 @@ struct NormalCoordinates(Copyable, Movable):
 
     def topological_trace(
         self, mesh: ManifoldSurfaceMesh, c: Corner, index: Int
-    ) raises -> NormalCoordinatesCurve:
+    ) raises GeometryError -> NormalCoordinatesCurve:
         """Follows the `index`-th curve leaving a corner for the opposite
         edge.
 
@@ -822,11 +832,13 @@ struct NormalCoordinates(Copyable, Movable):
             Its crossings.
 
         Raises:
-            Error: If no curve leaves the corner.
+            GeometryError: If no curve leaves the corner.
         """
         var he = mesh.next(mesh.halfedge(c))
         if self.strict_degree(mesh, c) <= 0:
-            raise Error("topological_trace: no curve leaves the corner")
+            raise GeometryError(
+                .internal, "topological_trace: no curve leaves the corner"
+            )
         var offset = _pos(self.edge_coords[mesh.edge(mesh.halfedge(c))])
         if mesh.is_boundary(mesh.edge(he)):
             return NormalCoordinatesCurve(
@@ -836,7 +848,7 @@ struct NormalCoordinates(Copyable, Movable):
 
     def topological_trace_bidirectional(
         self, mesh: ManifoldSurfaceMesh, he: Halfedge, index: Int
-    ) raises -> Tuple[NormalCoordinatesCurve, Int]:
+    ) raises GeometryError -> Tuple[NormalCoordinatesCurve, Int]:
         """Follows a curve both ways from a crossing.
 
         Args:
@@ -849,11 +861,12 @@ struct NormalCoordinates(Copyable, Movable):
             in them.
 
         Raises:
-            Error: If the edge has no crossings, or the curve is a loop.
+            GeometryError: If the edge has no crossings, or the curve is a loop.
         """
         if self.edge_coords[mesh.edge(he)] <= 0:
-            raise Error(
-                "topological_trace_bidirectional: the edge has no crossings"
+            raise GeometryError(
+                .state,
+                "topological_trace_bidirectional: the edge has no crossings",
             )
         var forward = self.topological_trace(mesh, he, index)
         if (
@@ -861,7 +874,9 @@ struct NormalCoordinates(Copyable, Movable):
             and forward.crossings[0].halfedge
             == forward.crossings[len(forward.crossings) - 1].halfedge
         ):
-            raise Error("encountered a loop while tracing normal coordinates")
+            raise GeometryError(
+                .internal, "encountered a loop while tracing normal coordinates"
+            )
         var backward = self.topological_trace(
             mesh, mesh.twin(he), self.edge_coords[mesh.edge(he)] - index - 1
         )
@@ -881,7 +896,7 @@ struct NormalCoordinates(Copyable, Movable):
 
     def topological_trace_all_curves(
         self, mesh: ManifoldSurfaceMesh
-    ) raises -> List[NormalCoordinatesCurve]:
+    ) raises GeometryError -> List[NormalCoordinatesCurve]:
         """Traces every curve: those leaving corners, the closed loops,
         and the curves along edges (as `(-n, halfedge)`).
 
@@ -892,7 +907,7 @@ struct NormalCoordinates(Copyable, Movable):
             The curves.
 
         Raises:
-            Error: If the coordinates are invalid.
+            GeometryError: If the coordinates are invalid.
         """
         var curves = List[NormalCoordinatesCurve]()
         for c in mesh.corners():
@@ -945,13 +960,13 @@ struct NormalCoordinates(Copyable, Movable):
         mesh: ManifoldSurfaceMesh,
         curve: NormalCoordinatesCurve,
         mut visited: EdgeData[List[Bool]],
-    ) raises:
+    ) raises GeometryError:
         """Marks a curve's crossings visited."""
         for p in curve.crossings:
             var e = mesh.edge(p.halfedge)
             var i = p.index
             if i < 0 or i >= self.edge_coords[e]:
-                raise Error("traced an invalid intersection")
+                raise GeometryError(.internal, "traced an invalid intersection")
             if p.halfedge != mesh.halfedge(e):
                 i = self.edge_coords[e] - i - 1
             visited[e][i] = True
@@ -964,7 +979,7 @@ struct NormalCoordinates(Copyable, Movable):
         lengths: EdgeData[Float64],
         he: Halfedge,
         index: Int,
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns where along a halfedge its `index`-th curve crosses it,
         the curve laid out straight.
 
@@ -978,7 +993,7 @@ struct NormalCoordinates(Copyable, Movable):
             The crossing's place along `he`, from 0 at its tail.
 
         Raises:
-            Error: If tracing the curve fails.
+            GeometryError: If tracing the curve fails.
         """
         var r = self.topological_trace_bidirectional(mesh, he, index)
         var points = generate_full_single_geodesic_geometry(mesh, lengths, r[0])
@@ -992,7 +1007,7 @@ struct NormalCoordinates(Copyable, Movable):
         mesh: ManifoldSurfaceMesh,
         lengths: EdgeData[Float64],
         he: Halfedge,
-    ) raises -> List[Float64]:
+    ) raises GeometryError -> List[Float64]:
         """Returns where along a halfedge each curve crosses it.
 
         Args:
@@ -1004,7 +1019,7 @@ struct NormalCoordinates(Copyable, Movable):
             The crossings' places along `he`, in order.
 
         Raises:
-            Error: If tracing a curve fails.
+            GeometryError: If tracing a curve fails.
         """
         var out = List[Float64]()
         for i in range(self.edge_coords[mesh.edge(he)]):
@@ -1015,7 +1030,7 @@ struct NormalCoordinates(Copyable, Movable):
 
     def generate_geodesic_geometry(
         self, mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64]
-    ) raises -> List[List[SurfacePoint]]:
+    ) raises GeometryError -> List[List[SurfacePoint]]:
         """Lays out every curve straight (`topological_trace_all_curves()`).
 
         Args:
@@ -1026,7 +1041,7 @@ struct NormalCoordinates(Copyable, Movable):
             Each curve's points.
 
         Raises:
-            Error: If tracing fails.
+            GeometryError: If tracing fails.
         """
         var out = List[List[SurfacePoint]]()
         for curve in self.topological_trace_all_curves(mesh):
@@ -1038,7 +1053,7 @@ def _curve_points(
     mesh: ManifoldSurfaceMesh,
     lengths: EdgeData[Float64],
     curve: NormalCoordinatesCurve,
-) raises -> List[SurfacePoint]:
+) raises GeometryError -> List[SurfacePoint]:
     """Returns a curve's points laid out straight; a curve along an edge
     is its two ends."""
     if curve.crossings[0].index < 0:
@@ -1071,7 +1086,7 @@ def generate_full_single_geodesic_geometry(
     mesh: ManifoldSurfaceMesh,
     lengths: EdgeData[Float64],
     curve: NormalCoordinatesCurve,
-) raises -> List[GeodesicCrossing]:
+) raises GeometryError -> List[GeodesicCrossing]:
     """Lays a curve out straight across the strip of triangles it crosses:
     from the vertex before its first crossing to the vertex after its
     last.
@@ -1087,7 +1102,7 @@ def generate_full_single_geodesic_geometry(
         along the straight segment), and the end vertex.
 
     Raises:
-        Error: If consecutive crossings are not in a common face.
+        GeometryError: If consecutive crossings are not in a common face.
     """
     var n = len(curve.crossings)
     var prev_he = curve.crossings[0].halfedge
@@ -1120,9 +1135,12 @@ def generate_full_single_geodesic_geometry(
             )
             he_angle = theta + PI - next_angle
         else:
-            raise Error(
-                "generate_full_single_geodesic_geometry: the path is"
-                " not connected"
+            raise GeometryError(
+                .state,
+                (
+                    "generate_full_single_geodesic_geometry: the path is"
+                    " not connected"
+                ),
             )
         angles.append(theta)
         prev_he = he
@@ -1141,9 +1159,12 @@ def generate_full_single_geodesic_geometry(
             base = src
             src = new_pos
         else:
-            raise Error(
-                "generate_full_single_geodesic_geometry: the path is"
-                " not connected"
+            raise GeometryError(
+                .state,
+                (
+                    "generate_full_single_geodesic_geometry: the path is"
+                    " not connected"
+                ),
             )
         edge_src.append(src)
         edge_dst.append(dst)

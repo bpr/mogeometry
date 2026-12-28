@@ -31,6 +31,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/vector_heat/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -712,28 +713,28 @@ def test_solver_errors() raises:
     var geom = _flat_grid(5, 0.25)
     var solver = VectorHeatMethodSolver(geom)
     ref mesh = geom.mesh()
-    with assert_raises(contains="1 sources and 2 values"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = solver.extend_scalar(geom, [mesh.vertex(0)], [1.0, 2.0])
-    with assert_raises(contains="1 sources and 0 vectors"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = solver.transport_tangent_vectors(
             geom, [mesh.vertex(0)], List[Vector2]()
         )
-    with assert_raises(contains="source vector 0 is"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.transport_tangent_vector(
             geom, mesh.vertex(0), Vector2(0.0, 0.0)
         )
-    with assert_raises(contains="source vector 1 is"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.transport_tangent_vectors(
             geom,
             [mesh.vertex(0), mesh.vertex(3)],
             [Vector2(1.0, 0.0), Vector2.undefined()],
         )
     var other = _flat_grid(4, 0.25)
-    with assert_raises(contains="built on 25 vertices"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = solver.compute_log_map(other, other.mesh().vertex(0))
-    with assert_raises(contains="built on 25 vertices"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = solver.extend_scalar(other, [other.mesh().vertex(0)], [1.0])
-    with assert_raises(contains="built on 25 vertices"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = solver.poisson_solve(other, VertexData[Float64](other.mesh(), 0.0))
 
 
@@ -752,9 +753,9 @@ def test_rejects_sources_off_the_mesh() raises:
     var solver = VectorHeatMethodSolver(geom)
     var v = geom.mesh().vertex(0)
     for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.extend_scalar(geom, [v, bad], [1.0, 2.0])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.transport_tangent_vectors(
                 geom, [v, bad], [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
             )
@@ -763,18 +764,20 @@ def test_rejects_sources_off_the_mesh() raises:
             LogMapStrategy.AFFINE_LOCAL,
             LogMapStrategy.AFFINE_ADAPTIVE,
         ]:
-            with assert_raises(contains="there is no element"):
+            with assert_raises(
+                check=lambda (e: GeometryError): e.kind == .index
+            ):
                 _ = solver.compute_log_map(geom, bad, strategy)
     for bad in [
         SurfacePoint(dead),
         SurfacePoint(Edge(1_000_000), 0.5),
         SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
     ]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.extend_scalar(geom, [bad], [1.0])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.transport_tangent_vectors(geom, [bad], [Vector2(1, 0)])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_log_map(geom, bad)
 
 

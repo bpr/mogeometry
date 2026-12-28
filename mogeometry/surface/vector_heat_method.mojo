@@ -62,6 +62,7 @@ from std.os import abort
 
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     EdgeData,
@@ -177,7 +178,7 @@ struct _Poisson(Movable):
 
     def __init__(
         out self, laplacian: CSRMatrix, var component: List[Int]
-    ) raises:
+    ) raises GeometryError:
         """Grounds and factors a Laplacian, given each vertex's component."""
         var n = len(component)
         var n_components = 0
@@ -216,7 +217,7 @@ struct _Poisson(Movable):
     # Methods
     # ===------------------------------------------------------------------=== #
 
-    def solve(self, rhs: RealArray) raises -> RealArray:
+    def solve(self, rhs: RealArray) raises GeometryError -> RealArray:
         """Returns the solution of `L x = rhs` (rhs projected onto `L`'s range:
         its mean removed per component) that is zero at the grounded
         vertices."""
@@ -237,7 +238,7 @@ struct _Poisson(Movable):
 
 def _vertex_components(
     mesh: ManifoldSurfaceMesh, index: VertexData[Int]
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     """Returns the connected component of each vertex (by dense index),
     numbered in order of each component's first vertex."""
     var n = mesh.n_vertices()
@@ -284,7 +285,7 @@ def _affine_heat_operator(
     var triplets_vals: List[Float64],
     dual_areas: List[Float64],
     short_time: Float64,
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Returns `M + t L` for an affine connection Laplacian `L` given by
     triplets (3 x 3 blocks per vertex) and the dual areas, each repeated
     three times on `M`'s diagonal."""
@@ -367,7 +368,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def __init__(
         out self, mut geom: Some[IntrinsicGeometry], t_coef: Float64 = 1.0
-    ) raises:
+    ) raises GeometryError:
         """Prepares the solver; the systems are built when first needed.
 
         Args:
@@ -377,7 +378,7 @@ struct VectorHeatMethodSolver(Movable):
                 squared (defaults to 1).
 
         Raises:
-            Error: If a face is not a triangle.
+            GeometryError: If a face is not a triangle.
         """
         comptime Q = Quantity
         ref mesh = geom.mesh()
@@ -412,7 +413,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         sources: List[Vertex],
         values: List[Float64],
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Extends values at vertices to the whole surface.
 
         Each vertex gets the value of the nearest source, smoothly blended
@@ -427,9 +428,9 @@ struct VectorHeatMethodSolver(Movable):
             The extended values (NaN everywhere if there are no sources).
 
         Raises:
-            Error: If the lists differ in length, the geometry has another
-                number of vertices, or a source is not a vertex of the mesh (out
-                of range or deleted).
+            GeometryError: If the lists differ in length, the geometry has
+                another number of vertices, or a source is not a vertex of the
+                mesh (out of range or deleted).
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -441,7 +442,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         sources: List[SurfacePoint],
         values: List[Float64],
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Extends values at points of the surface to the whole surface.
 
         The result is the heat-flowed values divided by the heat-flowed
@@ -457,14 +458,17 @@ struct VectorHeatMethodSolver(Movable):
             The extended values (NaN everywhere if there are no sources).
 
         Raises:
-            Error: If the lists differ in length, the geometry has another
-                number of vertices, or a source is at an element the mesh does
-                not have (out of range or deleted).
+            GeometryError: If the lists differ in length, the geometry has
+                another number of vertices, or a source is at an element the
+                mesh does not have (out of range or deleted).
         """
         if len(sources) != len(values):
-            raise Error(
-                t"VectorHeatMethodSolver.extend_scalar: {len(sources)} sources"
-                t" and {len(values)} values"
+            raise GeometryError(
+                .shape,
+                (
+                    t"VectorHeatMethodSolver.extend_scalar:"
+                    t" {len(sources)} sources and {len(values)} values"
+                ),
             )
         self._check(geom)
         if len(sources) == 0:
@@ -507,7 +511,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         source: Vertex,
         vector: Vector2,
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Parallel transports a tangent vector from a vertex along the
         shortest geodesics to every vertex.
 
@@ -521,9 +525,9 @@ struct VectorHeatMethodSolver(Movable):
             of the source vector's length.
 
         Raises:
-            Error: If the vector is zero or not finite, the geometry has another
-                number of vertices, or a source is not a vertex of the mesh (out
-                of range or deleted).
+            GeometryError: If the vector is zero or not finite, the geometry has
+                another number of vertices, or a source is not a vertex of the
+                mesh (out of range or deleted).
         """
         return self.transport_tangent_vectors(
             geom, [SurfacePoint(source)], [vector]
@@ -534,7 +538,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         sources: List[Vertex],
         vectors: List[Vector2],
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Extends tangent vectors at vertices to a smooth field, each
         transported from the nearest source.
 
@@ -548,9 +552,9 @@ struct VectorHeatMethodSolver(Movable):
             vectors if there are no sources).
 
         Raises:
-            Error: If the lists differ in length, a vector is zero or not
-                finite, the geometry has another number of vertices, or a source
-                is not a vertex of the mesh (out of range or deleted).
+            GeometryError: If the lists differ in length, a vector is zero or
+                not finite, the geometry has another number of vertices, or a
+                source is not a vertex of the mesh (out of range or deleted).
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -562,7 +566,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         sources: List[SurfacePoint],
         vectors: List[Vector2],
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Extends tangent vectors at points of the surface to a smooth
         field.
 
@@ -584,15 +588,18 @@ struct VectorHeatMethodSolver(Movable):
             vectors if there are no sources).
 
         Raises:
-            Error: If the lists differ in length, a vector is zero or not
-                finite, the geometry has another number of vertices, or a source
-                is at an element the mesh does not have (out of range or
+            GeometryError: If the lists differ in length, a vector is zero or
+                not finite, the geometry has another number of vertices, or a
+                source is at an element the mesh does not have (out of range or
                 deleted).
         """
         if len(sources) != len(vectors):
-            raise Error(
-                t"VectorHeatMethodSolver.transport_tangent_vectors:"
-                t" {len(sources)} sources and {len(vectors)} vectors"
+            raise GeometryError(
+                .shape,
+                (
+                    t"VectorHeatMethodSolver.transport_tangent_vectors:"
+                    t" {len(sources)} sources and {len(vectors)} vectors"
+                ),
             )
         self._check(geom)
         if len(sources) == 0:
@@ -606,9 +613,12 @@ struct VectorHeatMethodSolver(Movable):
         for k in range(len(vectors)):
             var n2 = vectors[k].norm2()
             if not (n2 > 0) or not isfinite(n2):
-                raise Error(
-                    t"VectorHeatMethodSolver.transport_tangent_vectors: source"
-                    t" vector {k} is {vectors[k]}"
+                raise GeometryError(
+                    .value,
+                    (
+                        t"VectorHeatMethodSolver.transport_tangent_vectors:"
+                        t" source vector {k} is {vectors[k]}"
+                    ),
                 )
         var single = len(sources) == 1
         self._ensure_vector_heat(geom)
@@ -658,7 +668,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         source: Vertex,
         strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the logarithmic map about a vertex.
 
         At each vertex it is the vector in the source's tangent space whose
@@ -675,9 +685,9 @@ struct VectorHeatMethodSolver(Movable):
             (zero at the source).
 
         Raises:
-            Error: If the geometry has another number of vertices, a system does
-                not factor, or the source is not a vertex of the mesh (out of
-                range or deleted).
+            GeometryError: If the geometry has another number of vertices, a
+                system does not factor, or the source is not a vertex of the
+                mesh (out of range or deleted).
         """
         self._check(geom)
         _check_element(
@@ -694,7 +704,7 @@ struct VectorHeatMethodSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         source: SurfacePoint,
         strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the logarithmic map about a point of the surface.
 
         It is the log maps about its edge's or face's vertices, rotated
@@ -712,9 +722,9 @@ struct VectorHeatMethodSolver(Movable):
             source's vertex, edge (its halfedge's direction), or face.
 
         Raises:
-            Error: If the geometry has another number of vertices, a system does
-                not factor, or the source is at an element the mesh does not
-                have (out of range or deleted).
+            GeometryError: If the geometry has another number of vertices, a
+                system does not factor, or the source is at an element the mesh
+                does not have (out of range or deleted).
         """
         comptime Q = Quantity
         if source.type == SurfacePointType.VERTEX:
@@ -763,7 +773,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def scalar_diffuse(
         mut self, mut geom: Some[IntrinsicGeometry], rhs: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Takes one step of scalar heat flow: `(M + t L)^-1 rhs`.
 
         Args:
@@ -774,7 +784,7 @@ struct VectorHeatMethodSolver(Movable):
             The solution at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            GeometryError: If the geometry has another number of vertices.
         """
         self._check(geom)
         self._ensure_scalar_heat(geom)
@@ -786,7 +796,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def vector_diffuse(
         mut self, mut geom: Some[IntrinsicGeometry], rhs: VertexData[Vector2]
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Takes one step of vector heat flow: `(M + t L_conn)^-1 rhs`,
         tangent vectors as complex numbers.
 
@@ -798,7 +808,7 @@ struct VectorHeatMethodSolver(Movable):
             The solution at each vertex, in its tangent basis.
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            GeometryError: If the geometry has another number of vertices.
         """
         self._check(geom)
         self._ensure_vector_heat(geom)
@@ -819,7 +829,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def poisson_solve(
         mut self, mut geom: Some[IntrinsicGeometry], rhs: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Solves `L x = rhs`.
 
         `L` is singular (constants on each connected component), so `rhs`
@@ -835,7 +845,7 @@ struct VectorHeatMethodSolver(Movable):
             The solution at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices.
+            GeometryError: If the geometry has another number of vertices.
         """
         self._check(geom)
         self._ensure_poisson(geom)
@@ -849,16 +859,21 @@ struct VectorHeatMethodSolver(Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _check(self, mut geom: Some[IntrinsicGeometry]) raises GeometryError:
         """Raises if the geometry has another number of vertices."""
         var n = geom.mesh().n_vertices()
         if n != self._n_vertices:
-            raise Error(
-                t"VectorHeatMethodSolver: built on {self._n_vertices} vertices,"
-                t" given a geometry with {n}"
+            raise GeometryError(
+                .mismatch,
+                (
+                    t"VectorHeatMethodSolver: built on"
+                    t" {self._n_vertices} vertices, given a geometry with {n}"
+                ),
             )
 
-    def _ensure_scalar_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _ensure_scalar_heat(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Builds and factors the scalar heat operator, unless it is."""
         if self._scalar_heat:
             return
@@ -869,7 +884,9 @@ struct VectorHeatMethodSolver(Movable):
         self._scalar_heat = SparseCholesky(op)
         geom.unrequire[Quantity.COTAN_LAPLACIAN]()
 
-    def _ensure_vector_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _ensure_vector_heat(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Builds and factors the vector heat operator, unless it is."""
         if self._vector_heat:
             return
@@ -894,7 +911,9 @@ struct VectorHeatMethodSolver(Movable):
         geom.unrequire[Q.EDGE_COTAN_WEIGHTS]()
         self._vector_heat = CholeskyOrLU(op, try_cholesky=is_delaunay)
 
-    def _ensure_affine_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _ensure_affine_heat(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Builds and factors the affine heat operator, unless it is."""
         if self._affine_heat:
             return
@@ -939,7 +958,9 @@ struct VectorHeatMethodSolver(Movable):
         # not symmetric (the translations), so LU
         self._affine_heat = SparseLU(op)
 
-    def _ensure_poisson(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _ensure_poisson(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Builds and factors the grounded Laplacian, unless it is."""
         if self._poisson:
             return
@@ -953,7 +974,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def _log_map_vector_heat(
         mut self, mut geom: Some[IntrinsicGeometry], source: Vertex
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the log map about a vertex by `VECTOR_HEAT`."""
         comptime Q = Quantity
         self._ensure_vector_heat(geom)
@@ -1037,7 +1058,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def _log_map_affine_local(
         mut self, mut geom: Some[IntrinsicGeometry], source: Vertex
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the log map about a vertex by `AFFINE_LOCAL`."""
         self._ensure_vector_heat(geom)
         self._ensure_affine_heat(geom)
@@ -1072,7 +1093,7 @@ struct VectorHeatMethodSolver(Movable):
 
     def _log_map_affine_adaptive(
         mut self, mut geom: Some[IntrinsicGeometry], source: Vertex
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the log map about a vertex by `AFFINE_ADAPTIVE`."""
         comptime Q = Quantity
         var parallel = self.transport_tangent_vector(
@@ -1137,7 +1158,7 @@ struct VectorHeatMethodSolver(Movable):
 
 def _gather(
     mut geom: Some[IntrinsicGeometry], data: VertexData[Float64]
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Returns `data` as a vector by dense vertex index."""
     geom.require[Quantity.VERTEX_INDICES]()
     ref mesh = geom.mesh()
@@ -1152,7 +1173,7 @@ def _gather(
 
 def _scatter(
     mut geom: Some[IntrinsicGeometry], x: RealArray
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns a vector by dense vertex index as vertex data."""
     geom.require[Quantity.VERTEX_INDICES]()
     ref mesh = geom.mesh()

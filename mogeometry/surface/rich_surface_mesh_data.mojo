@@ -64,6 +64,7 @@ var heat2 = back.data.get_vertex_property[.float64](back.mesh, "heat")
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.embedded_geometry_interface import EmbeddedGeometry
@@ -138,7 +139,9 @@ struct RichSurfaceMeshData(Copyable, Movable):
         self._tag = mesh.mesh_tag()
 
     @staticmethod
-    def read(mesh: Some[ElementMesh], path: String) raises -> Self:
+    def read(
+        mesh: Some[ElementMesh], path: String
+    ) raises GeometryError -> Self:
         """Reads a PLY file whose properties are on `mesh`'s elements (to
         read the mesh too, use `read_manifold_mesh_and_data`).
 
@@ -150,7 +153,8 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The data.
 
         Raises:
-            Error: If the file cannot be read or is not a valid PLY file.
+            GeometryError: If the file cannot be read or is not a valid PLY
+                file.
         """
         return Self(mesh, PlyData.read(path))
 
@@ -160,9 +164,9 @@ struct RichSurfaceMeshData(Copyable, Movable):
 
     def get_element_property[
         ElementType: MeshElement, dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        ElementType, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[ElementType, Scalar[dtype]]:
         """Returns a property of the elements of a kind as a container.
 
         Parameters:
@@ -178,7 +182,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values (0 at deleted elements' indices).
 
         Raises:
-            Error: If `mesh` is not the data's mesh, the element or
+            GeometryError: If `mesh` is not the data's mesh, the element or
                 property is missing or of a type `dtype` does not hold, or
                 it has not one value per element.
         """
@@ -188,9 +192,12 @@ struct RichSurfaceMeshData(Copyable, Movable):
         var raw = self.ply.element(element).get_property[dtype](name)
         var n = _count(mesh, kind)
         if len(raw) != n:
-            raise Error(
-                t"RichSurfaceMeshData: property {name} has {len(raw)} values"
-                t" for {n} elements of {element}"
+            raise GeometryError(
+                .format,
+                (
+                    t"RichSurfaceMeshData: property {name} has"
+                    t" {len(raw)} values for {n} elements of {element}"
+                ),
             )
         var out = MeshData[ElementType, Scalar[dtype]](mesh, Scalar[dtype](0))
         var k = 0
@@ -202,9 +209,9 @@ struct RichSurfaceMeshData(Copyable, Movable):
 
     def get_vertex_property[
         dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        Vertex, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[Vertex, Scalar[dtype]]:
         """Returns a property of the vertices (`get_element_property`).
 
         Parameters:
@@ -218,15 +225,15 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values.
 
         Raises:
-            Error: As `get_element_property`.
+            GeometryError: As `get_element_property`.
         """
         return self.get_element_property[Vertex, dtype](mesh, name)
 
     def get_halfedge_property[
         dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        Halfedge, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[Halfedge, Scalar[dtype]]:
         """Returns a property of the halfedges (`get_element_property`).
 
         Parameters:
@@ -240,15 +247,15 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values.
 
         Raises:
-            Error: As `get_element_property`.
+            GeometryError: As `get_element_property`.
         """
         return self.get_element_property[Halfedge, dtype](mesh, name)
 
     def get_corner_property[
         dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        Corner, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[Corner, Scalar[dtype]]:
         """Returns a property of the corners (`get_element_property`).
 
         Parameters:
@@ -262,15 +269,15 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values.
 
         Raises:
-            Error: As `get_element_property`.
+            GeometryError: As `get_element_property`.
         """
         return self.get_element_property[Corner, dtype](mesh, name)
 
     def get_edge_property[
         dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        Edge, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[Edge, Scalar[dtype]]:
         """Returns a property of the edges (`get_element_property`).
 
         Parameters:
@@ -284,15 +291,15 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values.
 
         Raises:
-            Error: As `get_element_property`.
+            GeometryError: As `get_element_property`.
         """
         return self.get_element_property[Edge, dtype](mesh, name)
 
     def get_face_property[
         dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        Face, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[Face, Scalar[dtype]]:
         """Returns a property of the faces (`get_element_property`).
 
         Parameters:
@@ -306,15 +313,15 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values.
 
         Raises:
-            Error: As `get_element_property`.
+            GeometryError: As `get_element_property`.
         """
         return self.get_element_property[Face, dtype](mesh, name)
 
     def get_boundary_loop_property[
         dtype: DType
-    ](self, mesh: Some[ElementMesh], name: String) raises -> MeshData[
-        BoundaryLoop, Scalar[dtype]
-    ]:
+    ](
+        self, mesh: Some[ElementMesh], name: String
+    ) raises GeometryError -> MeshData[BoundaryLoop, Scalar[dtype]]:
         """Returns a property of the boundary loops
         (`get_element_property`).
 
@@ -329,13 +336,13 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The values.
 
         Raises:
-            Error: As `get_element_property`.
+            GeometryError: As `get_element_property`.
         """
         return self.get_element_property[BoundaryLoop, dtype](mesh, name)
 
     def get_geometry(
         self, var mesh: ManifoldSurfaceMesh
-    ) raises -> VertexPositionGeometry:
+    ) raises GeometryError -> VertexPositionGeometry:
         """Returns a geometry with the vertex positions the `vertex`
         element's `x`, `y`, and `z` properties hold.
 
@@ -346,7 +353,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The geometry.
 
         Raises:
-            Error: If `mesh` is not the data's mesh, or a coordinate is
+            GeometryError: If `mesh` is not the data's mesh, or a coordinate is
                 missing or not `float` or `double`.
         """
         var x = self.get_vertex_property[.float64](mesh, "x")
@@ -359,7 +366,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
 
     def get_intrinsic_geometry(
         self, var mesh: ManifoldSurfaceMesh
-    ) raises -> EdgeLengthGeometry:
+    ) raises GeometryError -> EdgeLengthGeometry:
         """Returns a geometry with the edge lengths the `edge` element's
         `intrinsic_edge_lengths` property holds.
 
@@ -370,7 +377,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             The geometry.
 
         Raises:
-            Error: If `mesh` is not the data's mesh, or the property is
+            GeometryError: If `mesh` is not the data's mesh, or the property is
                 missing or not `float` or `double`.
         """
         var lengths = self.get_edge_property[.float64](
@@ -380,7 +387,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
 
     def get_vertex_colors(
         self, mesh: Some[ElementMesh]
-    ) raises -> MeshData[Vertex, Vector3]:
+    ) raises GeometryError -> MeshData[Vertex, Vector3]:
         """Returns the vertex colors the `vertex` element's `red`,
         `green`, and `blue` properties hold, in [0, 1]: `uchar`s divided
         by 255, or else `float`s or `double`s as they are.
@@ -392,7 +399,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             Each vertex's (red, green, blue).
 
         Raises:
-            Error: If `mesh` is not the data's mesh, or the colors are
+            GeometryError: If `mesh` is not the data's mesh, or the colors are
                 missing or of another type.
         """
         self._check(mesh)
@@ -413,9 +420,12 @@ struct RichSurfaceMeshData(Copyable, Movable):
                     colors[i][c] = channel[i]
             return colors^
         except:
-            raise Error(
-                "RichSurfaceMeshData: could not find vertex colors in PLY"
-                " file, as uchar or float"
+            raise GeometryError(
+                .format,
+                (
+                    "RichSurfaceMeshData: could not find vertex colors in PLY"
+                    " file, as uchar or float"
+                ),
             )
 
     # ===------------------------------------------------------------------=== #
@@ -429,7 +439,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[ElementType, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a container as a property of the elements of its kind
         (adding the element if there is none), replacing any property of
         the same name.
@@ -445,7 +455,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values, on `mesh`.
 
         Raises:
-            Error: If `mesh` is not the data's mesh, the element holds a
+            GeometryError: If `mesh` is not the data's mesh, the element holds a
                 different count, or a 64-bit value does not fit in 32
                 bits.
         """
@@ -468,7 +478,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[Vertex, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a property of the vertices (`add_element_property`).
 
         Parameters:
@@ -480,7 +490,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values.
 
         Raises:
-            Error: As `add_element_property`.
+            GeometryError: As `add_element_property`.
         """
         self.add_element_property(mesh, name, data)
 
@@ -491,7 +501,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[Halfedge, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a property of the halfedges (`add_element_property`).
 
         Parameters:
@@ -503,7 +513,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values.
 
         Raises:
-            Error: As `add_element_property`.
+            GeometryError: As `add_element_property`.
         """
         self.add_element_property(mesh, name, data)
 
@@ -514,7 +524,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[Corner, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a property of the corners (`add_element_property`).
 
         Parameters:
@@ -526,7 +536,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values.
 
         Raises:
-            Error: As `add_element_property`.
+            GeometryError: As `add_element_property`.
         """
         self.add_element_property(mesh, name, data)
 
@@ -537,7 +547,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[Edge, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a property of the edges (`add_element_property`).
 
         Parameters:
@@ -549,7 +559,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values.
 
         Raises:
-            Error: As `add_element_property`.
+            GeometryError: As `add_element_property`.
         """
         self.add_element_property(mesh, name, data)
 
@@ -560,7 +570,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[Face, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a property of the faces (`add_element_property`).
 
         Parameters:
@@ -572,7 +582,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values.
 
         Raises:
-            Error: As `add_element_property`.
+            GeometryError: As `add_element_property`.
         """
         self.add_element_property(mesh, name, data)
 
@@ -583,7 +593,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         mesh: Some[ElementMesh],
         name: String,
         data: MeshData[BoundaryLoop, Scalar[dtype]],
-    ) raises:
+    ) raises GeometryError:
         """Adds a property of the boundary loops (`add_element_property`).
 
         Parameters:
@@ -595,11 +605,13 @@ struct RichSurfaceMeshData(Copyable, Movable):
             data: The values.
 
         Raises:
-            Error: As `add_element_property`.
+            GeometryError: As `add_element_property`.
         """
         self.add_element_property(mesh, name, data)
 
-    def add_mesh_connectivity(mut self, mesh: ManifoldSurfaceMesh) raises:
+    def add_mesh_connectivity(
+        mut self, mesh: ManifoldSurfaceMesh
+    ) raises GeometryError:
         """Adds the mesh's faces (the `face` element's `vertex_indices`,
         by dense vertex index) and its raw arrays, from which the readers
         rebuild it element for element.
@@ -608,8 +620,8 @@ struct RichSurfaceMeshData(Copyable, Movable):
             mesh: The mesh the data is for.
 
         Raises:
-            Error: If `mesh` is not the data's mesh, the connectivity was
-                added already, or the `face` element holds a different
+            GeometryError: If `mesh` is not the data's mesh, the connectivity
+                was added already, or the `face` element holds a different
                 count.
         """
         self._check(mesh)
@@ -649,7 +661,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         he.add_property("gc_internal_heVertexArr", _stored(he_vertex))
         self._add_vertex_face_loop_arrays(v_halfedge, f_halfedge, bl_halfedge)
 
-    def add_mesh_connectivity(mut self, mesh: SurfaceMesh) raises:
+    def add_mesh_connectivity(mut self, mesh: SurfaceMesh) raises GeometryError:
         """Adds a general mesh's faces and raw arrays (with its sibling,
         edge, and orientation arrays).
 
@@ -657,7 +669,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             mesh: The mesh the data is for.
 
         Raises:
-            Error: As for a `ManifoldSurfaceMesh`.
+            GeometryError: As for a `ManifoldSurfaceMesh`.
         """
         self._check(mesh)
         self._add_face_indices(mesh.get_face_vertex_list())
@@ -694,7 +706,9 @@ struct RichSurfaceMeshData(Copyable, Movable):
             ints(mesh._v_halfedge), ints(mesh._f_halfedge), List[Int]()
         )
 
-    def add_geometry(mut self, mut geometry: Some[EmbeddedGeometry]) raises:
+    def add_geometry(
+        mut self, mut geometry: Some[EmbeddedGeometry]
+    ) raises GeometryError:
         """Adds the vertex positions, as the `vertex` element's `double`
         properties `x`, `y`, and `z`.
 
@@ -702,7 +716,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             geometry: A geometry on the data's mesh.
 
         Raises:
-            Error: If the geometry's mesh is not the data's mesh, or the
+            GeometryError: If the geometry's mesh is not the data's mesh, or the
                 `vertex` element holds a different count.
         """
         geometry.require[Quantity.VERTEX_POSITIONS]()
@@ -718,7 +732,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
 
     def add_intrinsic_geometry(
         mut self, mut geometry: Some[IntrinsicGeometry]
-    ) raises:
+    ) raises GeometryError:
         """Adds the edge lengths, as the `edge` element's `double` property
         `intrinsic_edge_lengths`.
 
@@ -726,7 +740,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
             geometry: A geometry on the data's mesh.
 
         Raises:
-            Error: If the geometry's mesh is not the data's mesh, or the
+            GeometryError: If the geometry's mesh is not the data's mesh, or the
                 `edge` element holds a different count.
         """
         geometry.require[Quantity.EDGE_LENGTHS]()
@@ -739,25 +753,25 @@ struct RichSurfaceMeshData(Copyable, Movable):
     # Writing
     # ===------------------------------------------------------------------=== #
 
-    def to_bytes(self) raises -> List[Byte]:
+    def to_bytes(self) raises GeometryError -> List[Byte]:
         """Returns the contents of the PLY file, in `output_format`.
 
         Returns:
             The file's bytes.
 
         Raises:
-            Error: As `PlyData.to_bytes`.
+            GeometryError: As `PlyData.to_bytes`.
         """
         return self.ply.to_bytes(self.output_format)
 
-    def write(self, path: String) raises:
+    def write(self, path: String) raises GeometryError:
         """Writes the PLY file, in `output_format`.
 
         Args:
             path: The file's path.
 
         Raises:
-            Error: As `PlyData.write`.
+            GeometryError: As `PlyData.write`.
         """
         self.ply.write(path, self.output_format)
 
@@ -765,16 +779,21 @@ struct RichSurfaceMeshData(Copyable, Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, mesh: Some[ElementMesh]) raises:
+    def _check(self, mesh: Some[ElementMesh]) raises GeometryError:
         """Raises unless `mesh` is the mesh the data is for, in the same
         generation."""
         if mesh.mesh_tag() != self._tag:
-            raise Error(
-                "RichSurfaceMeshData: not the mesh the data was made for (or"
-                " it was compressed since)"
+            raise GeometryError(
+                .mismatch,
+                (
+                    "RichSurfaceMeshData: not the mesh the data was made for"
+                    " (or it was compressed since)"
+                ),
             )
 
-    def _add_face_indices(mut self, faces: List[List[Int]]) raises:
+    def _add_face_indices(
+        mut self, faces: List[List[Int]]
+    ) raises GeometryError:
         """Adds `vertex_indices` to the `face` element, as `uint` (as
         geometry-central's `size_t` indices go through happly)."""
         if not self.ply.has_element("face"):
@@ -789,11 +808,12 @@ struct RichSurfaceMeshData(Copyable, Movable):
 
     def _add_internal_elements(
         mut self, n_v: Int, n_he: Int, n_e: Int, n_f: Int, n_bl: Int
-    ) raises:
+    ) raises GeometryError:
         """Adds the `gc_internal_*` elements, in geometry-central's order."""
         if self.ply.has_element("gc_internal_halfedge"):
-            raise Error(
-                "RichSurfaceMeshData: the mesh connectivity was added already"
+            raise GeometryError(
+                .state,
+                "RichSurfaceMeshData: the mesh connectivity was added already",
             )
         self.ply.add_element("gc_internal_vertex", n_v)
         self.ply.add_element("gc_internal_halfedge", n_he)
@@ -806,7 +826,7 @@ struct RichSurfaceMeshData(Copyable, Movable):
         v_halfedge: List[Int],
         f_halfedge: List[Int],
         bl_halfedge: List[Int],
-    ) raises:
+    ) raises GeometryError:
         """Adds the vertices', faces', and boundary loops' halfedges."""
         self.ply.element("gc_internal_vertex").add_property(
             "gc_internal_vHalfedgeArr", _stored(v_halfedge)
@@ -861,7 +881,9 @@ struct SurfaceMeshAndData(Movable):
         self.data = data^
 
 
-def read_manifold_mesh_and_data(path: String) raises -> ManifoldMeshAndData:
+def read_manifold_mesh_and_data(
+    path: String,
+) raises GeometryError -> ManifoldMeshAndData:
     """Reads a mesh stored with `add_mesh_connectivity` from a
     `ManifoldSurfaceMesh`, and the file's data on it.
 
@@ -872,7 +894,7 @@ def read_manifold_mesh_and_data(path: String) raises -> ManifoldMeshAndData:
         The mesh, element for element as it was written, and the data.
 
     Raises:
-        Error: If the file cannot be read, holds no connectivity, was
+        GeometryError: If the file cannot be read, holds no connectivity, was
             written from a general mesh, or its arrays are not a valid
             mesh.
     """
@@ -883,7 +905,7 @@ def read_manifold_mesh_and_data(path: String) raises -> ManifoldMeshAndData:
 
 def read_manifold_mesh_and_data(
     var data: List[Byte], suffix: String = ""
-) raises -> ManifoldMeshAndData:
+) raises GeometryError -> ManifoldMeshAndData:
     """Reads a mesh and its data from a PLY file's bytes
     (`read_manifold_mesh_and_data(path)`).
 
@@ -895,16 +917,19 @@ def read_manifold_mesh_and_data(
         The mesh and the data.
 
     Raises:
-        Error: As `read_manifold_mesh_and_data(path)`.
+        GeometryError: As `read_manifold_mesh_and_data(path)`.
     """
     var ply = PlyData(data^, suffix)
     _require_connectivity(ply)
     if ply.element("gc_internal_halfedge").has_property(
         "gc_internal_heSiblingArr"
     ):
-        raise Error(
-            t"RichSurfaceMeshData: tried to read a ManifoldSurfaceMesh, but the"
-            t" file was written from a general SurfaceMesh{suffix}"
+        raise GeometryError(
+            .format,
+            (
+                t"RichSurfaceMeshData: tried to read a ManifoldSurfaceMesh, but"
+                t" the file was written from a general SurfaceMesh{suffix}"
+            ),
         )
     var bl = _array(ply, "gc_internal_bl", "gc_internal_blHalfedgeArr")
     var f_halfedge = _array(ply, "gc_internal_face", "gc_internal_fHalfedgeArr")
@@ -929,7 +954,7 @@ def read_manifold_mesh_and_data(
     return ManifoldMeshAndData(mesh^, rich^)
 
 
-def read_mesh_and_data(path: String) raises -> SurfaceMeshAndData:
+def read_mesh_and_data(path: String) raises GeometryError -> SurfaceMeshAndData:
     """Reads a general mesh stored with `add_mesh_connectivity` from a
     `SurfaceMesh`, and the file's data on it.
 
@@ -940,7 +965,7 @@ def read_mesh_and_data(path: String) raises -> SurfaceMeshAndData:
         The mesh, element for element as it was written, and the data.
 
     Raises:
-        Error: If the file cannot be read, holds no connectivity, was
+        GeometryError: If the file cannot be read, holds no connectivity, was
             written from a `ManifoldSurfaceMesh` (read it with
             `read_manifold_mesh_and_data`), or its arrays are not a valid
             mesh without deleted elements.
@@ -950,7 +975,7 @@ def read_mesh_and_data(path: String) raises -> SurfaceMeshAndData:
 
 def read_mesh_and_data(
     var data: List[Byte], suffix: String = ""
-) raises -> SurfaceMeshAndData:
+) raises GeometryError -> SurfaceMeshAndData:
     """Reads a general mesh and its data from a PLY file's bytes
     (`read_mesh_and_data(path)`).
 
@@ -962,22 +987,29 @@ def read_mesh_and_data(
         The mesh and the data.
 
     Raises:
-        Error: As `read_mesh_and_data(path)`.
+        GeometryError: As `read_mesh_and_data(path)`.
     """
     var ply = PlyData(data^, suffix)
     _require_connectivity(ply)
     if not ply.element("gc_internal_halfedge").has_property(
         "gc_internal_heSiblingArr"
     ):
-        raise Error(
-            t"RichSurfaceMeshData: the file was written from a"
-            t" ManifoldSurfaceMesh; read it with"
-            t" read_manifold_mesh_and_data{suffix}"
+        raise GeometryError(
+            .format,
+            (
+                t"RichSurfaceMeshData: the file was written from a"
+                t" ManifoldSurfaceMesh; read it with"
+                t" read_manifold_mesh_and_data{suffix}"
+            ),
         )
     var bl = _array(ply, "gc_internal_bl", "gc_internal_blHalfedgeArr")
     if len(bl) != 0:
-        raise Error(
-            t"RichSurfaceMeshData: a general mesh has no boundary loops{suffix}"
+        raise GeometryError(
+            .format,
+            (
+                t"RichSurfaceMeshData: a general mesh has no boundary"
+                t" loops{suffix}"
+            ),
         )
     var orient_raw = ply.element("gc_internal_halfedge").get_property[
         DType.int8
@@ -1049,7 +1081,9 @@ def _stored(values: List[Int]) -> List[UInt32]:
     return out^
 
 
-def _array(ply: PlyData, element: String, name: String) raises -> List[Int]:
+def _array(
+    ply: PlyData, element: String, name: String
+) raises GeometryError -> List[Int]:
     """Returns a stored index array, with 2^32 - 1 as `INVALID_IND`."""
     var raw = ply.element(element).get_property[.uint32](name)
     var out = List[Int](capacity=len(raw))
@@ -1058,11 +1092,14 @@ def _array(ply: PlyData, element: String, name: String) raises -> List[Int]:
     return out^
 
 
-def _require_connectivity(ply: PlyData) raises:
+def _require_connectivity(ply: PlyData) raises GeometryError:
     """Raises unless the file holds a mesh's raw arrays."""
     if not ply.has_element("gc_internal_halfedge"):
-        raise Error(
-            "RichSurfaceMeshData: cannot load mesh from file, file was saved"
-            " without connectivity (call add_mesh_connectivity() before"
-            " saving)"
+        raise GeometryError(
+            .format,
+            (
+                "RichSurfaceMeshData: cannot load mesh from file, file was"
+                " saved without connectivity (call add_mesh_connectivity()"
+                " before saving)"
+            ),
         )

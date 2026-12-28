@@ -35,6 +35,7 @@ from mogeometry import (
     read_manifold_surface_mesh,
     shortest_edge_path,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/flip_geodesics/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -874,7 +875,7 @@ def test_edge_set_network() raises:
 
 def test_errors() raises:
     var geom = _overlap_mesh()
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         _ = FlipEdgeNetwork(geom, [List[Halfedge]()])
     # a closed piecewise path whose pieces cancel out: no network
     # (geometry-central builds an empty path and crashes)
@@ -891,7 +892,7 @@ def test_errors() raises:
         bob, Vertex(0), Vertex(9)
     )
     var net = p.take()
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         net.rewind()  # rewinding was not enabled
 
 
@@ -901,16 +902,16 @@ def test_rejects_halfedges_off_the_mesh() raises:
     var geom = _flat_grid(7)
     var he = geom.mesh().halfedge(Vertex(24))
     for bad in [Halfedge(-1), Halfedge(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = FlipEdgeNetwork(geom, [[bad]])
         var net = FlipEdgeNetwork(geom, [[he]])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             net.add_path([bad])
         net.set_support_rewinding(True)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             net.reinitialize_path([[bad]])
     var other = _flat_grid(5)
-    with assert_raises(contains="expected a container"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = FlipEdgeNetwork(geom, [[he]], VertexData[Bool](other.mesh(), False))
 
 

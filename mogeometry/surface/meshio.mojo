@@ -56,6 +56,7 @@ write_surface_mesh(geom, "spot.obj")
 
 from std.collections import Dict
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.element_order import ElementOrder
 from mogeometry.surface.halfedge_element_types import (
     CornerData,
@@ -166,7 +167,7 @@ def read_manifold_surface_mesh(
     type: MeshFileType = MeshFileType.DETECT,
     order: ElementOrder = ElementOrder.INPUT,
     repair: Bool = False,
-) raises -> VertexPositionGeometry:
+) raises GeometryError -> VertexPositionGeometry:
     """Reads the manifold mesh in a file, with its vertex positions.
 
     Args:
@@ -182,9 +183,9 @@ def read_manifold_surface_mesh(
         The mesh with its positions.
 
     Raises:
-        Error: If the type cannot be detected, the file cannot be read or
-            parsed, or its faces do not make a manifold, oriented mesh
-            (with `repair`, if a face has fewer than three vertices).
+        GeometryError: If the type cannot be detected, the file cannot be read
+            or parsed, or its faces do not make a manifold, oriented mesh (with
+            `repair`, if a face has fewer than three vertices).
     """
     var soup = SimplePolygonMesh()
     var t = soup.read_mesh_from_file(filename, type)
@@ -201,7 +202,7 @@ def read_manifold_surface_mesh(
     type: MeshFileType,
     order: ElementOrder = ElementOrder.INPUT,
     repair: Bool = False,
-) raises -> VertexPositionGeometry:
+) raises GeometryError -> VertexPositionGeometry:
     """Reads the manifold mesh in a file's contents, with its vertex
     positions.
 
@@ -218,7 +219,7 @@ def read_manifold_surface_mesh(
         The mesh with its positions.
 
     Raises:
-        Error: If `type` is `DETECT`, the data cannot be parsed, or its
+        GeometryError: If `type` is `DETECT`, the data cannot be parsed, or its
             faces do not make a manifold, oriented mesh (with `repair`, if a
             face has fewer than three vertices).
     """
@@ -236,7 +237,7 @@ def read_parameterized_manifold_surface_mesh(
     type: MeshFileType = MeshFileType.DETECT,
     order: ElementOrder = ElementOrder.INPUT,
     repair: Bool = False,
-) raises -> ParameterizedMesh:
+) raises GeometryError -> ParameterizedMesh:
     """Reads the manifold mesh in a file, with its vertex positions and the
     texture coordinates at its corners (zero if the file has none).
 
@@ -253,9 +254,9 @@ def read_parameterized_manifold_surface_mesh(
         The mesh with its positions, and its texture coordinates.
 
     Raises:
-        Error: If the type cannot be detected, the file cannot be read or
-            parsed, or its faces do not make a manifold, oriented mesh
-            (with `repair`, if a face has fewer than three vertices).
+        GeometryError: If the type cannot be detected, the file cannot be read
+            or parsed, or its faces do not make a manifold, oriented mesh (with
+            `repair`, if a face has fewer than three vertices).
     """
     var soup = SimplePolygonMesh()
     var t = soup.read_mesh_from_file(filename, type)
@@ -271,7 +272,7 @@ def read_surface_mesh(
     filename: String,
     type: MeshFileType = MeshFileType.DETECT,
     order: ElementOrder = ElementOrder.INPUT,
-) raises -> SurfaceMeshWithPositions:
+) raises GeometryError -> SurfaceMeshWithPositions:
     """Reads the mesh in a file as a general `SurfaceMesh` (any gluing, any
     orientation), with its vertex positions and the texture coordinates at
     its corners (zero if the file has none).
@@ -286,8 +287,8 @@ def read_surface_mesh(
         The mesh with its positions and texture coordinates.
 
     Raises:
-        Error: If the type cannot be detected, the file cannot be read or
-            parsed, or a face has fewer than three vertices.
+        GeometryError: If the type cannot be detected, the file cannot be read
+            or parsed, or a face has fewer than three vertices.
     """
     var soup = SimplePolygonMesh()
     var t = soup.read_mesh_from_file(filename, type)
@@ -301,7 +302,7 @@ def read_surface_mesh(
     var data: List[Byte],
     type: MeshFileType,
     order: ElementOrder = ElementOrder.INPUT,
-) raises -> SurfaceMeshWithPositions:
+) raises GeometryError -> SurfaceMeshWithPositions:
     """Reads the mesh in a file's contents as a general `SurfaceMesh`, with
     its vertex positions and the texture coordinates at its corners.
 
@@ -315,8 +316,8 @@ def read_surface_mesh(
         The mesh with its positions and texture coordinates.
 
     Raises:
-        Error: If `type` is `DETECT`, the data cannot be parsed, or a face
-            has fewer than three vertices.
+        GeometryError: If `type` is `DETECT`, the data cannot be parsed, or a
+            face has fewer than three vertices.
     """
     var soup = SimplePolygonMesh.from_bytes(data^, type)
     _process_loaded_mesh(soup, type, order)
@@ -330,7 +331,7 @@ def write_surface_mesh(
     filename: String,
     type: MeshFileType = MeshFileType.DETECT,
     repeated_edges: RepeatedEdges = RepeatedEdges.KEEP,
-) raises:
+) raises GeometryError:
     """Writes a mesh and its vertex positions to a file (OBJ only, as in
     geometry-central).
 
@@ -346,7 +347,7 @@ def write_surface_mesh(
         repeated_edges: What to do with edges between the same vertices.
 
     Raises:
-        Error: If the type is not OBJ, or the file cannot be written.
+        GeometryError: If the type is not OBJ, or the file cannot be written.
     """
     var soup = _written_soup(geometry, List[List[Vector2]](), repeated_edges)
     soup.write_mesh(filename, type)
@@ -358,7 +359,7 @@ def write_surface_mesh(
     filename: String,
     type: MeshFileType = MeshFileType.DETECT,
     repeated_edges: RepeatedEdges = RepeatedEdges.KEEP,
-) raises:
+) raises GeometryError:
     """Writes a mesh, its vertex positions, and the texture coordinates at
     its corners to a file (OBJ only, as in geometry-central).
 
@@ -374,7 +375,7 @@ def write_surface_mesh(
         repeated_edges: What to do with edges between the same vertices.
 
     Raises:
-        Error: If the type is not OBJ, or the file cannot be written.
+        GeometryError: If the type is not OBJ, or the file cannot be written.
     """
     ref mesh = geometry.mesh()
     var uv = List[List[Vector2]](capacity=mesh.n_faces())
@@ -529,7 +530,7 @@ def _process_loaded_mesh(
     type: MeshFileType,
     order: ElementOrder,
     repair: Bool = False,
-) raises:
+) raises GeometryError:
     """Drops the unused vertices, for STL merges identical ones, for
     `repair` drops the faces listing a vertex twice and the repeated faces
     (and the vertices left unused), and renumbers the elements in
@@ -544,7 +545,9 @@ def _process_loaded_mesh(
     _ = soup.reorder(order)
 
 
-def _repaired(mut soup: SimplePolygonMesh) raises -> SurfaceMeshWithPositions:
+def _repaired(
+    mut soup: SimplePolygonMesh,
+) raises GeometryError -> SurfaceMeshWithPositions:
     """Returns the faces built as a `SurfaceMesh`, repaired."""
     var out = make_parameterized_surface_mesh_and_geometry(
         soup.polygons, soup.vertex_coordinates, soup.param_coordinates

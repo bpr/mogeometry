@@ -99,6 +99,7 @@ from std.os import abort
 
 from molina import CSRMatrix, RealArray, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.embedded_geometry_interface import EmbeddedGeometry
 from mogeometry.surface.halfedge_element_types import Vertex, VertexData
@@ -160,7 +161,7 @@ struct PolygonMeshHeatSolver(Movable):
 
     def __init__(
         out self, mut geom: Some[EmbeddedGeometry], t_coef: Float64 = 1.0
-    ) raises:
+    ) raises GeometryError:
         """Prepares the solver; the systems are built when first needed.
 
         Args:
@@ -170,11 +171,13 @@ struct PolygonMeshHeatSolver(Movable):
                 squared (defaults to 1).
 
         Raises:
-            Error: If the mesh has no edges, or `t_coef` is not positive
+            GeometryError: If the mesh has no edges, or `t_coef` is not positive
                 and finite.
         """
         if not (t_coef > 0.0) or not isfinite(t_coef):
-            raise Error(t"PolygonMeshHeatSolver: t_coef is {t_coef}")
+            raise GeometryError(
+                .value, t"PolygonMeshHeatSolver: t_coef is {t_coef}"
+            )
         comptime Q = Quantity
         geom.require[Q.EDGE_LENGTHS]()
         geom.require[Q.SIMPLE_POLYGON_VERTEX_LUMPED_MASS_MATRIX]()
@@ -182,7 +185,9 @@ struct PolygonMeshHeatSolver(Movable):
         geom.require[Q.VERTEX_INDICES]()
         ref mesh = geom.mesh()
         if mesh.n_edges() == 0:
-            raise Error("PolygonMeshHeatSolver: the mesh has no edges")
+            raise GeometryError(
+                .unsupported, "PolygonMeshHeatSolver: the mesh has no edges"
+            )
         var mean_edge_length = 0.0
         for e in mesh.edges():
             mean_edge_length += geom.edge_lengths()[e]
@@ -215,7 +220,7 @@ struct PolygonMeshHeatSolver(Movable):
 
     def compute_distance(
         mut self, mut geom: Some[EmbeddedGeometry], source: Vertex
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Computes the geodesic distance from a vertex.
 
         Args:
@@ -227,14 +232,14 @@ struct PolygonMeshHeatSolver(Movable):
             components).
 
         Raises:
-            Error: If the geometry has another number of vertices, or a source
-                is not a vertex of the mesh (out of range or deleted).
+            GeometryError: If the geometry has another number of vertices, or a
+                source is not a vertex of the mesh (out of range or deleted).
         """
         return self.compute_distance(geom, [source])
 
     def compute_distance(
         mut self, mut geom: Some[EmbeddedGeometry], sources: List[Vertex]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Computes the geodesic distance from the nearest of several
         vertices.
 
@@ -253,13 +258,15 @@ struct PolygonMeshHeatSolver(Movable):
             component without a source).
 
         Raises:
-            Error: If there are no sources, the geometry has another number of
-                vertices, or a source is not a vertex of the mesh (out of range
-                or deleted).
+            GeometryError: If there are no sources, the geometry has another
+                number of vertices, or a source is not a vertex of the mesh (out
+                of range or deleted).
         """
         self._check(geom)
         if len(sources) == 0:
-            raise Error("PolygonMeshHeatSolver.compute_distance: no sources")
+            raise GeometryError(
+                .value, "PolygonMeshHeatSolver.compute_distance: no sources"
+            )
         for v in sources:
             _check_element(
                 geom.mesh(), v, "PolygonMeshHeatSolver.compute_distance"
@@ -334,7 +341,7 @@ struct PolygonMeshHeatSolver(Movable):
         mut geom: Some[EmbeddedGeometry],
         sources: List[Vertex],
         values: List[Float64],
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Extends values at vertices to the whole mesh.
 
         Each vertex gets about the value of the nearest source, smoothly
@@ -352,18 +359,23 @@ struct PolygonMeshHeatSolver(Movable):
             source).
 
         Raises:
-            Error: If there are no sources, the lists differ in length, the
-                geometry has another number of vertices, or a source is not a
-                vertex of the mesh (out of range or deleted).
+            GeometryError: If there are no sources, the lists differ in length,
+                the geometry has another number of vertices, or a source is not
+                a vertex of the mesh (out of range or deleted).
         """
         self._check(geom)
         if len(sources) != len(values):
-            raise Error(
-                t"PolygonMeshHeatSolver.extend_scalars: {len(sources)} sources"
-                t" and {len(values)} values"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PolygonMeshHeatSolver.extend_scalars:"
+                    t" {len(sources)} sources and {len(values)} values"
+                ),
             )
         if len(sources) == 0:
-            raise Error("PolygonMeshHeatSolver.extend_scalars: no sources")
+            raise GeometryError(
+                .value, "PolygonMeshHeatSolver.extend_scalars: no sources"
+            )
         for v in sources:
             _check_element(
                 geom.mesh(), v, "PolygonMeshHeatSolver.extend_scalars"
@@ -385,7 +397,7 @@ struct PolygonMeshHeatSolver(Movable):
         # that.
         for item in sums.items():
             var i = item.key
-            data_rhs.unsafe_set(i, item.value / Float64(counts[i]))
+            data_rhs.unsafe_set(i, item.value / Float64(counts.get(i, 1)))
             indicator_rhs.unsafe_set(i, 1.0)
         guard case .some(ref heat) = self._scalar_heat else:
             abort("_ensure_scalar_heat() built the system")
@@ -405,7 +417,7 @@ struct PolygonMeshHeatSolver(Movable):
         mut geom: Some[EmbeddedGeometry],
         source: Vertex,
         vector: Vector2,
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Parallel transports a tangent vector from a vertex along the
         shortest geodesics to every vertex.
 
@@ -419,9 +431,9 @@ struct PolygonMeshHeatSolver(Movable):
             of the source vector's length.
 
         Raises:
-            Error: If the vector is zero or not finite, the geometry has another
-                number of vertices, or a source is not a vertex of the mesh (out
-                of range or deleted).
+            GeometryError: If the vector is zero or not finite, the geometry has
+                another number of vertices, or a source is not a vertex of the
+                mesh (out of range or deleted).
         """
         return self.transport_tangent_vectors(geom, [source], [vector])
 
@@ -430,7 +442,7 @@ struct PolygonMeshHeatSolver(Movable):
         mut geom: Some[EmbeddedGeometry],
         sources: List[Vertex],
         vectors: List[Vector2],
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Extends tangent vectors at vertices to a smooth field, each
         transported from the nearest source.
 
@@ -450,20 +462,24 @@ struct PolygonMeshHeatSolver(Movable):
             connected component without a source).
 
         Raises:
-            Error: If there are no sources, the lists differ in length, a vector
-                is zero or not finite, the geometry has another number of
-                vertices, or a source is not a vertex of the mesh (out of range
-                or deleted).
+            GeometryError: If there are no sources, the lists differ in length,
+                a vector is zero or not finite, the geometry has another number
+                of vertices, or a source is not a vertex of the mesh (out of
+                range or deleted).
         """
         self._check(geom)
         if len(sources) != len(vectors):
-            raise Error(
-                t"PolygonMeshHeatSolver.transport_tangent_vectors:"
-                t" {len(sources)} sources and {len(vectors)} vectors"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PolygonMeshHeatSolver.transport_tangent_vectors:"
+                    t" {len(sources)} sources and {len(vectors)} vectors"
+                ),
             )
         if len(sources) == 0:
-            raise Error(
-                "PolygonMeshHeatSolver.transport_tangent_vectors: no sources"
+            raise GeometryError(
+                .value,
+                "PolygonMeshHeatSolver.transport_tangent_vectors: no sources",
             )
         for v in sources:
             _check_element(
@@ -474,9 +490,12 @@ struct PolygonMeshHeatSolver(Movable):
         for k in range(len(vectors)):
             var n2 = vectors[k].norm2()
             if not (n2 > 0) or not isfinite(n2):
-                raise Error(
-                    t"PolygonMeshHeatSolver.transport_tangent_vectors: source"
-                    t" vector {k} is {vectors[k]}"
+                raise GeometryError(
+                    .value,
+                    (
+                        t"PolygonMeshHeatSolver.transport_tangent_vectors:"
+                        t" source vector {k} is {vectors[k]}"
+                    ),
                 )
         var first_norm = vectors[0].norm()
         var norms_all_same = True
@@ -522,7 +541,7 @@ struct PolygonMeshHeatSolver(Movable):
         mut geom: Some[EmbeddedGeometry],
         curves: List[List[Vertex]],
         level_set_constraint: LevelSetConstraint = LevelSetConstraint.ZERO_SET,
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Computes the signed geodesic distance to curves of vertices.
 
         Each segment's normal (the vertex normal crossed with the segment
@@ -543,16 +562,17 @@ struct PolygonMeshHeatSolver(Movable):
             without a curve).
 
         Raises:
-            Error: If there are no curves, a curve has fewer than two vertices,
-                consecutive vertices coincide, a curve has vertices in two
-                connected components, the curves' normals cancel, the geometry
-                has another number of vertices, or a curve's vertex is not a
-                vertex of the mesh (out of range or deleted).
+            GeometryError: If there are no curves, a curve has fewer than two
+                vertices, consecutive vertices coincide, a curve has vertices in
+                two connected components, the curves' normals cancel, the
+                geometry has another number of vertices, or a curve's vertex is
+                not a vertex of the mesh (out of range or deleted).
         """
         self._check(geom)
         if len(curves) == 0:
-            raise Error(
-                "PolygonMeshHeatSolver.compute_signed_distance: no curves"
+            raise GeometryError(
+                .value,
+                "PolygonMeshHeatSolver.compute_signed_distance: no curves",
             )
         for ref curve in curves:
             for v in curve:
@@ -581,22 +601,32 @@ struct PolygonMeshHeatSolver(Movable):
         for k in range(len(curves)):
             ref curve = curves[k]
             if len(curve) < 2:
-                raise Error(
-                    t"PolygonMeshHeatSolver.compute_signed_distance: curve {k}"
-                    t" has fewer than two vertices"
+                raise GeometryError(
+                    .value,
+                    (
+                        t"PolygonMeshHeatSolver.compute_signed_distance: curve"
+                        t" {k} has fewer than two vertices"
+                    ),
                 )
             var c = self._component[index[curve[0]]]
             has_curve[c] = True
             for i in range(len(curve)):
                 if self._component[index[curve[i]]] != c:
-                    raise Error(
-                        t"PolygonMeshHeatSolver.compute_signed_distance: curve"
-                        t" {k} has vertices in two connected components"
+                    raise GeometryError(
+                        .index,
+                        (
+                            t"PolygonMeshHeatSolver.compute_signed_distance:"
+                            t" curve {k} has vertices in two connected"
+                            t" components"
+                        ),
                     )
                 if i > 0 and curve[i] == curve[i - 1]:
-                    raise Error(
-                        t"PolygonMeshHeatSolver.compute_signed_distance: curve"
-                        t" {k} repeats vertex {curve[i]}"
+                    raise GeometryError(
+                        .value,
+                        (
+                            t"PolygonMeshHeatSolver.compute_signed_distance:"
+                            t" curve {k} repeats vertex {curve[i]}"
+                        ),
                     )
 
         # the curves' normals in the vertex tangent planes
@@ -620,9 +650,12 @@ struct PolygonMeshHeatSolver(Movable):
             if x0.unsafe_get(i) != 0.0:
                 any_source = True
         if not any_source:
-            raise Error(
-                "PolygonMeshHeatSolver.compute_signed_distance: the curves'"
-                " normals cancel"
+            raise GeometryError(
+                .geometry,
+                (
+                    "PolygonMeshHeatSolver.compute_signed_distance: the curves'"
+                    " normals cancel"
+                ),
             )
         guard case .some(ref vector_heat) = self._vector_heat else:
             abort("_ensure_vector_heat() built the system")
@@ -724,16 +757,19 @@ struct PolygonMeshHeatSolver(Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, mut geom: Some[EmbeddedGeometry]) raises:
+    def _check(self, mut geom: Some[EmbeddedGeometry]) raises GeometryError:
         """Raises if the geometry has another number of vertices."""
         var n = geom.mesh().n_vertices()
         if n != self._n_vertices:
-            raise Error(
-                t"PolygonMeshHeatSolver: built on {self._n_vertices} vertices,"
-                t" given a geometry with {n}"
+            raise GeometryError(
+                .mismatch,
+                (
+                    t"PolygonMeshHeatSolver: built on"
+                    t" {self._n_vertices} vertices, given a geometry with {n}"
+                ),
             )
 
-    def _ensure_scalar_heat(mut self) raises:
+    def _ensure_scalar_heat(mut self) raises GeometryError:
         """Builds and factors the scalar heat operator, unless it is."""
         if self._scalar_heat:
             return
@@ -742,7 +778,9 @@ struct PolygonMeshHeatSolver(Movable):
         )
         self._scalar_heat = CholeskyOrLU(op, try_cholesky=True)
 
-    def _ensure_vector_heat(mut self, mut geom: Some[EmbeddedGeometry]) raises:
+    def _ensure_vector_heat(
+        mut self, mut geom: Some[EmbeddedGeometry]
+    ) raises GeometryError:
         """Builds and factors the vector heat operator, unless it is."""
         if self._vector_heat:
             return
@@ -758,7 +796,7 @@ struct PolygonMeshHeatSolver(Movable):
         geom.unrequire[Q.SIMPLE_POLYGON_VERTEX_CONNECTION_LAPLACIAN]()
         self._vector_heat = CholeskyOrLU(op, try_cholesky=True)
 
-    def _ensure_poisson(mut self) raises:
+    def _ensure_poisson(mut self) raises GeometryError:
         """Builds and factors the grounded Laplacian, unless it is."""
         if self._poisson:
             return
@@ -770,7 +808,7 @@ struct PolygonMeshHeatSolver(Movable):
         index: VertexData[Int],
         curves: List[List[Vertex]],
         has_curve: List[Bool],
-    ) raises -> RealArray:
+    ) raises GeometryError -> RealArray:
         """Solves `L phi = rhs` with `phi` zero at the curves' vertices; a
         component without a curve is grounded at its first vertex, its
         right-hand side's mean removed."""
@@ -830,7 +868,7 @@ struct PolygonMeshHeatSolver(Movable):
         positions: VertexData[Vector3],
         curves: List[List[Vertex]],
         has_curve: List[Bool],
-    ) raises -> List[Float64]:
+    ) raises GeometryError -> List[Float64]:
         """Returns the mean of `phi` along the curves of each component
         (the trapezoid rule on each segment's chord)."""
         var shift = List[Float64](length=self._n_components, fill=0.0)
@@ -854,9 +892,12 @@ struct PolygonMeshHeatSolver(Movable):
             if total[c] > 0.0:
                 shift[c] /= total[c]
             elif has_curve[c]:
-                raise Error(
-                    "PolygonMeshHeatSolver.compute_signed_distance: the"
-                    " curves have no length"
+                raise GeometryError(
+                    .geometry,
+                    (
+                        "PolygonMeshHeatSolver.compute_signed_distance: the"
+                        " curves have no length"
+                    ),
                 )
         return shift^
 

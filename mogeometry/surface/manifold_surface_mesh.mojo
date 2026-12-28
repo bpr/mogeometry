@@ -90,6 +90,7 @@ from std.collections import Set
 
 from molina.parallel import num_chunks, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     BoundaryLoop,
     BoundaryLoopData,
@@ -224,7 +225,7 @@ def _mix64(h: UInt64, x: Int) -> UInt64:
 
 def _check_orbits_serial(
     he_next: List[_Index], he_vertex: List[_Index], v_halfedge: List[_Index]
-) raises:
+) raises GeometryError:
     """Raises the constructors' error when a vertex's outgoing halfedges
     are not one orbit: the serial check, run when the parallel one fails,
     for its message."""
@@ -236,9 +237,12 @@ def _check_orbits_serial(
         var cur = first
         while True:
             if seen[cur]:
-                raise Error(
-                    "ManifoldSurfaceMesh: somehow encountered outgoing"
-                    " halfedge before orbiting v"
+                raise GeometryError(
+                    .internal,
+                    (
+                        "ManifoldSurfaceMesh: somehow encountered outgoing"
+                        " halfedge before orbiting v"
+                    ),
                 )
             seen[cur] = True
             cur = Int(he_next[cur ^ 1])
@@ -246,10 +250,13 @@ def _check_orbits_serial(
                 break
     for h in range(n_halfedges):
         if not seen[h]:
-            raise Error(
-                t"ManifoldSurfaceMesh: mesh not manifold. Vertex"
-                t" {Int(he_vertex[h])} has disconnected neighborhoods incident"
-                t" (imagine an hourglass)"
+            raise GeometryError(
+                .connectivity,
+                (
+                    t"ManifoldSurfaceMesh: mesh not manifold. Vertex"
+                    t" {Int(he_vertex[h])} has disconnected neighborhoods"
+                    t" incident (imagine an hourglass)"
+                ),
             )
 
 
@@ -258,7 +265,7 @@ def _check_gluing_serial(
     slot_vertex: List[Int],
     slot_twin: List[Int],
     slot_face: List[Int],
-) raises:
+) raises GeometryError:
     """Raises the flat constructor's error for the first side (in order)
     whose gluing is wrong: the serial check, run when the parallel one
     fails, for its message."""
@@ -271,30 +278,40 @@ def _check_gluing_serial(
             var a = slot_vertex[s]
             var b = slot_vertex[s + 1 if s + 1 < s1 else s0]
             if a == b:
-                raise Error(
-                    t"ManifoldSurfaceMesh: self-edge in face list {a} -- {b}"
+                raise GeometryError(
+                    .connectivity,
+                    t"ManifoldSurfaceMesh: self-edge in face list {a} -- {b}",
                 )
             var t = slot_twin[s]
             if t < 0:
                 continue
             if t >= n_slots:
-                raise Error(
-                    t"ManifoldSurfaceMesh: side {s - s0} of face {f} is glued"
-                    t" to a side that does not exist"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"ManifoldSurfaceMesh: side {s - s0} of face {f} is"
+                        t" glued to a side that does not exist"
+                    ),
                 )
             if slot_twin[t] != s:
-                raise Error(
-                    t"ManifoldSurfaceMesh: side {s - s0} of face {f} is glued"
-                    t" to a side glued elsewhere"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"ManifoldSurfaceMesh: side {s - s0} of face {f} is"
+                        t" glued to a side glued elsewhere"
+                    ),
                 )
             if t < s:
                 continue  # the pair's ends were checked from t
             var tf = slot_face[t]
             var t_next = t + 1 if t + 1 < face_start[tf + 1] else face_start[tf]
             if slot_vertex[t] != b or slot_vertex[t_next] != a:
-                raise Error(
-                    t"ManifoldSurfaceMesh: side {s - s0} of face {f} is glued"
-                    t" to a side between other vertices"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"ManifoldSurfaceMesh: side {s - s0} of face {f} is"
+                        t" glued to a side between other vertices"
+                    ),
                 )
 
 
@@ -501,7 +518,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, polygons: List[List[Int]]) raises:
+    def __init__(out self, polygons: List[List[Int]]) raises GeometryError:
         """Builds a mesh from faces, each a list of 0-based vertex indices
         in counterclockwise order.
 
@@ -514,12 +531,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             polygons: The faces.
 
         Raises:
-            Error: If a face has fewer than three vertices, an index is negative
-                or unused, a face repeats a vertex consecutively, a directed
-                edge appears twice (three faces at an edge, or two faces
-                oriented inconsistently), a vertex is on two boundary loops or
-                has disconnected neighborhoods (an hourglass), or the mesh has
-                too many halfedges for `MESH_INDEX`.
+            GeometryError: If a face has fewer than three vertices, an index is
+                negative or unused, a face repeats a vertex consecutively, a
+                directed edge appears twice (three faces at an edge, or two
+                faces oriented inconsistently), a vertex is on two boundary
+                loops or has disconnected neighborhoods (an hourglass), or the
+                mesh has too many halfedges for `MESH_INDEX`.
         """
         # == Count, check, and hash the input
         var n_faces = len(polygons)
@@ -529,15 +546,19 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         for f in range(n_faces):
             ref poly = polygons[f]
             if len(poly) < 3:
-                raise Error(
-                    t"ManifoldSurfaceMesh: face {f} has degree {len(poly)};"
-                    t" faces must have degree >= 3"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"ManifoldSurfaceMesh: face {f} has degree {len(poly)};"
+                        t" faces must have degree >= 3"
+                    ),
                 )
             hash = _fnv1a(hash, len(poly))
             for v in poly:
                 if v < 0:
-                    raise Error(
-                        t"ManifoldSurfaceMesh: negative vertex index {v}"
+                    raise GeometryError(
+                        .connectivity,
+                        t"ManifoldSurfaceMesh: negative vertex index {v}",
                     )
                 n_vertices = max(n_vertices, v)
                 hash = _fnv1a(hash, v)
@@ -548,7 +569,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or n_slots > _MAX_INDEX
             or n_faces > _MAX_INDEX
         ):
-            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(
+                .value, "ManifoldSurfaceMesh: too large for MESH_INDEX"
+            )
 
         # == Each face-halfedge slot: its face's first slot, tail, and tip
         var face_start = List[Int](capacity=n_faces + 1)
@@ -562,9 +585,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 var a = poly[k]
                 var b = poly[(k + 1) % d]
                 if a == b:
-                    raise Error(
-                        t"ManifoldSurfaceMesh: self-edge in face list {a} --"
-                        t" {b}"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            t"ManifoldSurfaceMesh: self-edge in face list"
+                            t" {a} -- {b}"
+                        ),
                     )
                 tail.append(a)
                 tip.append(b)
@@ -597,9 +623,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             var s = order[k]
             var r = order[k - 1]
             if tail[s] == tail[r] and tip[s] == tip[r]:
-                raise Error(
-                    t"ManifoldSurfaceMesh: duplicate edge in list {tail[s]} --"
-                    t" {tip[s]}"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"ManifoldSurfaceMesh: duplicate edge in list"
+                        t" {tail[s]} -- {tip[s]}"
+                    ),
                 )
 
         # == Walk the faces, creating halfedges and hooking up pointers
@@ -637,8 +666,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     # a new edge: halfedge 2e here, its twin 2e + 1
                     he = len(he_next)
                     if he + 1 > _MAX_INDEX:
-                        raise Error(
-                            "ManifoldSurfaceMesh: too large for MESH_INDEX"
+                        raise GeometryError(
+                            .value,
+                            "ManifoldSurfaceMesh: too large for MESH_INDEX",
                         )
                     he_next.append(-1)
                     he_next.append(-1)
@@ -670,7 +700,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     def __init__(
         out self, polygons: List[List[Int]], twins: List[List[FaceSide]]
-    ) raises:
+    ) raises GeometryError:
         """Builds a mesh from faces and the gluing of their sides.
 
         `twins[f][k]` names the side glued to side `k` of face `f` (from
@@ -687,7 +717,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             twins: For each face, the side glued to each of its sides.
 
         Raises:
-            Error: If `twins` is not shaped as `polygons`, gluing is not
+            GeometryError: If `twins` is not shaped as `polygons`, gluing is not
                 symmetric or joins sides whose ends differ, or for the
                 face-list constructor's reasons (a face with fewer than
                 three vertices, an unused or negative vertex, a non-manifold
@@ -695,23 +725,32 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         var n_faces = len(polygons)
         if len(twins) != n_faces:
-            raise Error(
-                "ManifoldSurfaceMesh: twin list should be same shape as"
-                " polygon list"
+            raise GeometryError(
+                .connectivity,
+                (
+                    "ManifoldSurfaceMesh: twin list should be same shape as"
+                    " polygon list"
+                ),
             )
         var face_start = List[Int](capacity=n_faces + 1)
         var n_slots = 0
         for f in range(n_faces):
             var d = len(polygons[f])
             if d < 3:
-                raise Error(
-                    t"ManifoldSurfaceMesh: face {f} has degree {d}; faces must"
-                    t" have degree >= 3"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        t"ManifoldSurfaceMesh: face {f} has degree {d}; faces"
+                        t" must have degree >= 3"
+                    ),
                 )
             if len(twins[f]) != d:
-                raise Error(
-                    "ManifoldSurfaceMesh: twin list should be same shape as"
-                    " polygon list"
+                raise GeometryError(
+                    .connectivity,
+                    (
+                        "ManifoldSurfaceMesh: twin list should be same shape as"
+                        " polygon list"
+                    ),
                 )
             face_start.append(n_slots)
             n_slots += d
@@ -730,9 +769,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     or t.side < 0
                     or t.side >= len(polygons[t.face])
                 ):
-                    raise Error(
-                        t"ManifoldSurfaceMesh: side {k} of face {f} is glued to"
-                        t" a side that does not exist"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            t"ManifoldSurfaceMesh: side {k} of face {f} is"
+                            t" glued to a side that does not exist"
+                        ),
                     )
                 else:
                     slot_twin.append(face_start[t.face] + t.side)
@@ -748,7 +790,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var _face_start: List[Int],
         var _slot_vertex: List[Int],
         var _slot_twin: List[Int],
-    ) raises:
+    ) raises GeometryError:
         """Builds a mesh from faces and the gluing of their sides, given as
         flat arrays (the twin-list constructor's work, and
         `SurfaceMesh.to_manifold_mesh()`'s).
@@ -767,7 +809,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 arrays), or -1 on the boundary.
 
         Raises:
-            Error: As the twin-list constructor does.
+            GeometryError: As the twin-list constructor does.
         """
         var face_start = _face_start^
         var slot_vertex = _slot_vertex^
@@ -821,9 +863,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             if chunk_max[c] < 0 and n_faces > 0:
                 for s in range(n_slots):
                     if slot_vertex[s] < 0:
-                        raise Error(
-                            t"ManifoldSurfaceMesh: negative vertex index"
-                            t" {slot_vertex[s]}"
+                        raise GeometryError(
+                            .connectivity,
+                            (
+                                t"ManifoldSurfaceMesh: negative vertex index"
+                                t" {slot_vertex[s]}"
+                            ),
                         )
             n_vertices = max(n_vertices, chunk_max[c])
         n_vertices += 1
@@ -832,7 +877,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or 2 * n_slots > _MAX_INDEX
             or n_faces > _MAX_INDEX
         ):
-            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(
+                .value, "ManifoldSurfaceMesh: too large for MESH_INDEX"
+            )
         var hash = _hash_flat_input(face_start, slot_vertex, slot_twin)
 
         # == Check the gluing: symmetric, and between sides with the same
@@ -882,7 +929,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 _check_gluing_serial(
                     face_start, slot_vertex, slot_twin, slot_face
                 )
-                raise Error("ManifoldSurfaceMesh: inconsistent gluing")
+                raise GeometryError(
+                    .connectivity, "ManifoldSurfaceMesh: inconsistent gluing"
+                )
 
         # == Number the halfedges: a side with no twin before it opens edge
         # e (halfedges 2e, 2e + 1), e counting such sides; its twin takes
@@ -1030,7 +1079,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         _vertex_used: List[Bool],
         _n_faces: Int,
         _hash: UInt64,
-    ) raises:
+    ) raises GeometryError:
         """Finishes building a mesh from its halfedges in faces: checks
         that every vertex is used and manifold, creates the boundary loops,
         and sets the counts (the constructors' shared last step).
@@ -1047,7 +1096,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             _hash: A hash of the input, for the mesh's id.
 
         Raises:
-            Error: If a vertex is unused, on two boundary loops, or has
+            GeometryError: If a vertex is unused, on two boundary loops, or has
                 disconnected neighborhoods, or a boundary walk does not
                 close.
         """
@@ -1061,7 +1110,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var hash = _hash
         for v in range(n_vertices):
             if not _vertex_used[v]:
-                raise Error(t"ManifoldSurfaceMesh: unreferenced vertex {v}")
+                raise GeometryError(
+                    .connectivity,
+                    t"ManifoldSurfaceMesh: unreferenced vertex {v}",
+                )
 
         # == Each boundary neighborhood must be a disk or a half-disk
         var n_halfedges = len(he_next)
@@ -1070,9 +1122,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             if Int(he_next[h]) == INVALID_IND:
                 var v = Int(he_vertex[h])
                 if on_boundary[v]:
-                    raise Error(
-                        t"ManifoldSurfaceMesh: vertex {v} appears in more than"
-                        t" one boundary loop"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            t"ManifoldSurfaceMesh: vertex {v} appears in more"
+                            t" than one boundary loop"
+                        ),
                     )
                 on_boundary[v] = True
 
@@ -1105,13 +1160,17 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     cur = Int(he_next[cur]) ^ 1
                     inner += 1
                     if inner >= n_halfedges:
-                        raise Error(
-                            "ManifoldSurfaceMesh: boundary infinite loop orbit"
+                        raise GeometryError(
+                            .connectivity,
+                            "ManifoldSurfaceMesh: boundary infinite loop orbit",
                         )
                 he_next[cur] = _Index(prev)
                 loop_count += 1
                 if loop_count >= n_halfedges:
-                    raise Error("ManifoldSurfaceMesh: boundary infinite loop")
+                    raise GeometryError(
+                        .connectivity,
+                        "ManifoldSurfaceMesh: boundary infinite loop",
+                    )
                 if cur == i:
                     break
 
@@ -1158,7 +1217,10 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             n_walked += walked[c]
         if n_vertices > 0 and (not orbits_ok or n_walked != n_halfedges):
             _check_orbits_serial(he_next, he_vertex, v_halfedge)
-            raise Error("ManifoldSurfaceMesh: vertex orbits are inconsistent")
+            raise GeometryError(
+                .connectivity,
+                "ManifoldSurfaceMesh: vertex orbits are inconsistent",
+            )
 
         self._he_next_arr = he_next^
         self._he_vertex_arr = he_vertex^
@@ -1197,7 +1259,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         _raw_v_halfedge: List[Int],
         _raw_f_halfedge: List[Int],
         _raw_n_boundary_loops: Int,
-    ) raises:
+    ) raises GeometryError:
         """Builds a mesh from its raw arrays, deleted elements included
         (`INVALID_IND` where geometry-central stores it), as
         `RichSurfaceMeshData` stores them: geometry-central's array
@@ -1217,7 +1279,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 are boundary loops'.
 
         Raises:
-            Error: If the arrays' lengths disagree, an index is out of
+            GeometryError: If the arrays' lengths disagree, an index is out of
                 range, or the connectivity is inconsistent.
         """
         var n_he = len(_raw_he_next)
@@ -1232,16 +1294,22 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             or n_bl < 0
             or n_f < 0
         ):
-            raise Error(
-                "ManifoldSurfaceMesh: raw arrays of inconsistent lengths"
+            raise GeometryError(
+                .connectivity,
+                "ManifoldSurfaceMesh: raw arrays of inconsistent lengths",
             )
         if n_he > _MAX_INDEX or n_v > _MAX_INDEX or cap_f > _MAX_INDEX:
-            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(
+                .value, "ManifoldSurfaceMesh: too large for MESH_INDEX"
+            )
 
-        def bad(what: String, i: Int, value: Int) -> Error:
-            return Error(
-                t"ManifoldSurfaceMesh: raw {what}[{i}] = {value} is out of"
-                t" range"
+        def bad(what: String, i: Int, value: Int) -> GeometryError:
+            return GeometryError(
+                .connectivity,
+                (
+                    t"ManifoldSurfaceMesh: raw {what}[{i}] = {value} is out of"
+                    t" range"
+                ),
             )
 
         var hash: UInt64 = 0x9E3779B97F4A7C15
@@ -1377,7 +1445,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         """
         return self._generation
 
-    def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
+    def renumbering(
+        self, kind: Int, generation: Int
+    ) raises GeometryError -> List[Int]:
         """Returns how the `compress()` that started a generation renumbered the
         elements of a kind (what `MeshData.sync` applies).
 
@@ -1390,7 +1460,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             For each new index, the old index of its element.
 
         Raises:
-            Error: If the mesh no longer keeps that renumbering (see
+            GeometryError: If the mesh no longer keeps that renumbering (see
                 `set_renumbering_history`) or has not reached that generation.
         """
         var k = ElementKind.HALFEDGE if kind == ElementKind.CORNER else kind
@@ -1404,11 +1474,15 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                     for i in r.maps[k]:
                         out.append(Int(i))
                 return out^
-        raise Error(
-            t"ManifoldSurfaceMesh: no renumbering for generation {generation}"
-            t" (the mesh is at generation {self._generation} and keeps the last"
-            t" {self._renumbering_history}; sync containers before compressing"
-            t" again, or raise set_renumbering_history)"
+        raise GeometryError(
+            .mismatch,
+            (
+                t"ManifoldSurfaceMesh: no renumbering for generation"
+                t" {generation} (the mesh is at generation"
+                t" {self._generation} and keeps the last"
+                t" {self._renumbering_history}; sync containers before"
+                t" compressing again, or raise set_renumbering_history)"
+            ),
         )
 
     def has_element(self, kind: Int, index: Int) -> Bool:
@@ -2376,7 +2450,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var h = self.halfedge(e)
         return EdgeVertices(self.tail_vertex(h), self.tip_vertex(h))
 
-    def diamond_boundary(self, e: Edge) raises -> DiamondBoundary:
+    def diamond_boundary(self, e: Edge) raises GeometryError -> DiamondBoundary:
         """Returns the four halfedges around the two triangles at `e`.
 
         Args:
@@ -2387,8 +2461,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             `h = halfedge(e)` and `t = twin(h)`.
 
         Raises:
-            Error: If `e` is on the boundary or a face beside it is not a
-                triangle.
+            GeometryError: If `e` is on the boundary or a face beside it is not
+                a triangle.
         """
         var h = self.halfedge(e)
         var hn = self.next(h)
@@ -2397,10 +2471,14 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var htn = self.next(ht)
         var htnn = self.next(htn)
         if not self.is_interior(ht):
-            raise Error("cannot construct diamond_boundary() of boundary edge")
+            raise GeometryError(
+                .unsupported,
+                "cannot construct diamond_boundary() of boundary edge",
+            )
         if self.next(hnn) != h or self.next(htnn) != ht:
-            raise Error(
-                "cannot construct diamond_boundary() for non-triangular face"
+            raise GeometryError(
+                .unsupported,
+                "cannot construct diamond_boundary() for non-triangular face",
             )
         return DiamondBoundary(hn, hnn, htn, htnn)
 
@@ -3082,7 +3160,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return True
 
-    def insert_vertex_along_edge(mut self, e: Edge) raises -> Halfedge:
+    def insert_vertex_along_edge(
+        mut self, e: Edge
+    ) raises GeometryError -> Halfedge:
         """Adds a vertex in the middle of an edge, raising the degree of
         the faces beside it.
 
@@ -3096,7 +3176,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             `halfedge(e)`, which now leaves the new vertex.
 
         Raises:
-            Error: If the mesh would outgrow `MESH_INDEX`.
+            GeometryError: If the mesh would outgrow `MESH_INDEX`.
         """
         var is_boundary = self.is_boundary(e)
         var new_v = self._new_vertex()
@@ -3127,7 +3207,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return he_a_center
 
-    def split_edge_triangular(mut self, e: Edge) raises -> Halfedge:
+    def split_edge_triangular(
+        mut self, e: Edge
+    ) raises GeometryError -> Halfedge:
         """Splits an edge at a new vertex, and each triangle beside it into
         two.
 
@@ -3139,15 +3221,19 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             direction of `halfedge(e)`.
 
         Raises:
-            Error: If a face beside `e` is not a triangle, or the mesh would
-                outgrow `MESH_INDEX`.
+            GeometryError: If a face beside `e` is not a triangle, or the mesh
+                would outgrow `MESH_INDEX`.
         """
         if not self.is_triangle(self.face(self.halfedge(e))):
-            raise Error("split_edge_triangular: requires triangular faces")
+            raise GeometryError(
+                .unsupported, "split_edge_triangular: requires triangular faces"
+            )
         if not self.is_boundary(e) and not self.is_triangle(
             self.face(self.twin(self.halfedge(e)))
         ):
-            raise Error("split_edge_triangular: requires triangular faces")
+            raise GeometryError(
+                .unsupported, "split_edge_triangular: requires triangular faces"
+            )
         var he = self.insert_vertex_along_edge(e)
         _ = self.connect_vertices(he, self.next(self.next(he)))
         if self.is_interior(self.twin(he)):
@@ -3158,7 +3244,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     def connect_vertices(
         mut self, he_a: Halfedge, he_b: Halfedge
-    ) raises -> Halfedge:
+    ) raises GeometryError -> Halfedge:
         """Splits a face in two with a new edge from `vertex(he_a)` to
         `vertex(he_b)`.
 
@@ -3171,8 +3257,8 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             new face (the one containing `he_a`).
 
         Raises:
-            Error: If the halfedges are in different faces or a boundary loop,
-                are the same or adjacent, or the mesh would outgrow
+            GeometryError: If the halfedges are in different faces or a boundary
+                loop, are the same or adjacent, or the mesh would outgrow
                 `MESH_INDEX`.
         """
         var he_a_prev = self.prev_orbit_vertex(he_a)
@@ -3181,14 +3267,22 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var v_b = self.vertex(he_b)
         var f_a = self.face(he_a)
         if f_a != self.face(he_b):
-            raise Error("connect_vertices: must lie in same face")
+            raise GeometryError(
+                .unsupported, "connect_vertices: must lie in same face"
+            )
         if self.is_boundary_loop(f_a):
-            raise Error("connect_vertices: must lie in a face, not a boundary")
+            raise GeometryError(
+                .unsupported,
+                "connect_vertices: must lie in a face, not a boundary",
+            )
         if he_a == he_b_prev or he_a_prev == he_b:
-            raise Error("connect_vertices: must not be adjacent")
+            raise GeometryError(
+                .unsupported, "connect_vertices: must not be adjacent"
+            )
         if he_a == he_b:
-            raise Error(
-                "connect_vertices: cannot connect vertex to itself inside face"
+            raise GeometryError(
+                .unsupported,
+                "connect_vertices: cannot connect vertex to itself inside face",
             )
 
         var he_a_new = self._new_edge_triple(False)
@@ -3212,7 +3306,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return he_a_new
 
-    def separate_edge(mut self, e: Edge) raises -> SeparatedEdge:
+    def separate_edge(mut self, e: Edge) raises GeometryError -> SeparatedEdge:
         """Cuts the mesh along an interior edge, leaving two boundary edges
         where it was: a new boundary loop if neither end is on the
         boundary, or a new copy of the boundary end if one is.
@@ -3232,12 +3326,14 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             were (each interior, with an exterior twin).
 
         Raises:
-            Error: If `e` is on the boundary, or a loop (its ends the same
-                vertex) at a boundary vertex, or the mesh would outgrow
+            GeometryError: If `e` is on the boundary, or a loop (its ends the
+                same vertex) at a boundary vertex, or the mesh would outgrow
                 `MESH_INDEX`.
         """
         if self.is_boundary(e):
-            raise Error("separate_edge: tried to separate boundary edge")
+            raise GeometryError(
+                .unsupported, "separate_edge: tried to separate boundary edge"
+            )
         var he = self.halfedge(e)
         var v_a = self.vertex(he)
         var v_a_boundary = self.is_boundary(v_a)
@@ -3245,8 +3341,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         var v_b_boundary = self.is_boundary(v_b)
         if v_a_boundary and v_b_boundary:
             if v_a == v_b:
-                raise Error(
-                    "separate_edge: the edge is a loop at a boundary vertex"
+                raise GeometryError(
+                    .unsupported,
+                    "separate_edge: the edge is a loop at a boundary vertex",
                 )
             return self._separate_between_boundaries(he)
         # swap so that vertex(he) is the boundary one, if one is
@@ -3364,7 +3461,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return self.halfedge(e)
 
-    def insert_vertex(mut self, f: Face) raises -> Vertex:
+    def insert_vertex(mut self, f: Face) raises GeometryError -> Vertex:
         """Adds a vertex inside a face and joins it to each corner, making
         a fan of triangles (the first reuses `f`).
 
@@ -3375,11 +3472,13 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             The new vertex.
 
         Raises:
-            Error: If `f` is a boundary loop, or the mesh would outgrow
+            GeometryError: If `f` is a boundary loop, or the mesh would outgrow
                 `MESH_INDEX`.
         """
         if self.is_boundary_loop(f):
-            raise Error("insert_vertex: cannot insert in a boundary loop")
+            raise GeometryError(
+                .unsupported, "insert_vertex: cannot insert in a boundary loop"
+            )
         var center = self._new_vertex()
         var d = self.degree(f)
 
@@ -3418,7 +3517,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return center
 
-    def collapse_edge_triangular(mut self, e: Edge) raises -> Vertex:
+    def collapse_edge_triangular(
+        mut self, e: Edge
+    ) raises GeometryError -> Vertex:
         """Collapses an edge between triangles to a point, removing the
         triangles beside it.
 
@@ -3440,18 +3541,20 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             interior edge are on the boundary.
 
         Raises:
-            Error: If a face beside `e` is not a triangle, or the vertex to
-                remove is interior with degree less than 3.
+            GeometryError: If a face beside `e` is not a triangle, or the vertex
+                to remove is interior with degree less than 3.
         """
         if not self.is_triangle(self.face(self.halfedge(e))):
-            raise Error(
-                "collapse_edge_triangular: neighborhood must be triangular"
+            raise GeometryError(
+                .unsupported,
+                "collapse_edge_triangular: neighborhood must be triangular",
             )
         if not self.is_boundary(e) and not self.is_triangle(
             self.face(self.twin(self.halfedge(e)))
         ):
-            raise Error(
-                "collapse_edge_triangular: neighborhood must be triangular"
+            raise GeometryError(
+                .unsupported,
+                "collapse_edge_triangular: neighborhood must be triangular",
             )
 
         if self.is_boundary(e):
@@ -3522,9 +3625,12 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
         var degree = self.degree(self.vertex(he_a0))
         if degree < 3:
-            raise Error(
-                "collapse_edge_triangular: collapsing interior vertices with"
-                " degree < 3 is not supported"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "collapse_edge_triangular: collapsing interior vertices"
+                    " with degree < 3 is not supported"
+                ),
             )
         var he_a1 = self.next(he_a0)
         var he_a2 = self.next(he_a1)
@@ -3594,7 +3700,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     def _separate_between_boundaries(
         mut self, he: Halfedge
-    ) raises -> SeparatedEdge:
+    ) raises GeometryError -> SeparatedEdge:
         """Cuts the mesh along an interior edge with both ends on the
         boundary (geometry-central's unimplemented cases): see
         `separate_edge`."""
@@ -3717,7 +3823,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         _ = self._ensure_edge_has_interior_halfedge(self.edge(he_a1))
         return v_b
 
-    def remove_edge(mut self, e: Edge) raises -> Face:
+    def remove_edge(mut self, e: Edge) raises GeometryError -> Face:
         """Removes an interior edge, merging the two faces beside it.
 
         Args:
@@ -3729,11 +3835,13 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             twice around them.
 
         Raises:
-            Error: If `e` is on the boundary (not implemented, as in
+            GeometryError: If `e` is on the boundary (not implemented, as in
                 geometry-central).
         """
         if self.is_boundary(e):
-            raise Error("remove_edge: not implemented for a boundary edge")
+            raise GeometryError(
+                .unsupported, "remove_edge: not implemented for a boundary edge"
+            )
         var to_remove = List[Halfedge]()
         to_remove.append(self.halfedge(e))
         to_remove.append(self.twin(self.halfedge(e)))
@@ -3770,7 +3878,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return keep
 
-    def remove_face_along_boundary(mut self, f: Face) raises -> Bool:
+    def remove_face_along_boundary(
+        mut self, f: Face
+    ) raises GeometryError -> Bool:
         """Removes a face with exactly one boundary edge, which joins the
         boundary loop.
 
@@ -3784,7 +3894,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             implemented, as in geometry-central).
 
         Raises:
-            Error: If `f` has no boundary edge.
+            GeometryError: If `f` has no boundary edge.
         """
         var he_b = Halfedge()
         var b_count = 0
@@ -3793,8 +3903,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 b_count += 1
                 he_b = h
         if b_count == 0:
-            raise Error(
-                "remove_face_along_boundary: called on non-boundary face"
+            raise GeometryError(
+                .unsupported,
+                "remove_face_along_boundary: called on non-boundary face",
             )
         if b_count > 1:
             return False
@@ -3842,7 +3953,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return True
 
-    def remove_vertex(mut self, v: Vertex) raises -> Face:
+    def remove_vertex(mut self, v: Vertex) raises GeometryError -> Face:
         """Removes an interior vertex and its edges, merging the faces
         around it into one.
 
@@ -3855,11 +3966,14 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             not leave a simple face).
 
         Raises:
-            Error: If `v` is on the boundary (not implemented, as in
+            GeometryError: If `v` is on the boundary (not implemented, as in
                 geometry-central).
         """
         if self.is_boundary(v):
-            raise Error("remove_vertex: not implemented for a boundary vertex")
+            raise GeometryError(
+                .unsupported,
+                "remove_vertex: not implemented for a boundary vertex",
+            )
         # edges and vertices around v must be distinct
         var unique_edges = Set[Int]()
         var unique_vertices = Set[Int]()
@@ -3923,7 +4037,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._modification_tick += 1
         return keep
 
-    def triangulate(mut self, f: Face) raises -> List[Face]:
+    def triangulate(mut self, f: Face) raises GeometryError -> List[Face]:
         """Splits a face into triangles, a fan from the tail of
         `halfedge(f)`.
 
@@ -3934,11 +4048,13 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             The triangles, `f` first.
 
         Raises:
-            Error: If `f` is a boundary loop, or the mesh would outgrow
+            GeometryError: If `f` is a boundary loop, or the mesh would outgrow
                 `MESH_INDEX`.
         """
         if self.is_boundary_loop(f):
-            raise Error("triangulate: cannot triangulate boundary loop")
+            raise GeometryError(
+                .unsupported, "triangulate: cannot triangulate boundary loop"
+            )
         var out = List[Face]()
         out.append(f)
         if self.is_triangle(f):
@@ -4045,35 +4161,39 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Validation ---
 
-    def validate_connectivity(self) raises:
+    def validate_connectivity(self) raises GeometryError:
         """Checks the halfedge structure for consistency
         (geometry-central's `validate_connectivity`, its implicit-twin
         checks).
 
         Raises:
-            Error: If the connectivity is inconsistent; the message
+            GeometryError: If the connectivity is inconsistent; the message
                 describes the first inconsistency found.
         """
         if (
             self.n_interior_halfedges() + self.n_exterior_halfedges()
             != self.n_halfedges()
         ):
-            raise Error("n_interior + n_imaginary != n_total halfedges")
+            raise GeometryError(
+                .connectivity, "n_interior + n_imaginary != n_total halfedges"
+            )
         if self._n_halfedges_count > self._n_halfedges_fill_count:
-            raise Error("halfedge count > halfedge fill")
+            raise GeometryError(.connectivity, "halfedge count > halfedge fill")
         if self._n_halfedges_fill_count > self._n_halfedges_capacity_count:
-            raise Error("halfedge fill > halfedge capacity")
+            raise GeometryError(
+                .connectivity, "halfedge fill > halfedge capacity"
+            )
         if self._n_vertices_count > self._n_vertices_fill_count:
-            raise Error("vertex count > vertex fill")
+            raise GeometryError(.connectivity, "vertex count > vertex fill")
         if self._n_vertices_fill_count > self._n_vertices_capacity_count:
-            raise Error("vertex fill > vertex capacity")
+            raise GeometryError(.connectivity, "vertex fill > vertex capacity")
         if self._n_faces_count > self._n_faces_fill_count:
-            raise Error("face count > face fill")
+            raise GeometryError(.connectivity, "face count > face fill")
         if (
             self._n_faces_fill_count + self._n_boundary_loops_count
             > self._n_faces_capacity_count
         ):
-            raise Error("face + bl fill > face capacity")
+            raise GeometryError(.connectivity, "face + bl fill > face capacity")
 
         # == References
         for i in range(self._n_halfedges_fill_count):
@@ -4107,13 +4227,17 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             var count = 0
             while True:
                 if self.edge(cur) != self.edge(h):
-                    raise Error(
-                        "(he sibling) halfedge sibling doesn't have edge =="
-                        " he.edge"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            "(he sibling) halfedge sibling doesn't have edge =="
+                            " he.edge"
+                        ),
                     )
                 if count > self.n_halfedges():
-                    raise Error(
-                        "(he sibling) halfedge sibling doesn't cycle back"
+                    raise GeometryError(
+                        .connectivity,
+                        "(he sibling) halfedge sibling doesn't cycle back",
                     )
                 cur = self.sibling(cur)
                 count += 1
@@ -4122,57 +4246,85 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         for e in self.edges():
             for h in self.adjacent_halfedges(e):
                 if e != self.edge(h):
-                    raise Error("edge.halfedge doesn't match halfedge.edge")
+                    raise GeometryError(
+                        .connectivity,
+                        "edge.halfedge doesn't match halfedge.edge",
+                    )
 
         # == Faces and next
         for f in self.faces():
             if self.face(self.halfedge(f)) != f:
-                raise Error("f.halfedge().face() is not f")
+                raise GeometryError(
+                    .connectivity, "f.halfedge().face() is not f"
+                )
             var first = self.halfedge(f)
             var cur = first
             var count = 0
             while True:
                 if self.face(cur) != f:
-                    raise Error("face.halfedge doesn't match halfedge.face")
+                    raise GeometryError(
+                        .connectivity,
+                        "face.halfedge doesn't match halfedge.face",
+                    )
                 cur = self.next(cur)
                 count += 1
                 if count > self._n_halfedges_count:
-                    raise Error("next forms non-face loop")
+                    raise GeometryError(
+                        .connectivity, "next forms non-face loop"
+                    )
                 if cur == first:
                     break
             if count < 2:
-                raise Error("face of degree < 2")
+                raise GeometryError(.connectivity, "face of degree < 2")
 
         # == Boundary loops and next
         for b in self.boundary_loops():
             if self.as_boundary_loop(self.as_face(b)) != b:
-                raise Error("b.as_face().as_boundary_loop() is not fixed point")
+                raise GeometryError(
+                    .connectivity,
+                    "b.as_face().as_boundary_loop() is not fixed point",
+                )
             if self.face(self.halfedge(b)) != self.as_face(b):
-                raise Error("bl.halfedge().face() is not bl")
+                raise GeometryError(
+                    .connectivity, "bl.halfedge().face() is not bl"
+                )
             if not self.is_boundary_loop(self.face(self.halfedge(b))):
-                raise Error("bl.halfedge().face() is not a boundary loop")
+                raise GeometryError(
+                    .connectivity, "bl.halfedge().face() is not a boundary loop"
+                )
             var first = self.halfedge(b)
             var cur = first
             var count = 0
             while True:
                 if not self.is_boundary_loop(self.face(cur)):
-                    raise Error(
-                        "walking around boundary loop yielded he.face() which"
-                        " is not a boundary loop"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            "walking around boundary loop yielded he.face()"
+                            " which is not a boundary loop"
+                        ),
                     )
                 if self.as_boundary_loop(self.face(cur)) != b:
-                    raise Error(
-                        "(boundary loop) face.halfedge doesn't match"
-                        " halfedge.face"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            "(boundary loop) face.halfedge doesn't match"
+                            " halfedge.face"
+                        ),
                     )
                 cur = self.next(cur)
                 count += 1
                 if count > self._n_halfedges_count:
-                    raise Error("(boundary loop) next forms non-face loop")
+                    raise GeometryError(
+                        .connectivity,
+                        "(boundary loop) next forms non-face loop",
+                    )
                 if cur == first:
                     break
             if count < 2:
-                raise Error("(boundary loop) face of degree < 2")
+                raise GeometryError(
+                    .connectivity, "(boundary loop) face of degree < 2"
+                )
 
         # == Halfedge neighborhoods
         var seen = List[Bool](
@@ -4181,23 +4333,33 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         for h in self.halfedges():
             if not self.is_interior(h):
                 if h == self.halfedge(self.edge(h)):
-                    raise Error("exterior halfedge is e.halfedge()")
+                    raise GeometryError(
+                        .connectivity, "exterior halfedge is e.halfedge()"
+                    )
                 if not self.is_interior(self.twin(h)):
-                    raise Error("he and he.twin() are both exterior")
+                    raise GeometryError(
+                        .connectivity, "he and he.twin() are both exterior"
+                    )
             if self.vertex(h) != self.vertex(self.next(self.twin(h))):
-                raise Error("halfedge vertices don't match")
+                raise GeometryError(
+                    .connectivity, "halfedge vertices don't match"
+                )
             if seen[h.index()]:
                 continue
             var cur = h
             var count = 0
             while True:
                 if self.face(cur) != self.face(h):
-                    raise Error("he.next.**.face doesn't match he.face")
+                    raise GeometryError(
+                        .connectivity, "he.next.**.face doesn't match he.face"
+                    )
                 seen[cur.index()] = True
                 cur = self.next(cur)
                 count += 1
                 if count > self._n_halfedges_count:
-                    raise Error("next forms non-face loop")
+                    raise GeometryError(
+                        .connectivity, "next forms non-face loop"
+                    )
                 if cur == h:
                     break
 
@@ -4206,9 +4368,14 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             var count = 0
             for h in self.outgoing_halfedges(v):
                 if count > self._n_halfedges_count:
-                    raise Error("vertex outgoing halfedges has bad cycle")
+                    raise GeometryError(
+                        .connectivity, "vertex outgoing halfedges has bad cycle"
+                    )
                 if self.vertex(h) != v:
-                    raise Error("vertex.halfedge doesn't match halfedge.vertex")
+                    raise GeometryError(
+                        .connectivity,
+                        "vertex.halfedge doesn't match halfedge.vertex",
+                    )
                 count += 1
 
         # == Boundary rules
@@ -4218,17 +4385,26 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 if not self.is_interior(h):
                     boundary_count += 1
             if boundary_count > 1:
-                raise Error("multiple boundaries incident on vertex")
+                raise GeometryError(
+                    .connectivity, "multiple boundaries incident on vertex"
+                )
             if boundary_count > 0:
                 if not self.is_interior(self.halfedge(v)):
-                    raise Error("v.halfedge() is exterior")
+                    raise GeometryError(
+                        .connectivity, "v.halfedge() is exterior"
+                    )
                 if self.is_interior(self.twin(self.halfedge(v))):
-                    raise Error(
-                        "v.halfedge() does not border boundary on a boundary"
-                        " vertex"
+                    raise GeometryError(
+                        .connectivity,
+                        (
+                            "v.halfedge() does not border boundary on a"
+                            " boundary vertex"
+                        ),
                     )
                 if not self.is_boundary(v):
-                    raise Error("computed v.is_boundary is wrong")
+                    raise GeometryError(
+                        .connectivity, "computed v.is_boundary is wrong"
+                    )
 
     # ===------------------------------------------------------------------=== #
     # Private methods
@@ -4385,15 +4561,17 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._f_halfedge_arr[f.index()] = _Index(h.index())
 
     @staticmethod
-    def _grown(capacity: Int, need: Int) raises -> Int:
+    def _grown(capacity: Int, need: Int) raises GeometryError -> Int:
         """Returns the doubled capacity (geometry-central's growth), at most
         what `MESH_INDEX` can index; raises if that is less than `need`."""
         var n = min(max(2 * capacity, need), _MAX_INDEX + 1)
         if n < need:
-            raise Error("ManifoldSurfaceMesh: too large for MESH_INDEX")
+            raise GeometryError(
+                .value, "ManifoldSurfaceMesh: too large for MESH_INDEX"
+            )
         return n
 
-    def _new_vertex(mut self) raises -> Vertex:
+    def _new_vertex(mut self) raises GeometryError -> Vertex:
         """Adds a new vertex and returns it."""
         if self._n_vertices_fill_count >= self._n_vertices_capacity_count:
             var n = Self._grown(
@@ -4408,7 +4586,9 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._is_compressed = False
         return self._vertex_at(self._n_vertices_fill_count - 1)
 
-    def _new_edge_triple(mut self, on_boundary: Bool) raises -> Halfedge:
+    def _new_edge_triple(
+        mut self, on_boundary: Bool
+    ) raises GeometryError -> Halfedge:
         """Adds a new edge and its two halfedges, and returns the edge's
         halfedge; `on_boundary` if one of them will be exterior."""
         if self._n_halfedges_fill_count + 1 >= self._n_halfedges_capacity_count:
@@ -4430,7 +4610,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._is_compressed = False
         return self._halfedge_at(self._n_halfedges_fill_count - 2)
 
-    def _new_face(mut self) raises -> Face:
+    def _new_face(mut self) raises GeometryError -> Face:
         """Adds a new face and returns it."""
         if (
             self._n_faces_fill_count + self._n_boundary_loops_fill_count
@@ -4443,7 +4623,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
         self._is_compressed = False
         return self._face_at(self._n_faces_fill_count - 1)
 
-    def _new_boundary_loop(mut self) raises -> Face:
+    def _new_boundary_loop(mut self) raises GeometryError -> Face:
         """Adds a new boundary loop, and returns it as its face."""
         if (
             self._n_faces_fill_count + self._n_boundary_loops_fill_count
@@ -4458,7 +4638,7 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
             self._n_faces_capacity_count - self._n_boundary_loops_fill_count
         )
 
-    def _expand_face_storage(mut self) raises:
+    def _expand_face_storage(mut self) raises GeometryError:
         """Doubles the face array, moving the boundary loops (stored from
         the back) to its new end."""
         var old = self._n_faces_capacity_count
@@ -4529,34 +4709,38 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
 
     # --- Validation ---
 
-    def _validate_vertex(self, i: Int, msg: StaticString) raises:
+    def _validate_vertex(self, i: Int, msg: StaticString) raises GeometryError:
         """Raises `msg` if `i` is not a live vertex index."""
         if (
             i < 0
             or i >= self._n_vertices_fill_count
             or Int(self._v_halfedge_arr[i]) == INVALID_IND
         ):
-            raise Error(t"{msg} - bad vertex reference")
+            raise GeometryError(.connectivity, t"{msg} - bad vertex reference")
 
-    def _validate_halfedge(self, i: Int, msg: StaticString) raises:
+    def _validate_halfedge(
+        self, i: Int, msg: StaticString
+    ) raises GeometryError:
         """Raises `msg` if `i` is not a live halfedge index."""
         if (
             i < 0
             or i >= self._n_halfedges_fill_count
             or Int(self._he_next_arr[i]) == INVALID_IND
         ):
-            raise Error(t"{msg} - bad halfedge reference")
+            raise GeometryError(
+                .connectivity, t"{msg} - bad halfedge reference"
+            )
 
-    def _validate_edge(self, i: Int, msg: StaticString) raises:
+    def _validate_edge(self, i: Int, msg: StaticString) raises GeometryError:
         """Raises `msg` if `i` is not a live edge index."""
         if (
             i < 0
             or i >= self._n_edges_fill_count
             or Int(self._he_next_arr[2 * i]) == INVALID_IND
         ):
-            raise Error(t"{msg} - bad edge reference")
+            raise GeometryError(.connectivity, t"{msg} - bad edge reference")
 
-    def _validate_face(self, i: Int, msg: StaticString) raises:
+    def _validate_face(self, i: Int, msg: StaticString) raises GeometryError:
         """Raises `msg` if `i` is not a live face or boundary loop index."""
         if (
             i < 0
@@ -4569,4 +4753,4 @@ struct ManifoldSurfaceMesh(Copyable, ElementMesh, Movable):
                 - self._n_boundary_loops_fill_count
             )
         ):
-            raise Error(t"{msg} - bad face reference")
+            raise GeometryError(.connectivity, t"{msg} - bad face reference")

@@ -45,6 +45,7 @@ var on_cs = cs.interpolate_across_a(positions)  # VertexData on cs.mesh()
 
 from molina import CSRMatrix
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     displacement_length,
 )
@@ -411,24 +412,24 @@ struct CommonSubdivision(Copyable, Movable):
         """
         return Bool(self._mesh)
 
-    def mesh(ref self) raises -> ref[self] ManifoldSurfaceMesh:
+    def mesh(ref self) raises GeometryError -> ref[self] ManifoldSurfaceMesh:
         """Returns the subdivision as a mesh.
 
         Returns:
             A reference to it.
 
         Raises:
-            Error: If `construct_mesh()` has not built it.
+            GeometryError: If `construct_mesh()` has not built it.
         """
         guard case .some(ref mesh) = self._mesh else:
-            raise Error(_NO_MESH)
+            raise GeometryError(.state, _NO_MESH)
         # SAFETY: the mesh is part of `self`, so it lives as long as the
         # reference's origin, `self`.
         return Pointer(to=mesh).unsafe_origin_cast[origin_of(self)]()[]
 
     def construct_mesh(
         mut self, triangulate: Bool = True, skip_if_built: Bool = True
-    ) raises:
+    ) raises GeometryError:
         """Builds the subdivision as a mesh, with each vertex's point and
         each face's faces of `A` and `B`.
 
@@ -439,7 +440,7 @@ struct CommonSubdivision(Copyable, Movable):
                 to True).
 
         Raises:
-            Error: If the crossings do not make a manifold mesh.
+            GeometryError: If the crossings do not make a manifold mesh.
         """
         if self._mesh and skip_if_built:
             return
@@ -452,15 +453,15 @@ struct CommonSubdivision(Copyable, Movable):
         if triangulate:
             self.triangulate_mesh()
 
-    def triangulate_mesh(mut self) raises:
+    def triangulate_mesh(mut self) raises GeometryError:
         """Triangulates the subdivision mesh's faces (each a fan), keeping
         their faces of `A` and `B`, then compresses it.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         guard case .some(ref mesh) = self._mesh else:
-            raise Error(_NO_MESH)
+            raise GeometryError(.state, _NO_MESH)
         var face_a = FaceData[Face](mesh, Face())
         var face_b = FaceData[Face](mesh, Face())
         var faces = List[Face]()
@@ -484,7 +485,7 @@ struct CommonSubdivision(Copyable, Movable):
             self.source_face_a.append(face_a[f])
             self.source_face_b.append(face_b[f])
 
-    def build_simple_mesh(self) raises -> SimplePolygonMesh:
+    def build_simple_mesh(self) raises GeometryError -> SimplePolygonMesh:
         """Returns the subdivision as a polygon mesh (with zero positions),
         which needs no manifold structure.
 
@@ -493,7 +494,7 @@ struct CommonSubdivision(Copyable, Movable):
             `EDGE_PARALLEL` markers.
 
         Raises:
-            Error: If the crossings are inconsistent.
+            GeometryError: If the crossings are inconsistent.
         """
         var data = self._mesh_data()
         var positions = List[Vector3](
@@ -507,7 +508,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def interpolate_across_a(
         self, data_a: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Interpolates values at `A`'s vertices to the subdivision's.
 
         Args:
@@ -517,7 +518,7 @@ struct CommonSubdivision(Copyable, Movable):
             The value at each vertex of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         ref mesh = self.mesh()
         var out = VertexData[Float64](mesh, 0.0)
@@ -529,7 +530,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def interpolate_across_a(
         self, data_a: VertexData[Vector3]
-    ) raises -> VertexData[Vector3]:
+    ) raises GeometryError -> VertexData[Vector3]:
         """Interpolates vectors at `A`'s vertices (positions, say) to the
         subdivision's.
 
@@ -540,7 +541,7 @@ struct CommonSubdivision(Copyable, Movable):
             The vector at each vertex of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         ref mesh = self.mesh()
         var out = VertexData[Vector3](mesh, Vector3.zero())
@@ -552,7 +553,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def interpolate_across_b(
         self, data_b: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Interpolates values at `B`'s vertices to the subdivision's.
 
         Args:
@@ -562,7 +563,7 @@ struct CommonSubdivision(Copyable, Movable):
             The value at each vertex of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         ref mesh = self.mesh()
         var out = VertexData[Float64](mesh, 0.0)
@@ -574,7 +575,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def interpolate_across_b(
         self, data_b: VertexData[Vector3]
-    ) raises -> VertexData[Vector3]:
+    ) raises GeometryError -> VertexData[Vector3]:
         """Interpolates vectors at `B`'s vertices to the subdivision's.
 
         Args:
@@ -584,7 +585,7 @@ struct CommonSubdivision(Copyable, Movable):
             The vector at each vertex of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         ref mesh = self.mesh()
         var out = VertexData[Vector3](mesh, Vector3.zero())
@@ -596,7 +597,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def copy_from_a[
         T: Copyable & Deinitable
-    ](self, data_a: FaceData[T], fill: T) raises -> FaceData[T]:
+    ](self, data_a: FaceData[T], fill: T) raises GeometryError -> FaceData[T]:
         """Copies values on `A`'s faces to the subdivision's faces in them.
 
         Parameters:
@@ -610,7 +611,7 @@ struct CommonSubdivision(Copyable, Movable):
             The value on each face of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         ref mesh = self.mesh()
         var out = FaceData[T](mesh, fill)
@@ -620,7 +621,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def copy_from_b[
         T: Copyable & Deinitable
-    ](self, data_b: FaceData[T], fill: T) raises -> FaceData[T]:
+    ](self, data_b: FaceData[T], fill: T) raises GeometryError -> FaceData[T]:
         """Copies values on `B`'s faces to the subdivision's faces in them.
 
         Parameters:
@@ -634,7 +635,7 @@ struct CommonSubdivision(Copyable, Movable):
             The value on each face of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         ref mesh = self.mesh()
         var out = FaceData[T](mesh, fill)
@@ -642,7 +643,7 @@ struct CommonSubdivision(Copyable, Movable):
             out[f] = data_b[self.source_face_b[f.index()]].copy()
         return out^
 
-    def interpolation_matrix_a(self) raises -> CSRMatrix:
+    def interpolation_matrix_a(self) raises GeometryError -> CSRMatrix:
         """Returns the matrix taking values at `A`'s vertices (by dense
         index) to the subdivision's: each row the point's barycentric
         weights.
@@ -651,11 +652,11 @@ struct CommonSubdivision(Copyable, Movable):
             The `n_vertices(subdivision) x n_vertices(A)` matrix.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         return self._interpolation_matrix(True)
 
-    def interpolation_matrix_b(self) raises -> CSRMatrix:
+    def interpolation_matrix_b(self) raises GeometryError -> CSRMatrix:
         """Returns the matrix taking values at `B`'s vertices (by dense
         index) to the subdivision's.
 
@@ -663,13 +664,13 @@ struct CommonSubdivision(Copyable, Movable):
             The `n_vertices(subdivision) x n_vertices(B)` matrix.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         return self._interpolation_matrix(False)
 
     def interpolate_edge_lengths_a(
         self, lengths_a: EdgeData[Float64]
-    ) raises -> EdgeData[Float64]:
+    ) raises GeometryError -> EdgeData[Float64]:
         """Returns the subdivision's edge lengths measured in `A`'s faces.
 
         Args:
@@ -679,14 +680,14 @@ struct CommonSubdivision(Copyable, Movable):
             The length of each edge of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built, or an edge is in no face of
-                `A`.
+            GeometryError: If the mesh was not built, or an edge is in no face
+                of `A`.
         """
         return self._interpolate_edge_lengths(True, lengths_a)
 
     def interpolate_edge_lengths_b(
         self, lengths_b: EdgeData[Float64]
-    ) raises -> EdgeData[Float64]:
+    ) raises GeometryError -> EdgeData[Float64]:
         """Returns the subdivision's edge lengths measured in `B`'s faces
         (equal to `A`'s up to rounding when `B` is an intrinsic
         triangulation of `A`).
@@ -698,14 +699,14 @@ struct CommonSubdivision(Copyable, Movable):
             The length of each edge of the subdivision mesh.
 
         Raises:
-            Error: If the mesh was not built, or an edge is in no face of
-                `B`.
+            GeometryError: If the mesh was not built, or an edge is in no face
+                of `B`.
         """
         return self._interpolate_edge_lengths(False, lengths_b)
 
     def vertex_galerkin_mass_matrix_from_positions_a(
         self, positions_a: VertexData[Vector3]
-    ) raises -> CSRMatrix:
+    ) raises GeometryError -> CSRMatrix:
         """Returns the subdivision's Galerkin mass matrix, its vertices
         placed by `A`'s positions.
 
@@ -716,7 +717,7 @@ struct CommonSubdivision(Copyable, Movable):
             The matrix.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         var geom = VertexPositionGeometry(
             self.mesh().copy(),
@@ -727,7 +728,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def vertex_galerkin_mass_matrix_from_positions_b(
         self, positions_b: VertexData[Vector3]
-    ) raises -> CSRMatrix:
+    ) raises GeometryError -> CSRMatrix:
         """Returns the subdivision's Galerkin mass matrix, its vertices
         placed by `B`'s positions.
 
@@ -738,7 +739,7 @@ struct CommonSubdivision(Copyable, Movable):
             The matrix.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         var geom = VertexPositionGeometry(
             self.mesh().copy(),
@@ -749,7 +750,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def vertex_galerkin_mass_matrix_from_lengths_a(
         self, lengths_a: EdgeData[Float64]
-    ) raises -> CSRMatrix:
+    ) raises GeometryError -> CSRMatrix:
         """Returns the subdivision's Galerkin mass matrix from `A`'s edge
         lengths.
 
@@ -760,7 +761,7 @@ struct CommonSubdivision(Copyable, Movable):
             The matrix.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         var geom = EdgeLengthGeometry(
             self.mesh().copy(),
@@ -771,7 +772,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def vertex_galerkin_mass_matrix_from_lengths_b(
         self, lengths_b: EdgeData[Float64]
-    ) raises -> CSRMatrix:
+    ) raises GeometryError -> CSRMatrix:
         """Returns the subdivision's Galerkin mass matrix from `B`'s edge
         lengths.
 
@@ -782,7 +783,7 @@ struct CommonSubdivision(Copyable, Movable):
             The matrix.
 
         Raises:
-            Error: If the mesh was not built.
+            GeometryError: If the mesh was not built.
         """
         var geom = EdgeLengthGeometry(
             self.mesh().copy(),
@@ -805,7 +806,9 @@ struct CommonSubdivision(Copyable, Movable):
             return 0
         return len(ids) - 2
 
-    def _interpolation_matrix(self, on_a: Bool) raises -> CSRMatrix:
+    def _interpolation_matrix(
+        self, on_a: Bool
+    ) raises GeometryError -> CSRMatrix:
         """Returns `interpolation_matrix_a()` or `_b()`."""
         ref mesh = self.mesh()
         ref src = self.mesh_a if on_a else self.mesh_b
@@ -844,7 +847,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def _interpolate_edge_lengths(
         self, on_a: Bool, lengths: EdgeData[Float64]
-    ) raises -> EdgeData[Float64]:
+    ) raises GeometryError -> EdgeData[Float64]:
         """Returns `interpolate_edge_lengths_a()` or `_b()`."""
         ref mesh = self.mesh()
         ref src = self.mesh_a if on_a else self.mesh_b
@@ -857,8 +860,9 @@ struct CommonSubdivision(Copyable, Movable):
             var tip = pp.pos_a if on_a else pp.pos_b
             var f = shared_face(src, tail, tip)
             if f == Face():
-                raise Error(
-                    "a common subdivision edge is in no face of its mesh"
+                raise GeometryError(
+                    .index,
+                    "a common subdivision edge is in no face of its mesh",
                 )
             var a = tail.in_face(src, f).face_coords
             var b = tip.in_face(src, f).face_coords
@@ -871,7 +875,7 @@ struct CommonSubdivision(Copyable, Movable):
             out[e] = displacement_length(b - a, fl)
         return out^
 
-    def _mesh_data(self) raises -> _MeshData:
+    def _mesh_data(self) raises GeometryError -> _MeshData:
         """Returns the subdivision's faces (over the non-marker points), and
         each face's faces of `A` and `B`: geometry-central's
         `constructMeshData`."""
@@ -894,8 +898,9 @@ struct CommonSubdivision(Copyable, Movable):
                 if p.intersection_type != CSIntersectionType.EDGE_PARALLEL:
                     c.append(ids[along[k]])
                 if p.intersection_type == CSIntersectionType.VERTEX_VERTEX:
-                    raise Error(
-                        "common subdivision: a vertex in the middle of an edge"
+                    raise GeometryError(
+                        .internal,
+                        "common subdivision: a vertex in the middle of an edge",
                     )
             c.append(ids[along[len(along) - 1]])
             crossings[e] = c^
@@ -926,7 +931,7 @@ struct CommonSubdivision(Copyable, Movable):
 
     def _source_face_a(
         self, new_f: List[Int], parents: List[Int]
-    ) raises -> Face:
+    ) raises GeometryError -> Face:
         """Returns the face of `A` a face of the subdivision lies in: the
         face of `A` beside its first face or edge point (else vertex) that
         all its points are in or on."""
@@ -972,7 +977,9 @@ struct CommonSubdivision(Copyable, Movable):
                     break
             if good:
                 return g
-        raise Error("common subdivision: could not find a face of A")
+        raise GeometryError(
+            .internal, "common subdivision: could not find a face of A"
+        )
 
 
 @fieldwise_init
@@ -996,7 +1003,7 @@ struct _MeshData(Movable):
 
 def slice_face(
     pij: List[Int], pjk: List[Int], pki: List[Int]
-) raises -> List[List[Int]]:
+) raises GeometryError -> List[List[Int]]:
     """Cuts a triangle of `B` into the faces of the subdivision, from the
     points along its three sides (each from its tail to its tip, ends
     included).
@@ -1010,7 +1017,7 @@ def slice_face(
         The faces, as lists of points.
 
     Raises:
-        Error: If the crossing counts are inconsistent.
+        GeometryError: If the crossing counts are inconsistent.
     """
     if len(pij) >= len(pjk) and len(pij) >= len(pki):
         return slice_nicely_ordered_face(pij, pjk, pki)
@@ -1032,7 +1039,7 @@ def _drop_adjacent_duplicates(var v: List[Int]) -> List[Int]:
 
 def slice_nicely_ordered_face(
     pij: List[Int], pjk: List[Int], pki: List[Int]
-) raises -> List[List[Int]]:
+) raises GeometryError -> List[List[Int]]:
     """Cuts a triangle whose first side has the most crossings
     (`slice_face()`).
 
@@ -1045,7 +1052,7 @@ def slice_nicely_ordered_face(
         The faces.
 
     Raises:
-        Error: If the crossing counts are inconsistent.
+        GeometryError: If the crossing counts are inconsistent.
     """
     var nij = len(pij) - 2
     var njk = len(pjk) - 2
@@ -1077,9 +1084,12 @@ def slice_nicely_ordered_face(
         return faces^
     # three corners and a middle
     if (nij + njk + nki) % 2 != 0:
-        raise Error(
-            "slice_face: crossing counts obeying the triangle inequality must"
-            " sum to an even number"
+        raise GeometryError(
+            .value,
+            (
+                "slice_face: crossing counts obeying the triangle inequality"
+                " must sum to an even number"
+            ),
         )
     var ci = (nij - njk + nki) // 2
     var cj = (njk - nki + nij) // 2

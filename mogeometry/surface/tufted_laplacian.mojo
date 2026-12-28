@@ -64,6 +64,7 @@ from std.math import atan2
 from molina import CSRMatrix
 from molina.parallel import chunk_scratch, num_chunks, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.halfedge_element_types import EdgeData
@@ -133,7 +134,7 @@ struct TuftedCover(Movable):
         self.vertex_parents = vertex_parents^
         self.n_input_vertices = n_input_vertices
 
-    def fold(self, matrix: CSRMatrix) raises -> CSRMatrix:
+    def fold(self, matrix: CSRMatrix) raises GeometryError -> CSRMatrix:
         """Returns a matrix on the cover's vertices folded onto the soup's:
         each entry added at its rows' and columns' parents (`P^T A P`).
 
@@ -144,15 +145,18 @@ struct TuftedCover(Movable):
             The `n_input_vertices x n_input_vertices` matrix.
 
         Raises:
-            Error: If `matrix` is not indexed by cover vertex, or a vertex
-                parent is out of range.
+            GeometryError: If `matrix` is not indexed by cover vertex, or a
+                vertex parent is out of range.
         """
         var n = len(self.vertex_parents)
         var shape = matrix.shape()
         if shape[0] != n or shape[1] != n:
-            raise Error(
-                t"TuftedCover.fold: expected a {n} x {n} matrix, found"
-                t" {shape[0]} x {shape[1]}"
+            raise GeometryError(
+                .shape,
+                (
+                    t"TuftedCover.fold: expected a {n} x {n} matrix, found"
+                    t" {shape[0]} x {shape[1]}"
+                ),
             )
         # Summed bit for bit as `CSRMatrix.from_coo` sums the triplets of
         # `matrix.to_coo()` with their indices replaced by the parents:
@@ -174,7 +178,9 @@ struct TuftedCover(Movable):
         for i in range(n):
             var p = parents.unsafe_offset(i)[]
             if p < 0 or p >= n_in:
-                raise Error("TuftedCover.fold: a vertex parent is out of range")
+                raise GeometryError(
+                    .index, "TuftedCover.fold: a vertex parent is out of range"
+                )
             rp.unsafe_offset(p + 1)[] += (
                 mp.unsafe_offset(i + 1)[] - mp.unsafe_offset(i)[]
             )
@@ -201,7 +207,7 @@ struct TuftedCover(Movable):
             fp.unsafe_offset(p)[] = at
         return _csr_from_row_runs(n_in, n_in, row_start, cols, vals)
 
-    def laplacian(mut self) raises -> CSRMatrix:
+    def laplacian(mut self) raises GeometryError -> CSRMatrix:
         """Returns the cover's cotan Laplacian folded onto the soup's
         vertices (not halved).
 
@@ -214,7 +220,7 @@ struct TuftedCover(Movable):
             The Laplacian.
 
         Raises:
-            Error: If the cotan weights cannot be computed, or a vertex
+            GeometryError: If the cotan weights cannot be computed, or a vertex
                 parent is out of range.
         """
         self.geometry.require[Quantity.EDGE_COTAN_WEIGHTS]()
@@ -222,8 +228,9 @@ struct TuftedCover(Movable):
         ref weights = self.geometry.edge_cotan_weights()
         var n = len(self.vertex_parents)
         if mesh.n_vertices() != n:
-            raise Error(
-                "TuftedCover.laplacian: a parent is needed for every vertex"
+            raise GeometryError(
+                .shape,
+                "TuftedCover.laplacian: a parent is needed for every vertex",
             )
         var ends = List[Int](capacity=2 * mesh.n_edges())
         var edge_weights = List[Float64](capacity=mesh.n_edges())
@@ -238,7 +245,7 @@ struct TuftedCover(Movable):
         self.geometry.unrequire[Quantity.EDGE_COTAN_WEIGHTS]()
         return out^
 
-    def vertex_lumped_mass_matrix(mut self) raises -> CSRMatrix:
+    def vertex_lumped_mass_matrix(mut self) raises GeometryError -> CSRMatrix:
         """Returns the cover's lumped mass matrix folded onto the soup's
         vertices (not halved).
 
@@ -252,16 +259,19 @@ struct TuftedCover(Movable):
             The diagonal mass matrix.
 
         Raises:
-            Error: If the dual areas cannot be computed, or a vertex
+            GeometryError: If the dual areas cannot be computed, or a vertex
                 parent is out of range.
         """
         self.geometry.require[Quantity.VERTEX_DUAL_AREAS]()
         ref mesh = self.geometry.mesh()
         ref dual = self.geometry.vertex_dual_areas()
         if mesh.n_vertices() != len(self.vertex_parents):
-            raise Error(
-                "TuftedCover.vertex_lumped_mass_matrix: a parent is needed"
-                " for every vertex"
+            raise GeometryError(
+                .shape,
+                (
+                    "TuftedCover.vertex_lumped_mass_matrix: a parent is needed"
+                    " for every vertex"
+                ),
             )
         var n_in = self.n_input_vertices
         # -0 + x is x, bit for bit, so each sum starts at its first term
@@ -271,9 +281,12 @@ struct TuftedCover(Movable):
         for v in mesh.vertices():
             var p = self.vertex_parents[v.index()]
             if p < 0 or p >= n_in:
-                raise Error(
-                    "TuftedCover.vertex_lumped_mass_matrix: a vertex parent"
-                    " is out of range"
+                raise GeometryError(
+                    .index,
+                    (
+                        "TuftedCover.vertex_lumped_mass_matrix: a vertex parent"
+                        " is out of range"
+                    ),
                 )
             sums[p] += dual[v]
             if not covered[p]:
@@ -298,7 +311,7 @@ def build_intrinsic_tufted_cover(
     positions: List[Vector3],
     relative_mollification_factor: Float64 = 0.0,
     sort_by_angle: Bool = False,
-) raises -> TuftedCover:
+) raises GeometryError -> TuftedCover:
     """Builds the intrinsic Delaunay tufted cover of a triangle soup.
 
     The soup's edges are the distinct vertex pairs its triangles use, each
@@ -325,16 +338,19 @@ def build_intrinsic_tufted_cover(
         The cover.
 
     Raises:
-        Error: If a face is not a triangle or repeats a vertex, a vertex
+        GeometryError: If a face is not a triangle or repeats a vertex, a vertex
             is unused, or a position is missing.
     """
     var corners = List[Int](capacity=3 * len(triangles))
     for f in range(len(triangles)):
         ref t = triangles[f]
         if len(t) != 3:
-            raise Error(
-                t"build_intrinsic_tufted_cover: face {f} has {len(t)} vertices;"
-                t" expected a triangle"
+            raise GeometryError(
+                .unsupported,
+                (
+                    t"build_intrinsic_tufted_cover: face {f} has"
+                    t" {len(t)} vertices; expected a triangle"
+                ),
             )
         corners.append(t[0])
         corners.append(t[1])
@@ -442,7 +458,9 @@ def _group_by_key(keys: List[Int], n_keys: Int) -> _Groups:
     return _Groups(order^, start^)
 
 
-def _check_soup_serial(corners: List[Int], positions: List[Vector3]) raises:
+def _check_soup_serial(
+    corners: List[Int], positions: List[Vector3]
+) raises GeometryError:
     """Raises `build_intrinsic_tufted_cover_flat`'s error for a bad soup, in
     the order the checks are documented (the parallel checks rerun
     serially for the message)."""
@@ -451,9 +469,12 @@ def _check_soup_serial(corners: List[Int], positions: List[Vector3]) raises:
     var largest = -1
     for s in range(n_sides):
         if corners[s] < 0:
-            raise Error(
-                t"build_intrinsic_tufted_cover: negative vertex index"
-                t" {corners[s]}"
+            raise GeometryError(
+                .connectivity,
+                (
+                    t"build_intrinsic_tufted_cover: negative vertex index"
+                    t" {corners[s]}"
+                ),
             )
         largest = max(largest, corners[s])
     for f in range(n_faces):
@@ -461,13 +482,17 @@ def _check_soup_serial(corners: List[Int], positions: List[Vector3]) raises:
         var b = corners[3 * f + 1]
         var c = corners[3 * f + 2]
         if a == b or b == c or c == a:
-            raise Error(
-                t"build_intrinsic_tufted_cover: face {f} repeats a vertex"
+            raise GeometryError(
+                .connectivity,
+                t"build_intrinsic_tufted_cover: face {f} repeats a vertex",
             )
     if largest >= len(positions):
-        raise Error(
-            t"build_intrinsic_tufted_cover: {len(positions)} positions for"
-            t" vertex indices up to {largest}"
+        raise GeometryError(
+            .shape,
+            (
+                t"build_intrinsic_tufted_cover: {len(positions)} positions for"
+                t" vertex indices up to {largest}"
+            ),
         )
 
 
@@ -476,7 +501,7 @@ def build_intrinsic_tufted_cover_flat(
     positions: List[Vector3],
     relative_mollification_factor: Float64 = 0.0,
     sort_by_angle: Bool = False,
-) raises -> TuftedCover:
+) raises GeometryError -> TuftedCover:
     """Builds the intrinsic Delaunay tufted cover of a triangle soup given
     as one flat list of corners: `build_intrinsic_tufted_cover` without a
     list per triangle.
@@ -494,14 +519,17 @@ def build_intrinsic_tufted_cover_flat(
         The cover.
 
     Raises:
-        Error: If the list's length is not a multiple of three, a
+        GeometryError: If the list's length is not a multiple of three, a
             triangle repeats a vertex, a vertex is unused, or a position
             is missing.
     """
     if len(corners) % 3 != 0:
-        raise Error(
-            t"build_intrinsic_tufted_cover: {len(corners)} corners is not a"
-            t" whole number of triangles"
+        raise GeometryError(
+            .shape,
+            (
+                t"build_intrinsic_tufted_cover: {len(corners)} corners is not a"
+                t" whole number of triangles"
+            ),
         )
     var n_sides = len(corners)
     var n_faces = n_sides // 3
@@ -535,7 +563,9 @@ def build_intrinsic_tufted_cover_flat(
     for c in range(n_face_chunks):
         if chunk_max[c] < 0 and n_faces > 0:
             _check_soup_serial(corners, positions)
-            raise Error("build_intrinsic_tufted_cover: invalid triangles")
+            raise GeometryError(
+                .connectivity, "build_intrinsic_tufted_cover: invalid triangles"
+            )
         # not `chunk_max[c] + 1`, which overflows for the largest index
         if chunk_max[c] >= len(positions):
             _check_soup_serial(corners, positions)
@@ -867,8 +897,9 @@ def build_intrinsic_tufted_cover_flat(
     var by_tail = _group_by_key(cover_vertex, n_vertices)
     for v in range(n_vertices):
         if by_tail.start[v + 1] == by_tail.start[v]:
-            raise Error(
-                t"build_intrinsic_tufted_cover: unreferenced vertex {v}"
+            raise GeometryError(
+                .connectivity,
+                t"build_intrinsic_tufted_cover: unreferenced vertex {v}",
             )
     # SAFETY: Every cover side is in the group of its tail, so `find_orbits()`
     # writes every entry of both lists, and reads none before.
@@ -1053,7 +1084,7 @@ def build_tufted_laplacian(
     triangles: List[List[Int]],
     positions: List[Vector3],
     relative_mollification_factor: Float64 = 0.0,
-) raises -> TuftedLaplacian:
+) raises GeometryError -> TuftedLaplacian:
     """Builds the tufted Laplacian and lumped mass matrix of a triangle
     soup.
 
@@ -1071,7 +1102,7 @@ def build_tufted_laplacian(
         The Laplacian and mass matrix, on the soup's vertices.
 
     Raises:
-        Error: If `build_intrinsic_tufted_cover` does.
+        GeometryError: If `build_intrinsic_tufted_cover` does.
     """
     var cover = build_intrinsic_tufted_cover(
         triangles, positions, relative_mollification_factor, True
@@ -1084,7 +1115,7 @@ def build_tufted_laplacian(
 def build_tufted_laplacian(
     mut geom: VertexPositionGeometry,
     relative_mollification_factor: Float64 = 0.0,
-) raises -> TuftedLaplacian:
+) raises GeometryError -> TuftedLaplacian:
     """Builds the tufted Laplacian and lumped mass matrix of a triangle
     mesh with positions (geometry-central's `buildTuftedLaplacian`).
 
@@ -1097,11 +1128,14 @@ def build_tufted_laplacian(
         The Laplacian and mass matrix, in the mesh's vertex order.
 
     Raises:
-        Error: If the mesh is not compressed or a face is not a triangle.
+        GeometryError: If the mesh is not compressed or a face is not a
+            triangle.
     """
     ref mesh = geom.mesh()
     if not mesh.is_compressed():
-        raise Error("build_tufted_laplacian: the mesh must be compressed")
+        raise GeometryError(
+            .unsupported, "build_tufted_laplacian: the mesh must be compressed"
+        )
     var triangles = List[List[Int]](capacity=mesh.n_faces())
     for f in mesh.faces():
         var t = List[Int]()

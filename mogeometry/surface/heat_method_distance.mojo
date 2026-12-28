@@ -63,6 +63,7 @@ from molina import (
     real_vector,
 )
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.halfedge_element_types import Vertex, VertexData
@@ -77,7 +78,7 @@ from mogeometry.utilities.vector3 import Vector3
 
 def heat_method_distance(
     mut geom: Some[IntrinsicGeometry], v: Vertex
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns the geodesic distance from one vertex, by the heat method
     with the default options (one solver, used once).
 
@@ -89,7 +90,7 @@ def heat_method_distance(
         The distance at each vertex.
 
     Raises:
-        Error: If a face is not a triangle, or a system does not factor.
+        GeometryError: If a face is not a triangle, or a system does not factor.
     """
     var solver = HeatMethodDistanceSolver(geom)
     return solver.compute_distance(geom, v)
@@ -121,7 +122,7 @@ def _systems(
     n_parents: Int = 0,
     var laplacian: Optional[CSRMatrix] = None,
     var mass: Optional[CSRMatrix] = None,
-) raises -> _Systems:
+) raises GeometryError -> _Systems:
     """Factors the heat and Poisson systems of a geometry and copies its
     per-face data. With `parents` (a tufted cover's `vertex_parents`), the
     face data are folded onto the `n_parents` vertices the cover's
@@ -200,16 +201,23 @@ def _systems(
     return out^
 
 
-def _check_square(a: CSRMatrix, n: Int, what: StaticString) raises:
+def _check_square(
+    a: CSRMatrix, n: Int, what: StaticString
+) raises GeometryError:
     """Raises unless `a` is `n x n`."""
     if a.shape()[0] != n or a.shape()[1] != n:
-        raise Error(
-            t"HeatMethodDistanceSolver: expected a {n} x {n} {what}, found"
-            t" {a.shape()[0]} x {a.shape()[1]}"
+        raise GeometryError(
+            .shape,
+            (
+                t"HeatMethodDistanceSolver: expected a {n} x {n} {what}, found"
+                t" {a.shape()[0]} x {a.shape()[1]}"
+            ),
         )
 
 
-def _fold(matrix: CSRMatrix, parents: List[Int], n: Int) raises -> CSRMatrix:
+def _fold(
+    matrix: CSRMatrix, parents: List[Int], n: Int
+) raises GeometryError -> CSRMatrix:
     """Returns `matrix` with each row and column index replaced by its
     parent (entries summed), or a copy if `parents` is empty."""
     if len(parents) == 0:
@@ -266,7 +274,7 @@ struct HeatMethodDistanceSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         t_coef: Float64 = 1.0,
         use_robust_laplacian: Bool = False,
-    ) raises:
+    ) raises GeometryError:
         """Builds and factors the heat and Poisson systems.
 
         Args:
@@ -279,7 +287,7 @@ struct HeatMethodDistanceSolver(Movable):
                 1e-5 of the mean edge length (defaults to False).
 
         Raises:
-            Error: If a face is not a triangle, or a system does not
+            GeometryError: If a face is not a triangle, or a system does not
                 factor.
         """
         var systems: _Systems
@@ -306,7 +314,7 @@ struct HeatMethodDistanceSolver(Movable):
         t_coef: Float64 = 1.0,
         *,
         var laplacian: Optional[CSRMatrix] = None,
-    ) raises:
+    ) raises GeometryError:
         """Builds and factors the heat and Poisson systems of a tufted
         cover, on the vertices it covers: the cover's mass matrix folded
         onto them (`cover.vertex_lumped_mass_matrix()`, summed from its
@@ -326,7 +334,7 @@ struct HeatMethodDistanceSolver(Movable):
                 point cloud's `laplacian()`); computed if not given.
 
         Raises:
-            Error: If a system does not factor, or `laplacian` is not
+            GeometryError: If a system does not factor, or `laplacian` is not
                 `n_input_vertices` square.
         """
         if not laplacian:
@@ -352,7 +360,7 @@ struct HeatMethodDistanceSolver(Movable):
 
     def compute_distance(
         self, mut geom: Some[IntrinsicGeometry], source: Vertex
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance from a vertex.
 
         Args:
@@ -363,14 +371,14 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex (0 at the source).
 
         Raises:
-            Error: If the geometry has another number of vertices, or a source
-                is not a vertex of the mesh (out of range or deleted).
+            GeometryError: If the geometry has another number of vertices, or a
+                source is not a vertex of the mesh (out of range or deleted).
         """
         return self.compute_distance(geom, [SurfacePoint(source)])
 
     def compute_distance(
         self, mut geom: Some[IntrinsicGeometry], sources: List[Vertex]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance from the nearest of several vertices.
 
         Args:
@@ -381,8 +389,8 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices, or a source
-                is not a vertex of the mesh (out of range or deleted).
+            GeometryError: If the geometry has another number of vertices, or a
+                source is not a vertex of the mesh (out of range or deleted).
         """
         var points = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -391,7 +399,7 @@ struct HeatMethodDistanceSolver(Movable):
 
     def compute_distance(
         self, mut geom: Some[IntrinsicGeometry], source: SurfacePoint
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance from a point on the surface.
 
         Args:
@@ -402,15 +410,15 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices, or a source
-                is at an element the mesh does not have (out of range or
+            GeometryError: If the geometry has another number of vertices, or a
+                source is at an element the mesh does not have (out of range or
                 deleted).
         """
         return self.compute_distance(geom, [source])
 
     def compute_distance(
         self, mut geom: Some[IntrinsicGeometry], sources: List[SurfacePoint]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance from the nearest of several points on the
         surface.
 
@@ -427,16 +435,19 @@ struct HeatMethodDistanceSolver(Movable):
             The distance at each vertex.
 
         Raises:
-            Error: If the geometry has another number of vertices, or a source
-                is at an element the mesh does not have (out of range or
+            GeometryError: If the geometry has another number of vertices, or a
+                source is at an element the mesh does not have (out of range or
                 deleted).
         """
         comptime Q = Quantity
         ref mesh = geom.mesh()
         if mesh.n_vertices() != self._n_vertices:
-            raise Error(
-                t"HeatMethodDistanceSolver: built on {self._n_vertices}"
-                t" vertices, given a geometry with {mesh.n_vertices()}"
+            raise GeometryError(
+                .mismatch,
+                (
+                    t"HeatMethodDistanceSolver: built on {self._n_vertices}"
+                    t" vertices, given a geometry with {mesh.n_vertices()}"
+                ),
             )
         for ref p in sources:
             _check_point(mesh, p, "HeatMethodDistanceSolver.compute_distance")
@@ -505,7 +516,7 @@ struct HeatMethodDistanceSolver(Movable):
         """
         return self._n_vertices
 
-    def heat_solve(self, rhs: RealArray) raises -> RealArray:
+    def heat_solve(self, rhs: RealArray) raises GeometryError -> RealArray:
         """Solves the heat system `(M + t L) u = rhs` (geometry-central's
         `heatSolver->solve`).
 
@@ -516,12 +527,12 @@ struct HeatMethodDistanceSolver(Movable):
             The solution.
 
         Raises:
-            Error: If `rhs` has the wrong length.
+            GeometryError: If `rhs` has the wrong length.
         """
         self._check_length(rhs)
         return self._s.heat.solve(rhs)
 
-    def poisson_solve(self, rhs: RealArray) raises -> RealArray:
+    def poisson_solve(self, rhs: RealArray) raises GeometryError -> RealArray:
         """Solves the Poisson system `(L + 1e-6 I) u = rhs`
         (geometry-central's `poissonSolver->solve`).
 
@@ -532,19 +543,24 @@ struct HeatMethodDistanceSolver(Movable):
             The solution.
 
         Raises:
-            Error: If `rhs` has the wrong length.
+            GeometryError: If `rhs` has the wrong length.
         """
         self._check_length(rhs)
         return self._s.poisson.solve(rhs)
 
-    def _check_length(self, rhs: RealArray) raises:
+    def _check_length(self, rhs: RealArray) raises GeometryError:
         if len(rhs) != self._n_vertices:
-            raise Error(
-                t"HeatMethodDistanceSolver: {len(rhs)} values for"
-                t" {self._n_vertices} vertices"
+            raise GeometryError(
+                .shape,
+                (
+                    t"HeatMethodDistanceSolver: {len(rhs)} values for"
+                    t" {self._n_vertices} vertices"
+                ),
             )
 
-    def compute_distance_rhs(self, rhs: RealArray) raises -> RealArray:
+    def compute_distance_rhs(
+        self, rhs: RealArray
+    ) raises GeometryError -> RealArray:
         """Returns the distance from heat placed by hand.
 
         Flows `rhs` (by dense vertex index) for the solver's time,
@@ -559,12 +575,15 @@ struct HeatMethodDistanceSolver(Movable):
             The unshifted distance at each vertex.
 
         Raises:
-            Error: If `rhs` has the wrong length.
+            GeometryError: If `rhs` has the wrong length.
         """
         if len(rhs) != self._n_vertices:
-            raise Error(
-                t"HeatMethodDistanceSolver: {len(rhs)} values for"
-                t" {self._n_vertices} vertices"
+            raise GeometryError(
+                .shape,
+                (
+                    t"HeatMethodDistanceSolver: {len(rhs)} values for"
+                    t" {self._n_vertices} vertices"
+                ),
             )
         var heat = self._s.heat.solve(rhs)
 

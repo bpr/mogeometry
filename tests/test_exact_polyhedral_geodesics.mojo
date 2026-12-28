@@ -27,6 +27,7 @@ from mogeometry import (
     read_manifold_surface_mesh,
     vertex_geodesic_distance_within_radius,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/exact_polyhedral_geodesics/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -495,7 +496,7 @@ def test_isolated_center_and_errors() raises:
         Vector3(0, 1, 0),
     ]
     var square = make_manifold_surface_mesh_and_geometry(quad, qps)
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = vertex_geodesic_distance_within_radius(
             square, square.mesh().vertex(0), 1.0
         )
@@ -513,7 +514,7 @@ def test_rejects_a_center_off_the_mesh() raises:
     assert_true(geom.mesh().is_dead(dead))
     geom.refresh()
     for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = vertex_geodesic_distance_within_radius(geom, bad, 0.5)
 
 

@@ -37,6 +37,7 @@ from mogeometry import (
     read_manifold_surface_mesh,
     read_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.element import ElementHandle
 
 comptime REFERENCE = "tests/data/general_surface_mesh/reference.txt"
@@ -388,7 +389,10 @@ def test_reference_scripts() raises:
                         )
                 case "to_manifold":
                     if op.arg(0) == 1:
-                        with assert_raises():
+                        with assert_raises(
+                            check=lambda (e: GeometryError): e.kind
+                            == .unsupported
+                        ):
                             _ = mesh.to_manifold_mesh()
                     else:
                         _compare(
@@ -475,7 +479,7 @@ def test_bowtie() raises:
     assert_false(mesh.is_manifold(mesh.vertex(0)))
     assert_true(mesh.is_manifold(mesh.vertex(1)))
     assert_equal(mesh.degree(mesh.vertex(0)), 4)
-    with assert_raises(contains="manifold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.to_manifold_mesh()
     var parents = mesh.separate_nonmanifold_vertices()
     assert_equal(mesh.n_vertices(), 6)
@@ -604,7 +608,7 @@ def test_mobius_band_is_not_orientable() raises:
         if not mesh.is_oriented(e):
             unoriented += 1
     assert_equal(unoriented, 1)
-    with assert_raises(contains="oriented"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.to_manifold_mesh()
     # cut open at the seam, it is a disk: the seam's ends (both on the
     # boundary) each split in two
@@ -738,7 +742,9 @@ def test_read_with_repair() raises:
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 -1 0\nv 0 0 1\nv 1 1 0\n",
         "f 1 2 3\nf 2 1 4\nf 1 2 5\nf 3 2 1\nf 2 6 3\nf 1 1 4\n",
     )
-    with assert_raises():
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = read_manifold_surface_mesh(
             List[Byte](obj.as_bytes()), MeshFileType.OBJ
         )
@@ -1092,27 +1098,33 @@ def test_repair_is_independent_of_face_order() raises:
 
 def test_errors() raises:
     var short: List[List[Int]] = [[0, 1]]
-    with assert_raises(contains="degree"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = SurfaceMesh(short)
     var unused: List[List[Int]] = [[0, 1, 3]]
-    with assert_raises(contains="unreferenced vertex 2"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = SurfaceMesh(unused)
     var negative: List[List[Int]] = [[0, -1, 2]]
-    with assert_raises(contains="negative"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = SurfaceMesh(negative)
     var book: List[List[Int]] = [[0, 1, 2], [1, 0, 3], [0, 1, 4]]
     var mesh = SurfaceMesh(book)
-    with assert_raises(contains="edge-manifold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.separate_nonmanifold_vertices()
     var e = mesh.edge(0)
     var h = mesh.halfedge(e)
-    with assert_raises(contains="distinct"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = mesh.separate_to_new_edge(h, h)
-    with assert_raises(contains="same edge"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = mesh.separate_to_new_edge(h, mesh.next(h))
-    with assert_raises(contains="nonmanifold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.diamond_boundary(e)
-    with assert_raises(contains="boundary"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.diamond_boundary(mesh.edge(mesh.next(h)))
     assert_false(mesh.flip(e))
     # a separation on an edge of two halfedges changes nothing

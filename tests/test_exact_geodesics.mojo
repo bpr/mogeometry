@@ -27,6 +27,7 @@ from mogeometry import (
     read_manifold_surface_mesh,
     shared_face,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 
 comptime REFERENCE = "tests/data/exact_geodesics/reference.txt"
@@ -1130,7 +1131,7 @@ def test_errors_and_unreached_components() raises:
         assert_equal(d[v], e[v])
 
     var grid = _grid(4, 1.0)
-    with assert_raises(contains="another geometry"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         mmp.propagate(grid, grid.mesh().vertex(0))
     var quads: List[List[Int]] = [[0, 1, 2, 3]]
     var qs: List[Vector3] = [
@@ -1140,7 +1141,7 @@ def test_errors_and_unreached_components() raises:
         Vector3(0, 1, 0),
     ]
     var quad = make_manifold_surface_mesh_and_geometry(quads, qs)
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = GeodesicAlgorithmExact(quad)
 
 
@@ -1165,19 +1166,19 @@ def test_rejects_points_off_the_mesh() raises:
         SurfacePoint(Edge(1_000_000), 0.5),
         SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
     ]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             mmp.propagate(geom, [v, bad])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             mmp.propagate(geom, [v], stop_points=[bad])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = mmp.closest_source(geom, bad)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = mmp.distance(geom, bad)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = mmp.trace_back(geom, bad)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = mmp.distance_gradient(geom, bad)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = mmp.log(geom, bad)
 
 

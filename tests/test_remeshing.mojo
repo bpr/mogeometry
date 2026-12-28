@@ -37,6 +37,7 @@ from mogeometry import (
     smooth_by_circumcenter,
     smooth_by_laplacian,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/remeshing/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -610,16 +611,16 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="not all triangles"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         remesh(quads)
-    with assert_raises(contains="not all triangles"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = fix_delaunay(quads)
-    with assert_raises(contains="not all triangles"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = smooth_by_laplacian(quads)
     var geom = _grid(4, 4)
-    with assert_raises(contains="positive and finite"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         remesh(geom, RemeshOptions(target_edge_length=0.0))
-    with assert_raises(contains="positive and finite"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = adjust_edge_lengths(
             geom, RemeshOptions(target_edge_length=1e308 * 10.0)
         )

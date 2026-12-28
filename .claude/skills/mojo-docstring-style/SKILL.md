@@ -83,8 +83,8 @@ its own.
 docstring guide with this project's examples. Where it differs, it wins:
 
 - **Formulas go in backticks as code** (`sqrt(l^2 - h^2)`), not KaTeX.
-- **`Raises:` is always `Error: If ...`;** mogeometry raises only
-  `Error`.
+- **`Raises:` is `GeometryError: If ...`,** but `Error: If ...` for
+  `MutationPolicy`'s methods.
 - **`Args:` leaves out `self` and `out` arguments.**
 - **A module's body ends with its port notes,** before `Examples:`:
   *Differences from geometry-central:* and *Where geometry-central is

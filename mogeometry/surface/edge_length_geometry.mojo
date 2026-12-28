@@ -31,6 +31,7 @@ geom.require[Quantity.FACE_AREAS]()  # refreshes, then computes
 
 from std.math import acos, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import (
     GeometryCache,
     GeometryLevel,
@@ -89,7 +90,7 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         out self,
         var mesh: ManifoldSurfaceMesh,
         var edge_lengths: EdgeData[Float64],
-    ) raises:
+    ) raises GeometryError:
         """Creates a geometry with the given edge lengths.
 
         Args:
@@ -98,7 +99,7 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
                 `mesh` or a copy of it).
 
         Raises:
-            Error: If `edge_lengths` belongs to another mesh.
+            GeometryError: If `edge_lengths` belongs to another mesh.
         """
         edge_lengths.sync(mesh)
         self._c = GeometryCache(mesh.modification_tick())
@@ -132,24 +133,24 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         # does.
         return Pointer(to=self._c).unsafe_origin_cast[origin_of(self)]()[]
 
-    def _sync_input(mut self) raises:
+    def _sync_input(mut self) raises GeometryError:
         """Syncs the edge lengths to the mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: `_init_input()`, which every constructor calls, stores the
         # input, and `refresh()` and `purge()` never drop it.
         self._c.edge_lengths.unsafe_value().sync(self._mesh)
 
-    def _compute[quantity: Int](mut self) raises:
+    def _compute[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity from the edge lengths.
 
         Parameters:
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle.
+            GeometryError: If a face is not a triangle.
         """
         self._compute_intrinsic[quantity]()
 
@@ -201,7 +202,9 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
         """
         return self._mesh
 
-    def edge_lengths_mut(mut self) raises -> ref[self] EdgeData[Float64]:
+    def edge_lengths_mut(
+        mut self,
+    ) raises GeometryError -> ref[self] EdgeData[Float64]:
         """Returns the edge lengths, to change.
 
         Syncs them to the mesh first (new edges get length zero), and
@@ -211,7 +214,7 @@ struct EdgeLengthGeometry(IntrinsicGeometry):
             A mutable reference to the lengths.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         # SAFETY: `_init_input()`, which every constructor calls, stores the
         # input, and `refresh()` and `purge()` never drop it. `self._c` is a

@@ -39,6 +39,7 @@ from mogeometry import (
     shared_edge,
     shared_face,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/distance/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -771,9 +772,9 @@ def test_rejects_sources_off_the_mesh() raises:
     geom.refresh()
     var solver = HeatMethodDistanceSolver(geom)
     for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_distance(geom, bad)
-    with assert_raises(contains="there is no element"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = solver.compute_distance(
             geom, [SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5))]
         )

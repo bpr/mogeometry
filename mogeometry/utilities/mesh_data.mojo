@@ -65,6 +65,7 @@ var doubled = 2.0 * areas  # elementwise arithmetic
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.arithmetic import (
     Addable,
     Andable,
@@ -137,7 +138,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         mesh: Some[ElementMesh],
         var values: List[Self.ValueType],
         default: Self.ValueType,
-    ) raises:
+    ) raises GeometryError:
         """Creates a container holding `values`, one per element index.
 
         Args:
@@ -146,11 +147,14 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             default: The value given to elements added later.
 
         Raises:
-            Error: If `values` does not have one value per element index.
+            GeometryError: If `values` does not have one value per element
+                index.
         """
         var n = mesh.element_capacity(Self.ElementType.KIND)
         if len(values) != n:
-            raise Error(t"MeshData: {len(values)} values for {n} elements")
+            raise GeometryError(
+                .shape, t"MeshData: {len(values)} values for {n} elements"
+            )
         self._data = values^
         self._default = default.copy()
         self._tag = mesh.mesh_tag()
@@ -1359,7 +1363,7 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         """
         return self._tag
 
-    def sync(mut self, mesh: Some[ElementMesh]) raises:
+    def sync(mut self, mesh: Some[ElementMesh]) raises GeometryError:
         """Brings the container up to date with its mesh: applies the
         renumberings of each `compress()` since it was last synced (a
         value follows its element to its new index; values of deleted
@@ -1370,21 +1374,25 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
             mesh: The mesh the container was built on, or a copy of it.
 
         Raises:
-            Error: If `mesh` is a different mesh, is a copy from before
+            GeometryError: If `mesh` is a different mesh, is a copy from before
                 compressions the container has seen, or was compressed
                 more times since the last sync than it keeps renumberings
                 for.
         """
         if MeshTag.id_of(mesh.mesh_tag()) != MeshTag.id_of(self._tag):
-            raise Error(
-                "MeshData.sync: not the mesh this container was built on"
+            raise GeometryError(
+                .mismatch,
+                "MeshData.sync: not the mesh this container was built on",
             )
         var target = mesh.mesh_generation()
         if target < self._generation:
-            raise Error(
-                t"MeshData.sync: the container is at generation"
-                t" {self._generation} but the mesh at {target} (a copy from"
-                t" before a compress?)"
+            raise GeometryError(
+                .mismatch,
+                (
+                    t"MeshData.sync: the container is at generation"
+                    t" {self._generation} but the mesh at {target} (a copy from"
+                    t" before a compress?)"
+                ),
             )
         while self._generation < target:
             var old_to = mesh.renumbering(
@@ -1415,17 +1423,22 @@ struct MeshData[ElementType: MeshElement, ValueType: Copyable & Deinitable](
         `self`'s default."""
         return Self(_values=values^, _like=self)
 
-    def _check_size(self, mesh: Some[ElementMesh], caller: StaticString) raises:
+    def _check_size(
+        self, mesh: Some[ElementMesh], caller: StaticString
+    ) raises GeometryError:
         """Raises unless the container has a value for each element slot of
         `mesh` (in every build, unlike the preconditions of `[]`), naming the
         function `caller`."""
         var n = mesh.element_capacity(Self.ElementType.KIND)
         if len(self._data) != n:
             var kind = ElementKind.short_name(Self.ElementType.KIND)
-            raise Error(
-                t"{caller}: expected a container of {n} values (one per {kind}"
-                t" index), found one of {len(self._data)} (of another mesh, or"
-                t" not synced)"
+            raise GeometryError(
+                .shape,
+                (
+                    t"{caller}: expected a container of {n} values (one per"
+                    t" {kind} index), found one of {len(self._data)} (of"
+                    t" another mesh, or not synced)"
+                ),
             )
 
     @inline(.always)

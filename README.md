@@ -87,6 +87,24 @@ def main() raises:
     print("vertex 0 in the log map:", log_map[source])
 ```
 
+Everything that raises, raises a `GeometryError`: a `message`, which printing
+it shows, and a `kind` (`connectivity`, `unsupported`, `index`, `mismatch`,
+`file`, `format`, ...; see `GeometryErrorKind`) to handle some failures and
+not others. A function with plain `raises` can call mogeometry as it is.
+
+```mojo
+from mogeometry import GeometryError, ManifoldSurfaceMesh
+
+def is_manifold(faces: List[List[Int]]) raises GeometryError -> Bool:
+    try:
+        _ = ManifoldSurfaceMesh(faces)
+        return True
+    except e:
+        if e.kind == .connectivity:
+            return False
+        raise e^
+```
+
 ### Differences from geometry-central
 
 - **Real operators.** geometry-central builds its connection Laplacians

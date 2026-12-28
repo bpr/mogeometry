@@ -18,6 +18,7 @@ from mogeometry import (
     VertexPositionGeometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime EPS = 2.220446049250313e-16
 
@@ -184,22 +185,22 @@ def test_barycentric_vector_errors() raises:
     ref mesh = geom.mesh()
     var a = mesh.vertex(0)
     var far = mesh.vertex(200)
-    with assert_raises(contains="share no face"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = BarycentricVector.between(mesh, SurfacePoint(a), SurfacePoint(far))
     var f = mesh.face(0)
     var he_far = mesh.halfedge(mesh.face(150))
-    with assert_raises(contains="is not in"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = BarycentricVector.along_halfedge(mesh, he_far, f)
     var u = _face_vector(f, 0.1, 0.2)
-    with assert_raises(contains="is not on"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = u.in_face(mesh, mesh.face(150))
-    with assert_raises(contains="is not on"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = u.in_edge(mesh, mesh.edge(0))
-    with assert_raises(contains="share no face"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = u.add(mesh, _face_vector(mesh.face(150), 0.1, 0.2))
-    with assert_raises(contains="do not sum to 0"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         BarycentricVector(f, Vector3(1.0, 0.0, 0.0)).validate()
-    with assert_raises(contains="no face"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         BarycentricVector().validate()
 
 

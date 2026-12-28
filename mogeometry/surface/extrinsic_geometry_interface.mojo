@@ -19,6 +19,7 @@ conforms to it.
 
 from std.math import sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import (
     Quantity,
     depends,
@@ -388,14 +389,14 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _compute_extrinsic[quantity: Int](mut self) raises:
+    def _compute_extrinsic[quantity: Int](mut self) raises GeometryError:
         """Computes an extrinsic (or intrinsic, or base) quantity.
 
         Parameters:
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle, or the quantity is the
+            GeometryError: If a face is not a triangle, or the quantity is the
                 dihedral angles (which a realization computes).
         """
         # SAFETY: `_ensure()` stores every quantity `_dependencies()` names
@@ -403,7 +404,9 @@ trait ExtrinsicGeometry(IntrinsicGeometry):
         # `extrinsic_dependencies()` names for it, so no `Optional` is empty.
         comptime match quantity:
             case Quantity.EDGE_DIHEDRAL_ANGLES:
-                raise Error("dihedral angles are computed by the realization")
+                raise GeometryError(
+                    .state, "dihedral angles are computed by the realization"
+                )
             case Quantity.VERTEX_MEAN_CURVATURES:
                 var r = compute_vertex_mean_curvatures(
                     self.mesh(),

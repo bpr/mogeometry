@@ -51,6 +51,7 @@ print(triangulate_polygon(points, corners))
 
 from std.math import abs
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.vector2 import Vector2
 from mogeometry.utilities.vector3 import Vector3
 
@@ -83,7 +84,7 @@ def _shape(a: Vector2, b: Vector2, c: Vector2) -> Float64:
 
 def triangulate_polygon(
     positions: List[Vector3], polygon: List[Int]
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     """Returns triangles covering a polygon in space, by ear clipping.
 
     The triangles turn the way the polygon does (each one's normal points
@@ -104,17 +105,22 @@ def triangulate_polygon(
         `3 * (len(polygon) - 2)` corners, three per triangle.
 
     Raises:
-        Error: If the polygon has fewer than 3 corners or a vertex index
+        GeometryError: If the polygon has fewer than 3 corners or a vertex index
             is out of range.
     """
     var n = len(polygon)
     if n < 3:
-        raise Error(t"triangulate_polygon: polygon has {n} corners, not 3")
+        raise GeometryError(
+            .shape, t"triangulate_polygon: polygon has {n} corners, not 3"
+        )
     for v in polygon:
         if v < 0 or v >= len(positions):
-            raise Error(
-                t"triangulate_polygon: vertex {v} out of range"
-                t" ({len(positions)} positions)"
+            raise GeometryError(
+                .index,
+                (
+                    t"triangulate_polygon: vertex {v} out of range"
+                    t" ({len(positions)} positions)"
+                ),
             )
     var out = List[Int](capacity=3 * (n - 2))
     if n == 3:

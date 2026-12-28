@@ -105,6 +105,7 @@ from std.math import ceil, cos, isfinite, sqrt
 from molina import CSRMatrix, RealArray, real_vector
 from molina.utils import probe_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.direction_fields import _turns, compute_face_index
 from mogeometry.surface.embedded_geometry_interface import EmbeddedGeometry
@@ -221,23 +222,31 @@ def _check_input(
     mesh: ManifoldSurfaceMesh,
     frequencies: VertexData[Float64],
     field: VertexData[Vector2],
-) raises:
+) raises GeometryError:
     """Raises unless the mesh is triangular, the frequencies finite, and
     the field's vectors finite and not zero."""
     if not mesh.is_triangular():
-        raise Error("compute_stripe_pattern: the mesh must be triangular")
+        raise GeometryError(
+            .unsupported, "compute_stripe_pattern: the mesh must be triangular"
+        )
     var k = 0
     for v in mesh.vertices():
         if not isfinite(frequencies[v]):
-            raise Error(
-                t"compute_stripe_pattern: the frequency at vertex {k} is not"
-                t" finite"
+            raise GeometryError(
+                .value,
+                (
+                    t"compute_stripe_pattern: the frequency at vertex {k} is"
+                    t" not finite"
+                ),
             )
         var z = field[v]
         if not isfinite(z.x) or not isfinite(z.y) or z.norm() == 0.0:
-            raise Error(
-                t"compute_stripe_pattern: the field at vertex {k} is zero or"
-                t" not finite"
+            raise GeometryError(
+                .geometry,
+                (
+                    t"compute_stripe_pattern: the field at vertex {k} is zero"
+                    t" or not finite"
+                ),
             )
         k += 1
 
@@ -258,7 +267,7 @@ struct _EdgeForms(Movable):
         mut geom: Some[IntrinsicGeometry],
         frequencies: VertexData[Float64],
         field: VertexData[Vector2],
-    ) raises:
+    ) raises GeometryError:
         """Computes the forms from the field and the frequencies (in
         radians per unit length)."""
         comptime Q = Quantity
@@ -313,7 +322,7 @@ def _energy(
     forms: _EdgeForms,
     field_indices: FaceData[Int],
     mass: List[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Returns the real energy matrix (geometry-central's
     `buildVertexEnergyMatrix`), shifted by a multiple of the mass.
 
@@ -397,7 +406,7 @@ def _smallest_eigenvectors(
     mass: List[Float64],
     component: List[Int],
     n_components: Int,
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Returns, on each component, the eigenvector of the smallest
     eigenvalue of `energy x = lambda mass x` (the mass diagonal, twice
     over), by inverse iteration until it converges.
@@ -483,7 +492,7 @@ def compute_stripe_pattern(
     mut geom: Some[IntrinsicGeometry],
     frequencies: VertexData[Float64],
     direction_field: VertexData[Vector2],
-) raises -> StripePattern:
+) raises GeometryError -> StripePattern:
     """Returns the stripe pattern of a line field with given frequencies.
 
     The stripes run perpendicular to the field, `frequencies[v]` of them
@@ -502,9 +511,9 @@ def compute_stripe_pattern(
         (nonzero where stripes end), and the field's.
 
     Raises:
-        Error: If a face is not a triangle, a frequency is not finite, a field
-            vector is zero or not finite, or a container does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, a frequency is not finite, a
+            field vector is zero or not finite, or a container does not have a
+            value per element of the mesh.
     """
     frequencies._check_size(geom.mesh(), "compute_stripe_pattern")
     direction_field._check_size(geom.mesh(), "compute_stripe_pattern")
@@ -888,7 +897,7 @@ def extract_polylines_from_stripe_pattern(
     pattern: StripePattern,
     direction_field: VertexData[Vector2],
     connect_on_singularities: Bool = True,
-) raises -> StripePolylines:
+) raises GeometryError -> StripePolylines:
     """Returns the stripes of a pattern (its level sets at the multiples
     of `2 pi`) as polylines.
 
@@ -911,12 +920,16 @@ def extract_polylines_from_stripe_pattern(
         The points and the segments joining them.
 
     Raises:
-        Error: If a face is not a triangle.
+        GeometryError: If a face is not a triangle.
     """
     comptime Q = Quantity
     if not geom.mesh().is_triangular():
-        raise Error(
-            "extract_polylines_from_stripe_pattern: the mesh must be triangular"
+        raise GeometryError(
+            .unsupported,
+            (
+                "extract_polylines_from_stripe_pattern: the mesh must be"
+                " triangular"
+            ),
         )
     geom.require[Q.VERTEX_TANGENT_BASIS]()
     ref mesh = geom.mesh()
@@ -993,7 +1006,7 @@ def compute_stripe_pattern_polylines(
     frequencies: VertexData[Float64],
     direction_field: VertexData[Vector2],
     connect_isolines_on_singularities: Bool = True,
-) raises -> StripePolylines:
+) raises GeometryError -> StripePolylines:
     """Returns the stripes of the pattern of a line field with given
     frequencies, as polylines.
 
@@ -1012,9 +1025,9 @@ def compute_stripe_pattern_polylines(
         The points and the segments joining them.
 
     Raises:
-        Error: If a face is not a triangle, a frequency is not finite, a field
-            vector is zero or not finite, or a container does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, a frequency is not finite, a
+            field vector is zero or not finite, or a container does not have a
+            value per element of the mesh.
     """
     frequencies._check_size(geom.mesh(), "compute_stripe_pattern_polylines")
     direction_field._check_size(geom.mesh(), "compute_stripe_pattern_polylines")

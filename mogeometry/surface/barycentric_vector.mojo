@@ -40,6 +40,7 @@ var c = v.dot(geom, w)  # 0.0
 
 from std.math import cos, sin, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
     Edge,
@@ -228,7 +229,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
     @staticmethod
     def between(
         mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns the vector from `a` to `b`: at the vertex if both are
         the same vertex, along their shared edge if they have one, else in
         their shared face.
@@ -244,7 +245,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             `b - a`.
 
         Raises:
-            Error: If the points share no face.
+            GeometryError: If the points share no face.
         """
         if (
             a.type == SurfacePointType.VERTEX
@@ -260,8 +261,9 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             return Self(e, Vector2(s - t, t - s))
         var f = shared_face(mesh, a, b)
         if f == Face():
-            raise Error(
-                t"BarycentricVector: the points {a} and {b} share no face"
+            raise GeometryError(
+                .index,
+                t"BarycentricVector: the points {a} and {b} share no face",
             )
         return Self(
             f, b.in_face(mesh, f).face_coords - a.in_face(mesh, f).face_coords
@@ -270,7 +272,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
     @staticmethod
     def along_halfedge(
         mesh: ManifoldSurfaceMesh, he: Halfedge, f: Face
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns the vector along a halfedge, tail to tip, in a face of
         its edge (geometry-central's `BarycentricVector(he, f)`).
 
@@ -283,7 +285,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The face vector, -1 at the tail and 1 at the tip.
 
         Raises:
-            Error: If `he`'s edge is not an edge of `f`.
+            GeometryError: If `he`'s edge is not an edge of `f`.
         """
         var e = mesh.edge(he)
         var k = 0
@@ -295,7 +297,9 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
                 coords[k] = -1.0
                 return Self(f, coords * sign)
             k += 1
-        raise Error(t"BarycentricVector: the halfedge {he} is not in {f}")
+        raise GeometryError(
+            .index, t"BarycentricVector: the halfedge {he} is not in {f}"
+        )
 
     # ===------------------------------------------------------------------=== #
     # Operator dunders
@@ -463,7 +467,9 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             return Self(f, Vector3(c.y, 0.0, c.x))
         return Self(mesh.face(mesh.halfedge(self.vertex)), Vector3.zero())
 
-    def in_face(self, mesh: ManifoldSurfaceMesh, f: Face) raises -> Self:
+    def in_face(
+        self, mesh: ManifoldSurfaceMesh, f: Face
+    ) raises GeometryError -> Self:
         """Returns the same vector as a face vector in `f`.
 
         Args:
@@ -474,7 +480,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The face vector.
 
         Raises:
-            Error: If the vector is not in or on `f`.
+            GeometryError: If the vector is not in or on `f`.
         """
         match self.type:
             case .FACE:
@@ -501,9 +507,11 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
                 for v in mesh.adjacent_vertices(f):
                     if v == self.vertex:
                         return Self(f, Vector3.zero())
-        raise Error(t"BarycentricVector {self} is not on {f}")
+        raise GeometryError(.index, t"BarycentricVector {self} is not on {f}")
 
-    def in_edge(self, mesh: ManifoldSurfaceMesh, e: Edge) raises -> Self:
+    def in_edge(
+        self, mesh: ManifoldSurfaceMesh, e: Edge
+    ) raises GeometryError -> Self:
         """Returns the same vector as an edge vector along `e`.
 
         Args:
@@ -514,7 +522,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The edge vector.
 
         Raises:
-            Error: If the vector is not on `e` or one of its vertices.
+            GeometryError: If the vector is not on `e` or one of its vertices.
         """
         comptime T = BarycentricVectorType
         if self.type == T.EDGE:
@@ -526,48 +534,63 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
                 or mesh.second_vertex(e) == self.vertex
             ):
                 return Self(e, Vector2.zero())
-        raise Error(t"BarycentricVector {self} is not on {e}")
+        raise GeometryError(.index, t"BarycentricVector {self} is not on {e}")
 
-    def validate(self) raises:
+    def validate(self) raises GeometryError:
         """Checks that the vector has an element and finite coordinates
         that sum to zero (within `1e-5`).
 
         Raises:
-            Error: If it does not.
+            GeometryError: If it does not.
         """
         match self.type:
             case .FACE:
                 if self.face == Face():
-                    raise Error("BarycentricVector: a face vector with no face")
+                    raise GeometryError(
+                        .index, "BarycentricVector: a face vector with no face"
+                    )
                 if not self.face_coords.is_finite():
-                    raise Error(
-                        "BarycentricVector: a face vector with non-finite"
-                        " coords"
+                    raise GeometryError(
+                        .geometry,
+                        (
+                            "BarycentricVector: a face vector with non-finite"
+                            " coords"
+                        ),
                     )
                 if abs(self.face_coords.sum()) > 1e-5:
-                    raise Error(
-                        t"BarycentricVector: face coords {self.face_coords} do"
-                        t" not sum to 0"
+                    raise GeometryError(
+                        .value,
+                        (
+                            t"BarycentricVector: face coords"
+                            t" {self.face_coords} do not sum to 0"
+                        ),
                     )
             case .EDGE:
                 if self.edge == Edge():
-                    raise Error(
-                        "BarycentricVector: an edge vector with no edge"
+                    raise GeometryError(
+                        .index, "BarycentricVector: an edge vector with no edge"
                     )
                 if not self.edge_coords.is_finite():
-                    raise Error(
-                        "BarycentricVector: an edge vector with non-finite"
-                        " coords"
+                    raise GeometryError(
+                        .geometry,
+                        (
+                            "BarycentricVector: an edge vector with non-finite"
+                            " coords"
+                        ),
                     )
                 if abs(self.edge_coords.sum()) > 1e-5:
-                    raise Error(
-                        t"BarycentricVector: edge coords {self.edge_coords} do"
-                        t" not sum to 0"
+                    raise GeometryError(
+                        .value,
+                        (
+                            t"BarycentricVector: edge coords"
+                            t" {self.edge_coords} do not sum to 0"
+                        ),
                     )
             case _:
                 if self.vertex == Vertex():
-                    raise Error(
-                        "BarycentricVector: a vertex vector with no vertex"
+                    raise GeometryError(
+                        .index,
+                        "BarycentricVector: a vertex vector with no vertex",
                     )
 
     def normalized_displacement(self) -> Self:
@@ -638,7 +661,9 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             return 0.0
         return sqrt(self.norm2(mesh, lengths))
 
-    def norm(self, mut geom: Some[IntrinsicGeometry]) raises -> Float64:
+    def norm(
+        self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError -> Float64:
         """Returns the length, in a geometry's edge lengths.
 
         Args:
@@ -648,14 +673,16 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The length.
 
         Raises:
-            Error: If the edge lengths cannot be computed.
+            GeometryError: If the edge lengths cannot be computed.
         """
         geom.require[Quantity.EDGE_LENGTHS]()
         var out = self.norm(geom.mesh(), geom.edge_lengths())
         geom.unrequire[Quantity.EDGE_LENGTHS]()
         return out
 
-    def norm2(self, mut geom: Some[IntrinsicGeometry]) raises -> Float64:
+    def norm2(
+        self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError -> Float64:
         """Returns the squared length, in a geometry's edge lengths.
 
         Args:
@@ -665,7 +692,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The squared length.
 
         Raises:
-            Error: If the edge lengths cannot be computed.
+            GeometryError: If the edge lengths cannot be computed.
         """
         geom.require[Quantity.EDGE_LENGTHS]()
         var out = self.norm2(geom.mesh(), geom.edge_lengths())
@@ -677,7 +704,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         mesh: ManifoldSurfaceMesh,
         lengths: EdgeData[Float64],
         other: Self,
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the inner product with another vector, in a face they
         share.
 
@@ -690,12 +717,13 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The inner product.
 
         Raises:
-            Error: If the vectors share no face.
+            GeometryError: If the vectors share no face.
         """
         var f = self.shared_face(mesh, other)
         if f == Face():
-            raise Error(
-                t"BarycentricVector.dot: {self} and {other} share no face"
+            raise GeometryError(
+                .index,
+                t"BarycentricVector.dot: {self} and {other} share no face",
             )
         var u = self.in_face(mesh, f).face_coords
         var v = other.in_face(mesh, f).face_coords
@@ -707,7 +735,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
 
     def dot(
         self, mut geom: Some[IntrinsicGeometry], other: Self
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the inner product with another vector, in a geometry's
         edge lengths.
 
@@ -719,7 +747,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The inner product.
 
         Raises:
-            Error: If the vectors share no face.
+            GeometryError: If the vectors share no face.
         """
         geom.require[Quantity.EDGE_LENGTHS]()
         var out = self.dot(geom.mesh(), geom.edge_lengths(), other)
@@ -728,7 +756,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
 
     def rotate90(
         self, mesh: ManifoldSurfaceMesh, lengths: EdgeData[Float64]
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns the vector turned a quarter turn counterclockwise in
         its face.
 
@@ -743,7 +771,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The rotated face vector (a vertex vector unchanged).
 
         Raises:
-            Error: If the face cannot be found (a malformed vector).
+            GeometryError: If the face cannot be found (a malformed vector).
         """
         comptime T = BarycentricVectorType
         if self.type == T.VERTEX:
@@ -772,7 +800,9 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         coords /= 4.0 * area
         return Self(w.face, coords)
 
-    def rotate90(self, mut geom: Some[IntrinsicGeometry]) raises -> Self:
+    def rotate90(
+        self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError -> Self:
         """Returns the vector turned a quarter turn counterclockwise, in a
         geometry's edge lengths.
 
@@ -783,7 +813,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The rotated vector.
 
         Raises:
-            Error: If the face cannot be found (a malformed vector).
+            GeometryError: If the face cannot be found (a malformed vector).
         """
         geom.require[Quantity.EDGE_LENGTHS]()
         var out = self.rotate90(geom.mesh(), geom.edge_lengths())
@@ -795,7 +825,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
         mesh: ManifoldSurfaceMesh,
         lengths: EdgeData[Float64],
         angle: Float64,
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns the vector turned counterclockwise by `angle` in its
         face.
 
@@ -811,7 +841,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The rotated vector (a vertex vector unchanged).
 
         Raises:
-            Error: If the face cannot be found (a malformed vector).
+            GeometryError: If the face cannot be found (a malformed vector).
         """
         comptime T = BarycentricVectorType
         if self.type == T.VERTEX:
@@ -863,7 +893,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
 
     def rotate(
         self, mut geom: Some[IntrinsicGeometry], angle: Float64
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns the vector turned counterclockwise by `angle`, in a
         geometry's edge lengths.
 
@@ -875,7 +905,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             The rotated vector.
 
         Raises:
-            Error: If the face cannot be found (a malformed vector).
+            GeometryError: If the face cannot be found (a malformed vector).
         """
         geom.require[Quantity.EDGE_LENGTHS]()
         var out = self.rotate(geom.mesh(), geom.edge_lengths(), angle)
@@ -977,7 +1007,9 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
                     return mesh.edge(he)
         return Edge()
 
-    def add(self, mesh: ManifoldSurfaceMesh, other: Self) raises -> Self:
+    def add(
+        self, mesh: ManifoldSurfaceMesh, other: Self
+    ) raises GeometryError -> Self:
         """Returns the sum, on the edge or in the face the vectors share
         (geometry-central's `+`).
 
@@ -989,11 +1021,13 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             `self + other`.
 
         Raises:
-            Error: If the vectors share no face.
+            GeometryError: If the vectors share no face.
         """
         return self._combine(mesh, other, 1.0)
 
-    def sub(self, mesh: ManifoldSurfaceMesh, other: Self) raises -> Self:
+    def sub(
+        self, mesh: ManifoldSurfaceMesh, other: Self
+    ) raises GeometryError -> Self:
         """Returns the difference, on the edge or in the face the vectors
         share (geometry-central's `-`).
 
@@ -1005,7 +1039,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             `self - other`.
 
         Raises:
-            Error: If the vectors share no face.
+            GeometryError: If the vectors share no face.
         """
         return self._combine(mesh, other, -1.0)
 
@@ -1015,7 +1049,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
 
     def _face_for_rotation(
         self, mesh: ManifoldSurfaceMesh, angle: Float64
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns an edge vector as a face vector in the face it turns
         into (geometry-central's choice of face in `rotate`)."""
         var c0 = self.edge_coords.x
@@ -1037,7 +1071,7 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
 
     def _combine(
         self, mesh: ManifoldSurfaceMesh, other: Self, sign: Float64
-    ) raises -> Self:
+    ) raises GeometryError -> Self:
         """Returns the sum (`sign > 0`) or the difference of two vectors,
         on the edge or in the face they share."""
         comptime T = BarycentricVectorType
@@ -1057,4 +1091,6 @@ struct BarycentricVector(Equatable, ImplicitlyCopyable, Writable):
             var u = self.in_face(mesh, f).face_coords
             var w = other.in_face(mesh, f).face_coords
             return Self(f, u + w if sign > 0 else u - w)
-        raise Error(t"BarycentricVector: {self} and {other} share no face")
+        raise GeometryError(
+            .index, t"BarycentricVector: {self} and {other} share no face"
+        )

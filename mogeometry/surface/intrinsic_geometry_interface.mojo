@@ -55,6 +55,7 @@ from std.memory import unsafe_memcpy
 from molina import CSRMatrix
 from molina.parallel import chunk_scratch, num_chunks, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import (
     BaseGeometry,
     DECOperators,
@@ -100,9 +101,9 @@ def _max0(x: Float64) -> Float64:
     return x if 0.0 < x else 0.0
 
 
-def _triangles_only(context: StaticString) -> Error:
+def _triangles_only(context: StaticString) -> GeometryError:
     """Returns the error for a face that is not a triangle."""
-    return Error(t"{context}: faces must be triangular")
+    return GeometryError(.unsupported, t"{context}: faces must be triangular")
 
 
 comptime _PARALLEL_ELEMENTS = 16_384
@@ -124,7 +125,7 @@ def _sort_small(mut values: List[Int]):
 
 def compute_face_areas(
     mesh: ManifoldSurfaceMesh, edge_lengths: EdgeData[Float64]
-) raises -> FaceData[Float64]:
+) raises GeometryError -> FaceData[Float64]:
     """Computes each face's area from its edge lengths (Heron's formula).
 
     Args:
@@ -135,8 +136,8 @@ def compute_face_areas(
         The area of each face.
 
     Raises:
-        Error: If a face is not a triangle, or `edge_lengths` does not have a
-            value per element of the mesh.
+        GeometryError: If a face is not a triangle, or `edge_lengths` does not
+            have a value per element of the mesh.
     """
     edge_lengths._check_size(mesh, "compute_face_areas")
     var n = mesh.face_index_size()
@@ -181,7 +182,7 @@ def compute_face_areas(
 
 def compute_vertex_dual_areas(
     mesh: ManifoldSurfaceMesh, face_areas: FaceData[Float64]
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Computes each vertex's barycentric dual area: a third of the area
     of each face around it.
 
@@ -193,7 +194,8 @@ def compute_vertex_dual_areas(
         The dual area of each vertex.
 
     Raises:
-        Error: If `face_areas` does not have a value per element of the mesh.
+        GeometryError: If `face_areas` does not have a value per element of the
+            mesh.
     """
     face_areas._check_size(mesh, "compute_vertex_dual_areas")
     # Vertex by vertex, adding the faces around each in increasing order:
@@ -232,7 +234,7 @@ def compute_vertex_dual_areas(
 
 def compute_corner_angles(
     mesh: ManifoldSurfaceMesh, edge_lengths: EdgeData[Float64]
-) raises -> CornerData[Float64]:
+) raises GeometryError -> CornerData[Float64]:
     """Computes each corner's angle from the edge lengths (the law of
     cosines).
 
@@ -244,8 +246,8 @@ def compute_corner_angles(
         The angle at each corner, in radians.
 
     Raises:
-        Error: If a face is not a triangle, or `edge_lengths` does not have a
-            value per element of the mesh.
+        GeometryError: If a face is not a triangle, or `edge_lengths` does not
+            have a value per element of the mesh.
     """
     edge_lengths._check_size(mesh, "compute_corner_angles")
     var angles = CornerData[Float64](mesh, 0.0)
@@ -331,7 +333,7 @@ def compute_vertex_gaussian_curvatures(
 
 def compute_face_gaussian_curvatures(
     mesh: ManifoldSurfaceMesh, corner_scaled_angles: CornerData[Float64]
-) raises -> FaceData[Float64]:
+) raises GeometryError -> FaceData[Float64]:
     """Computes each face's sum of scaled angles minus pi (the Gaussian
     curvature of the face in the flattened metric).
 
@@ -343,8 +345,8 @@ def compute_face_gaussian_curvatures(
         The Gaussian curvature of each face.
 
     Raises:
-        Error: If a face is not a triangle, or `corner_scaled_angles` does not
-            have a value per element of the mesh.
+        GeometryError: If a face is not a triangle, or `corner_scaled_angles`
+            does not have a value per element of the mesh.
     """
     corner_scaled_angles._check_size(mesh, "compute_face_gaussian_curvatures")
     var k = FaceData[Float64](mesh, 0.0)
@@ -404,7 +406,7 @@ def compute_halfedge_cotan_weights(
     mesh: ManifoldSurfaceMesh,
     edge_lengths: EdgeData[Float64],
     face_areas: FaceData[Float64],
-) raises -> HalfedgeData[Float64]:
+) raises GeometryError -> HalfedgeData[Float64]:
     """Computes half the cotangent of the angle opposite each interior
     halfedge; zero for exterior halfedges.
 
@@ -417,8 +419,8 @@ def compute_halfedge_cotan_weights(
         The cotan weight of each halfedge.
 
     Raises:
-        Error: If a face is not a triangle, or a container does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, or a container does not have
+            a value per element of the mesh.
     """
     edge_lengths._check_size(mesh, "compute_halfedge_cotan_weights")
     face_areas._check_size(mesh, "compute_halfedge_cotan_weights")
@@ -463,7 +465,7 @@ def compute_edge_cotan_weights(
     mesh: ManifoldSurfaceMesh,
     edge_lengths: EdgeData[Float64],
     face_areas: FaceData[Float64],
-) raises -> EdgeData[Float64]:
+) raises GeometryError -> EdgeData[Float64]:
     """Computes the sum of the halfedge cotan weights of each edge (the
     cotan Laplacian's off-diagonal weights).
 
@@ -476,8 +478,8 @@ def compute_edge_cotan_weights(
         The cotan weight of each edge.
 
     Raises:
-        Error: If a face is not a triangle, or a container does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, or a container does not have
+            a value per element of the mesh.
     """
     edge_lengths._check_size(mesh, "compute_edge_cotan_weights")
     face_areas._check_size(mesh, "compute_edge_cotan_weights")
@@ -561,7 +563,7 @@ def compute_halfedge_vectors_in_face(
     mesh: ManifoldSurfaceMesh,
     edge_lengths: EdgeData[Float64],
     face_areas: FaceData[Float64],
-) raises -> HalfedgeData[Vector2]:
+) raises GeometryError -> HalfedgeData[Vector2]:
     """Computes each interior halfedge as a vector in its face's tangent
     plane, where the face's first halfedge points along the x axis;
     undefined (NaN) for exterior halfedges.
@@ -575,8 +577,8 @@ def compute_halfedge_vectors_in_face(
         The vector of each halfedge.
 
     Raises:
-        Error: If a face is not a triangle, or a container does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, or a container does not have
+            a value per element of the mesh.
     """
     edge_lengths._check_size(mesh, "compute_halfedge_vectors_in_face")
     face_areas._check_size(mesh, "compute_halfedge_vectors_in_face")
@@ -744,7 +746,7 @@ def compute_cotan_laplacian(
     mesh: ManifoldSurfaceMesh,
     vertex_indices: VertexData[Int],
     edge_cotan_weights: EdgeData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the cotan Laplacian.
 
     It is the `n_vertices x n_vertices` matrix with `-w` at `(i, j)` and
@@ -761,8 +763,8 @@ def compute_cotan_laplacian(
         The Laplacian.
 
     Raises:
-        Error: If a vertex index is out of range, or a container does not have a
-            value per element of the mesh.
+        GeometryError: If a vertex index is out of range, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(mesh, "compute_cotan_laplacian")
     edge_cotan_weights._check_size(mesh, "compute_cotan_laplacian")
@@ -779,7 +781,7 @@ def compute_cotan_laplacian(
 
 def _laplacian_from_edges(
     n: Int, ends: List[Int], weights: List[Float64]
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the `n x n` Laplacian of edges with ends `ends[2k]`,
     `ends[2k + 1]` and weights `weights[k]`: for each, `w` added to both
     ends' diagonal entries and `-w` to the two entries between them.
@@ -792,7 +794,7 @@ def _laplacian_from_edges(
     to the diagonal.
 
     Raises:
-        Error: If an end is outside `[0, n)`.
+        GeometryError: If an end is outside `[0, n)`.
     """
     var m = len(weights)
     var diagonal = List[Float64](length=n, fill=-0.0)
@@ -812,7 +814,7 @@ def _laplacian_from_edges(
         var a = ep.unsafe_offset(2 * k)[]
         var b = ep.unsafe_offset(2 * k + 1)[]
         if a < 0 or a >= n or b < 0 or b >= n:
-            raise Error("Laplacian: vertex index out of range")
+            raise GeometryError(.index, "Laplacian: vertex index out of range")
         var w = wp.unsafe_offset(k)[]
         hp.unsafe_offset(a)[] = True
         hp.unsafe_offset(b)[] = True
@@ -864,7 +866,7 @@ def _laplacian_from_edges(
 
 def compute_vertex_lumped_mass_matrix(
     mesh: ManifoldSurfaceMesh, vertex_dual_areas: VertexData[Float64]
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the diagonal matrix of the vertex dual areas, in the order
     of `vertex_indices()`.
 
@@ -876,8 +878,8 @@ def compute_vertex_lumped_mass_matrix(
         The lumped mass matrix.
 
     Raises:
-        Error: If `vertex_dual_areas` does not have a value per element of the
-            mesh.
+        GeometryError: If `vertex_dual_areas` does not have a value per element
+            of the mesh.
     """
     vertex_dual_areas._check_size(mesh, "compute_vertex_lumped_mass_matrix")
     # The diagonal written straight into the matrix's storage: on a
@@ -905,7 +907,7 @@ def compute_vertex_galerkin_mass_matrix(
     mesh: ManifoldSurfaceMesh,
     vertex_indices: VertexData[Int],
     face_areas: FaceData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the mass matrix of piecewise linear functions on vertices.
 
     Each triangle of area `A` adds `A / 6` to its vertices' diagonal
@@ -920,8 +922,8 @@ def compute_vertex_galerkin_mass_matrix(
         The Galerkin mass matrix.
 
     Raises:
-        Error: If a face is not a triangle, or a container does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, or a container does not have
+            a value per element of the mesh.
     """
     vertex_indices._check_size(mesh, "compute_vertex_galerkin_mass_matrix")
     face_areas._check_size(mesh, "compute_vertex_galerkin_mass_matrix")
@@ -961,7 +963,7 @@ def compute_face_galerkin_mass_matrix(
     mesh: ManifoldSurfaceMesh,
     face_indices: FaceData[Int],
     face_areas: FaceData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the mass matrix of piecewise constant functions on faces:
     the diagonal matrix of the face areas.
 
@@ -974,8 +976,9 @@ def compute_face_galerkin_mass_matrix(
         The Galerkin mass matrix on faces.
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range),
-            or a container does not have a value per element of the mesh.
+        GeometryError: If molina's `CSRMatrix.from_coo()` does (an index out of
+            range), or a container does not have a value per element of the
+            mesh.
     """
     face_indices._check_size(mesh, "compute_face_galerkin_mass_matrix")
     face_areas._check_size(mesh, "compute_face_galerkin_mass_matrix")
@@ -1004,7 +1007,7 @@ def compute_dec_operators(
     vertex_dual_areas: VertexData[Float64],
     edge_cotan_weights: EdgeData[Float64],
     face_areas: FaceData[Float64],
-) raises -> DECOperators:
+) raises GeometryError -> DECOperators:
     """Builds the DEC operators (see `DECOperators`): `d0`, `d1`, and the
     diagonal Hodge stars from the dual areas, cotan weights, and face
     areas, with their inverses.
@@ -1022,8 +1025,9 @@ def compute_dec_operators(
         The operators.
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range),
-            or a container does not have a value per element of the mesh.
+        GeometryError: If molina's `CSRMatrix.from_coo()` does (an index out of
+            range), or a container does not have a value per element of the
+            mesh.
     """
     vertex_indices._check_size(mesh, "compute_dec_operators")
     edge_indices._check_size(mesh, "compute_dec_operators")
@@ -1091,7 +1095,7 @@ def compute_vertex_connection_laplacian(
     vertex_indices: VertexData[Int],
     edge_cotan_weights: EdgeData[Float64],
     transport_vectors_along_halfedge: HalfedgeData[Vector2],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the connection Laplacian on vertex tangent vectors, in real
     form.
 
@@ -1113,8 +1117,9 @@ def compute_vertex_connection_laplacian(
         The Laplacian in real form (`ComplexTriplets.to_real`).
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range),
-            or a container does not have a value per element of the mesh.
+        GeometryError: If molina's `CSRMatrix.from_coo()` does (an index out of
+            range), or a container does not have a value per element of the
+            mesh.
     """
     vertex_indices._check_size(mesh, "compute_vertex_connection_laplacian")
     edge_cotan_weights._check_size(mesh, "compute_vertex_connection_laplacian")
@@ -1137,7 +1142,7 @@ def compute_face_connection_laplacian(
     mesh: ManifoldSurfaceMesh,
     face_indices: FaceData[Int],
     transport_vectors_across_halfedge: HalfedgeData[Vector2],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the connection Laplacian on face tangent vectors, in real
     form.
 
@@ -1157,8 +1162,9 @@ def compute_face_connection_laplacian(
         The Laplacian in real form (`ComplexTriplets.to_real`).
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range),
-            or a container does not have a value per element of the mesh.
+        GeometryError: If molina's `CSRMatrix.from_coo()` does (an index out of
+            range), or a container does not have a value per element of the
+            mesh.
     """
     face_indices._check_size(mesh, "compute_face_connection_laplacian")
     transport_vectors_across_halfedge._check_size(
@@ -1186,7 +1192,7 @@ def compute_crouzeix_raviart_laplacian(
     mesh: ManifoldSurfaceMesh,
     edge_indices: EdgeData[Int],
     halfedge_cotan_weights: HalfedgeData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the Laplacian of Crouzeix-Raviart (nonconforming,
     edge-midpoint) elements.
 
@@ -1205,9 +1211,9 @@ def compute_crouzeix_raviart_laplacian(
         The Laplacian.
 
     Raises:
-        Error: If a face is not a triangle, molina's `CSRMatrix.from_coo()`
-            raises, or a container does not have a value per element of the
-            mesh.
+        GeometryError: If a face is not a triangle, molina's
+            `CSRMatrix.from_coo()` raises, or a container does not have a value
+            per element of the mesh.
     """
     edge_indices._check_size(mesh, "compute_crouzeix_raviart_laplacian")
     halfedge_cotan_weights._check_size(
@@ -1246,7 +1252,7 @@ def compute_crouzeix_raviart_mass_matrix(
     mesh: ManifoldSurfaceMesh,
     edge_indices: EdgeData[Int],
     face_areas: FaceData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the lumped mass matrix of Crouzeix-Raviart elements: the
     diagonal `n_edges x n_edges` matrix of a third of the area of each
     edge's faces (one or two).
@@ -1260,8 +1266,9 @@ def compute_crouzeix_raviart_mass_matrix(
         The mass matrix.
 
     Raises:
-        Error: If molina's `CSRMatrix.from_coo()` does (an index out of range),
-            or a container does not have a value per element of the mesh.
+        GeometryError: If molina's `CSRMatrix.from_coo()` does (an index out of
+            range), or a container does not have a value per element of the
+            mesh.
     """
     edge_indices._check_size(mesh, "compute_crouzeix_raviart_mass_matrix")
     face_areas._check_size(mesh, "compute_crouzeix_raviart_mass_matrix")
@@ -1283,7 +1290,7 @@ def compute_crouzeix_raviart_connection_laplacian(
     halfedge_cotan_weights: HalfedgeData[Float64],
     face_areas: FaceData[Float64],
     edge_lengths: EdgeData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the connection Laplacian of Crouzeix-Raviart elements, on
     tangent vectors at edge midpoints, in real form.
 
@@ -1309,9 +1316,9 @@ def compute_crouzeix_raviart_connection_laplacian(
         The Laplacian in real form (`ComplexTriplets.to_real`).
 
     Raises:
-        Error: If a face is not a triangle, molina's `CSRMatrix.from_coo()`
-            raises, or a container does not have a value per element of the
-            mesh.
+        GeometryError: If a face is not a triangle, molina's
+            `CSRMatrix.from_coo()` raises, or a container does not have a value
+            per element of the mesh.
     """
     edge_indices._check_size(
         mesh, "compute_crouzeix_raviart_connection_laplacian"
@@ -2076,22 +2083,24 @@ trait IntrinsicGeometry(BaseGeometry):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _compute_intrinsic[quantity: Int](mut self) raises:
+    def _compute_intrinsic[quantity: Int](mut self) raises GeometryError:
         """Computes an intrinsic (or base) quantity from edge lengths.
 
         Parameters:
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle, or the quantity is the edge
-                lengths (which a realization provides).
+            GeometryError: If a face is not a triangle, or the quantity is the
+                edge lengths (which a realization provides).
         """
         # SAFETY: `_ensure()` stores every quantity `_dependencies()` names
         # before it calls `_compute()`, and each case below reads only those
         # `intrinsic_dependencies()` names for it, so no `Optional` is empty.
         comptime match quantity:
             case Quantity.EDGE_LENGTHS:
-                raise Error("edge lengths are given by the realization")
+                raise GeometryError(
+                    .state, "edge lengths are given by the realization"
+                )
             case Quantity.FACE_AREAS:
                 var r = compute_face_areas(
                     self.mesh(), self._cache().edge_lengths.unsafe_value()

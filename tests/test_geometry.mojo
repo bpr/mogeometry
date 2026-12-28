@@ -56,6 +56,7 @@ from mogeometry import (
     read_manifold_surface_mesh,
     real_to_complex,
 )
+from mogeometry.errors import GeometryError
 
 
 comptime REFERENCE = "tests/data/geometry/reference.txt"
@@ -1010,14 +1011,14 @@ def test_polygon_meshes() raises:
     var geom = _geometry(c)
     geom.require[Quantity.FACE_NORMALS]()
     geom.require[Quantity.VERTEX_NORMALS]()
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         geom.require[Quantity.HALFEDGE_COTAN_WEIGHTS]()
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         geom.require[Quantity.FACE_GAUSSIAN_CURVATURES]()
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         geom.require[Quantity.FACE_TANGENT_BASIS]()
     var lengths = EdgeLengthGeometry(geom.mesh().copy())
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         lengths.require[Quantity.FACE_AREAS]()
 
 
@@ -2131,7 +2132,7 @@ def test_unrequire_counts() raises:
     assert_true(geom.is_required[Quantity.FACE_AREAS]())
     geom.unrequire[Quantity.FACE_AREAS]()
     assert_false(geom.is_required[Quantity.FACE_AREAS]())
-    with assert_raises(contains="unrequired more often"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         geom.unrequire[Quantity.FACE_AREAS]()
 
 
@@ -2208,12 +2209,12 @@ def test_construction_errors() raises:
     """A container from another mesh is rejected."""
     var a = _bob()
     var other = ManifoldSurfaceMesh([[0, 1, 2]])
-    with assert_raises(contains="not the mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = VertexPositionGeometry(
             a.mesh().copy(),
             VertexData[Vector3](other, Vector3.zero()),
         )
-    with assert_raises(contains="not the mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = EdgeLengthGeometry(a.mesh().copy(), EdgeData[Float64](other, 1.0))
 
 
@@ -2462,17 +2463,17 @@ def test_parallel_kernels_reject_polygons() raises:
     ref pos = geom.vertex_positions()
     var lengths = compute_edge_lengths_from_positions(mesh, pos)
     var areas = compute_face_areas_from_positions(mesh, pos)
-    with assert_raises(contains="faces must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_face_areas(mesh, lengths)
-    with assert_raises(contains="faces must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_halfedge_cotan_weights(mesh, lengths, areas)
-    with assert_raises(contains="faces must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_edge_cotan_weights(mesh, lengths, areas)
-    with assert_raises(contains="faces must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_halfedge_vectors_in_face(mesh, lengths, areas)
-    with assert_raises(contains="faces must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_halfedge_cotan_weights_from_positions(mesh, pos)
-    with assert_raises(contains="faces must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_edge_cotan_weights_from_positions(mesh, pos)
 
 
@@ -2488,9 +2489,9 @@ def test_failed_require_is_not_counted() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         geom.require[Quantity.HALFEDGE_COTAN_WEIGHTS]()
-    with assert_raises(contains="unrequired more often"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         geom.unrequire[Quantity.HALFEDGE_COTAN_WEIGHTS]()
     geom.refresh()
 
@@ -2509,25 +2510,25 @@ def test_immediates_check_container_sizes() raises:
         mesh, geom.vertex_positions()
     )
     comptime SIZE = "expected a container"
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_face_areas(mesh, lengths)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_vertex_dual_areas(mesh, areas)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_vertex_lumped_mass_matrix(mesh, dual)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_halfedge_cotan_weights(mesh, good, areas)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_edge_cotan_weights(mesh, good, areas)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_halfedge_vectors_in_face(mesh, good, areas)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_corner_angles(mesh, lengths)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_face_areas_from_positions(mesh, pos)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_halfedge_cotan_weights_from_positions(mesh, pos)
-    with assert_raises(contains=SIZE):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = compute_edge_cotan_weights_from_positions(mesh, pos)
 
 

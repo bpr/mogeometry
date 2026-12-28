@@ -43,6 +43,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     point_line_segment_nearest_location,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/mutation/reference.txt"
 comptime MANAGER_REFERENCE = "tests/data/manager/reference.txt"
@@ -619,7 +620,7 @@ def test_renumbering_history() raises:
     for _ in range(2):
         _remove_some_vertex(mesh)
         mesh.compress()
-    with assert_raises(contains="no renumbering for generation 1"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         data.sync(mesh)
     # a container one compression behind still catches up
     var recent = VertexData[Int](mesh, 0)
@@ -628,7 +629,7 @@ def test_renumbering_history() raises:
     assert_equal(mesh.mesh_generation(), 3)
     recent.sync(mesh)
     assert_equal(len(recent), mesh.n_vertices())
-    with assert_raises(contains="no renumbering"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = mesh.renumbering(0, 1)
 
 
@@ -638,10 +639,10 @@ def test_sync_rejects_old_copies_and_other_meshes() raises:
     _ = mesh.collapse_edge_triangular(mesh.edge(10))
     mesh.compress()
     var data = VertexData[Int](mesh, 0)
-    with assert_raises(contains="a copy from before a compress"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         data.sync(before)
     var other = _grid(4, 4, True)
-    with assert_raises(contains="not the mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         data.sync(other)
 
 
@@ -732,7 +733,7 @@ def test_separate_edge_errors() raises:
     for e in mesh.edges():
         if mesh.is_boundary(e):
             boundary = e
-    with assert_raises(contains="boundary edge"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.separate_edge(boundary)
     mesh.validate_connectivity()
 
@@ -822,7 +823,7 @@ def test_remove_face_along_boundary_on_quads() raises:
     # a corner quad has two boundary edges: not supported
     assert_false(mesh.remove_face_along_boundary(mesh.face(0)))
     # an interior face
-    with assert_raises(contains="non-boundary face"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = mesh.remove_face_along_boundary(mesh.face(6))
     # one boundary edge, but vertex 6 is on the new hole: an hourglass
     assert_false(mesh.remove_face_along_boundary(mesh.face(4)))
@@ -834,22 +835,22 @@ def test_remove_face_along_boundary_on_quads() raises:
 
 def test_mutation_errors() raises:
     var quads = _grid(4, 4, False)
-    with assert_raises(contains="requires triangular faces"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.split_edge_triangular(quads.edge(4))
-    with assert_raises(contains="neighborhood must be triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.collapse_edge_triangular(quads.edge(4))
     var bl = quads.as_face(quads.boundary_loop(0))
-    with assert_raises(contains="boundary loop"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.triangulate(bl)
-    with assert_raises(contains="boundary loop"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.insert_vertex(bl)
     var h = quads.halfedge(bl)
-    with assert_raises(contains="not a boundary"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.connect_vertices(h, quads.next(quads.next(h)))
-    with assert_raises(contains="not implemented"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.remove_edge(quads.edge(0))  # on the boundary
     var corner = quads.vertex(0)
-    with assert_raises(contains="not implemented"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = quads.remove_vertex(corner)
     quads.validate_connectivity()
     assert_true(quads.is_compressed())
@@ -1564,8 +1565,34 @@ def test_manager_constraints() raises:
             newest = f
     assert_true(newest.index() >= old_size)  # past the container's end
     assert_false(mm.may_split_face(newest))
-    with assert_raises(contains="weights"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = mm.split_face(geom, geom.mesh().face(1), [0.5, 0.5])
+
+
+struct _Refuse(MutationPolicy):
+    """A policy that raises before every edge split."""
+
+    def __init__(out self):
+        pass
+
+    def before_edge_split(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge, t: Float64
+    ) raises:
+        raise Error("not this one")
+
+
+def test_manager_policy_raises() raises:
+    """What a policy raises comes back as an `external` error."""
+    var geom = _wavy_geometry(5, 5)
+    var mm = MutationManager(_Refuse())
+    var n = geom.mesh().n_vertices()
+    var e = geom.mesh().edge(12)
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .external
+        and e.message == "not this one"
+    ):
+        _ = mm.split_edge(geom, e, 0.5)
+    assert_equal(geom.mesh().n_vertices(), n)
 
 
 def test_manager_collapse_parameter() raises:

@@ -18,6 +18,7 @@ from mogeometry import (
     parameterize_disk,
     uniformize_disk,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.simple_idt import FlipType, flip_to_delaunay
 
@@ -210,7 +211,9 @@ def test_matches_geometry_central() raises:
                     # geometry-central's lengths became NaN; the port says
                     # which triangle failed
                     assert_true("non-finite" in q.threw.lower(), what)
-                    with assert_raises(contains="triangle inequality"):
+                    with assert_raises(
+                        check=lambda (e: GeometryError): e.kind == .geometry
+                    ):
                         _ = uniformize_disk(geom, False)
                     n_threw += 1
                     continue
@@ -421,9 +424,9 @@ def test_errors() raises:
             Vector3(0, 0, 1),
         ],
     )
-    with assert_raises(contains="boundary"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = uniformize_disk(tet)
-    with assert_raises(contains="disk"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = parameterize_disk(tet)
     var quad = make_manifold_surface_mesh_and_geometry(
         [[0, 1, 2, 3]],
@@ -434,9 +437,9 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = uniformize_disk(quad)
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = parameterize_disk(quad)
     var two = make_manifold_surface_mesh_and_geometry(
         [[0, 1, 2], [3, 4, 5]],
@@ -449,7 +452,7 @@ def test_errors() raises:
             Vector3(5, 1, 0),
         ],
     )
-    with assert_raises(contains="connected"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = uniformize_disk(two)
     # an annulus: flat inside, but not a disk
     var faces = List[List[Int]]()
@@ -472,7 +475,7 @@ def test_errors() raises:
     var original = _lengths(annulus)
     var flat = uniformize_disk(annulus)
     _check_flat(flat, original, "annulus")
-    with assert_raises(contains="disk"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = parameterize_disk(annulus)
 
 

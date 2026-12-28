@@ -61,6 +61,7 @@ from std.math import acos, cos, isinf, isnan, sin, sqrt
 
 from molina import CSRMatrix, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.edge_length_geometry import EdgeLengthGeometry
 from mogeometry.surface.halfedge_element_types import (
     Corner,
@@ -148,7 +149,7 @@ struct EmbedConvexResult(Movable):
 def embed_convex(
     mut geom: Some[IntrinsicGeometry],
     options: EmbedConvexOptions = EmbedConvexOptions(),
-) raises -> EmbedConvexResult:
+) raises GeometryError -> EmbedConvexResult:
     """Returns the convex polyhedron with a geometry's edge lengths.
 
     Args:
@@ -161,7 +162,7 @@ def embed_convex(
         cannot be embedded.
 
     Raises:
-        Error: If a solve fails.
+        GeometryError: If a solve fails.
     """
     var embedder = ConvexEmbedder(geom, options)
     return embedder.run()
@@ -171,7 +172,7 @@ def embed_convex(
     mesh: ManifoldSurfaceMesh,
     edge_lengths: EdgeData[Float64],
     options: EmbedConvexOptions = EmbedConvexOptions(),
-) raises -> EmbedConvexResult:
+) raises GeometryError -> EmbedConvexResult:
     """Returns the convex polyhedron with given edge lengths.
 
     Args:
@@ -185,7 +186,7 @@ def embed_convex(
         cannot be embedded.
 
     Raises:
-        Error: If a solve fails.
+        GeometryError: If a solve fails.
     """
     var geom = EdgeLengthGeometry(mesh.copy(), edge_lengths.copy())
     return embed_convex(geom, options)
@@ -195,7 +196,7 @@ def embed_convex(
     mesh: ManifoldSurfaceMesh,
     texture_coordinates: CornerData[Vector2],
     options: EmbedConvexOptions = EmbedConvexOptions(),
-) raises -> EmbedConvexResult:
+) raises GeometryError -> EmbedConvexResult:
     """Returns the convex polyhedron with the edge lengths of a texture
     map: each edge's length on its two sides averaged (they differ across
     a seam).
@@ -210,7 +211,7 @@ def embed_convex(
         cannot be embedded.
 
     Raises:
-        Error: If a solve fails.
+        GeometryError: If a solve fails.
     """
     return embed_convex(
         mesh, texture_lengths(mesh, texture_coordinates), options
@@ -288,7 +289,7 @@ struct ConvexEmbedder(Movable):
         out self,
         mut geom: Some[IntrinsicGeometry],
         options: EmbedConvexOptions = EmbedConvexOptions(),
-    ) raises:
+    ) raises GeometryError:
         """Prepares to embed a geometry (copied into the triangulation).
 
         Args:
@@ -296,7 +297,7 @@ struct ConvexEmbedder(Movable):
             options: The options (defaults to `EmbedConvexOptions()`).
 
         Raises:
-            Error: If the triangulation cannot be built.
+            GeometryError: If the triangulation cannot be built.
         """
         self.options = options.copy()
         self.tri = IntegerCoordinatesIntrinsicTriangulation(geom)
@@ -315,14 +316,14 @@ struct ConvexEmbedder(Movable):
     # The method
     # ===------------------------------------------------------------------=== #
 
-    def run(mut self) raises -> EmbedConvexResult:
+    def run(mut self) raises GeometryError -> EmbedConvexResult:
         """Initializes, embeds, and returns the result.
 
         Returns:
             The polyhedron, or a failed result with a message.
 
         Raises:
-            Error: If a solve fails.
+            GeometryError: If a solve fails.
         """
         var result = EmbedConvexResult()
         if not self.init():
@@ -337,7 +338,7 @@ struct ConvexEmbedder(Movable):
         )
         return result^
 
-    def init(mut self) raises -> Bool:
+    def init(mut self) raises GeometryError -> Bool:
         """Checks the input and finds initial radii (after flipping the
         triangulation to Delaunay).
 
@@ -346,7 +347,7 @@ struct ConvexEmbedder(Movable):
             sphere or no initial radii work.
 
         Raises:
-            Error: If a flip's update does.
+            GeometryError: If a flip's update does.
         """
         if self.tri.mesh().has_boundary():
             self.message = "cannot embed surfaces with boundary"
@@ -368,7 +369,7 @@ struct ConvexEmbedder(Movable):
             return False
         return True
 
-    def embed(mut self) raises -> Bool:
+    def embed(mut self) raises GeometryError -> Bool:
         """Takes steps until the curvature around every radius is under the
         tolerance.
 
@@ -376,7 +377,7 @@ struct ConvexEmbedder(Movable):
             Whether it converged within `max_steps`.
 
         Raises:
-            Error: If a solve fails.
+            GeometryError: If a solve fails.
         """
         for step in range(self.options.max_steps):
             self.step_embedding()
@@ -391,13 +392,13 @@ struct ConvexEmbedder(Movable):
         )
         return False
 
-    def step_embedding(mut self) raises:
+    def step_embedding(mut self) raises GeometryError:
         """Takes one step: lowers every curvature by a fraction, solving for
         the radii by Newton's method (halving the fraction while that fails),
         then flips edges that are not convex.
 
         Raises:
-            Error: If a solve fails.
+            GeometryError: If a solve fails.
         """
         var r0 = self.r.copy()
         var tau = self.options.initial_step_size
@@ -545,7 +546,9 @@ struct ConvexEmbedder(Movable):
             print("setting initial radii to", big)
         return True
 
-    def _solve_newton(mut self, kappa_star: VertexData[Float64]) raises -> Bool:
+    def _solve_newton(
+        mut self, kappa_star: VertexData[Float64]
+    ) raises GeometryError -> Bool:
         """Solves `kappa(r) = kappa*` for the radii by Newton's method (the
         radii updated in place), keeping the triangle inequalities.
 
@@ -596,7 +599,7 @@ struct ConvexEmbedder(Movable):
             )
         return False
 
-    def _hessian(self) raises -> Optional[CSRMatrix]:
+    def _hessian(self) raises GeometryError -> Optional[CSRMatrix]:
         """Returns the Jacobian `dkappa/dr`, or None if an entry is not
         finite."""
         ref mesh = self.tri.mesh()
@@ -773,7 +776,7 @@ struct ConvexEmbedder(Movable):
         var a = triangle_area(self._l(ij), self._l(jk), self._l(ki))
         return self._l(ij) * self._l(jk) * self._l(ki) / (4.0 * a)
 
-    def _flip_to_convex(mut self) raises:
+    def _flip_to_convex(mut self) raises GeometryError:
         """Flips edges whose dihedral angles sum over `pi` until none is
         left (that can be flipped)."""
         var queue = List[Edge]()

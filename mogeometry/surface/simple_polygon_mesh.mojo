@@ -78,6 +78,7 @@ from std.hash import Hasher
 from std.math import floor, sqrt
 from std.memory import bitcast
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.element_order import (
     ElementOrder,
     ElementRenumbering,
@@ -136,7 +137,7 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
     # ===------------------------------------------------------------------=== #
 
     @staticmethod
-    def from_name(name: String) raises -> Self:
+    def from_name(name: String) raises GeometryError -> Self:
         """Returns the file type named `name`, in any case: `"obj"`,
         `"ply"`, `"stl"`, or `"off"`.
 
@@ -147,7 +148,7 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
             The file type.
 
         Raises:
-            Error: If `name` is not one of the four.
+            GeometryError: If `name` is not one of the four.
         """
         var lower = name.lower()
         if lower == "obj":
@@ -158,10 +159,10 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
             return Self.STL
         if lower == "off":
             return Self.OFF
-        raise Error(t"mesh file type {name} is not supported")
+        raise GeometryError(.format, t"mesh file type {name} is not supported")
 
     @staticmethod
-    def from_extension(filename: String) raises -> Self:
+    def from_extension(filename: String) raises GeometryError -> Self:
         """Returns the file type a file name's extension gives
         (geometry-central's `detect_file_type`).
 
@@ -172,24 +173,30 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
             The file type.
 
         Raises:
-            Error: If the name has no extension, or not a supported one.
+            GeometryError: If the name has no extension, or not a supported one.
         """
         guard case .some(dot) = filename.rfind(".") else:
-            raise Error(
-                t"could not auto-detect the file type of {filename} (no"
-                t" extension)"
+            raise GeometryError(
+                .format,
+                (
+                    t"could not auto-detect the file type of {filename} (no"
+                    t" extension)"
+                ),
             )
         var extension = String(filename[byte = dot + 1 :])
         try:
             return Self.from_name(extension)
         except:
-            raise Error(
-                t"detected file type {extension} for {filename}, which is not a"
-                t" supported mesh file type"
+            raise GeometryError(
+                .format,
+                (
+                    t"detected file type {extension} for {filename}, which is"
+                    t" not a supported mesh file type"
+                ),
             )
 
     @staticmethod
-    def resolve(filename: String, type: Self) raises -> Self:
+    def resolve(filename: String, type: Self) raises GeometryError -> Self:
         """Returns `type`, or for `DETECT` the type `filename`'s extension
         gives.
 
@@ -201,7 +208,8 @@ struct MeshFileType(Equatable, ImplicitlyCopyable, Writable):
             The file type.
 
         Raises:
-            Error: If `type` is `DETECT` and the extension is not supported.
+            GeometryError: If `type` is `DETECT` and the extension is not
+                supported.
         """
         if type == Self.DETECT:
             return Self.from_extension(filename)
@@ -273,7 +281,7 @@ struct SimplePolygonMesh(Copyable, Movable):
 
     def __init__(
         out self, filename: String, type: MeshFileType = MeshFileType.DETECT
-    ) raises:
+    ) raises GeometryError:
         """Reads the mesh in a file.
 
         Args:
@@ -281,7 +289,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             type: Its format; by default, the one its extension names.
 
         Raises:
-            Error: If the type cannot be detected, or the file cannot be
+            GeometryError: If the type cannot be detected, or the file cannot be
                 read or parsed.
         """
         self = Self()
@@ -326,7 +334,9 @@ struct SimplePolygonMesh(Copyable, Movable):
     # ===------------------------------------------------------------------=== #
 
     @staticmethod
-    def from_bytes(var data: List[Byte], type: MeshFileType) raises -> Self:
+    def from_bytes(
+        var data: List[Byte], type: MeshFileType
+    ) raises GeometryError -> Self:
         """Reads the mesh in a file's contents.
 
         Args:
@@ -337,7 +347,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             The mesh.
 
         Raises:
-            Error: If `type` is `DETECT`, or the data cannot be parsed.
+            GeometryError: If `type` is `DETECT`, or the data cannot be parsed.
         """
         var mesh = Self()
         mesh.read_mesh_from_bytes(data^, type)
@@ -406,7 +416,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             for ref i in face:
                 i = new_index[i]
 
-    def strip_unused_vertices(mut self) raises -> List[Int]:
+    def strip_unused_vertices(mut self) raises GeometryError -> List[Int]:
         """Removes the vertices no face uses, renumbering the rest in
         order.
 
@@ -415,7 +425,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             removed one.
 
         Raises:
-            Error: If a face has an index out of range (the mesh is
+            GeometryError: If a face has an index out of range (the mesh is
                 unchanged).
         """
         var n = len(self.vertex_coordinates)
@@ -424,10 +434,13 @@ struct SimplePolygonMesh(Copyable, Movable):
             for i in face:
                 if i < 0 or i >= n:
                     if i >= 0:
-                        raise Error(
-                            t"polygon list has index {i} >= num vertices {n}"
+                        raise GeometryError(
+                            .connectivity,
+                            t"polygon list has index {i} >= num vertices {n}",
                         )
-                    raise Error(t"polygon list has negative index {i}")
+                    raise GeometryError(
+                        .connectivity, t"polygon list has negative index {i}"
+                    )
                 used[i] = True
         var new_index = List[Int](length=n, fill=INVALID_IND)
         var kept = List[Vector3]()
@@ -441,7 +454,9 @@ struct SimplePolygonMesh(Copyable, Movable):
                 i = new_index[i]
         return new_index^
 
-    def reorder(mut self, order: ElementOrder) raises -> ElementRenumbering:
+    def reorder(
+        mut self, order: ElementOrder
+    ) raises GeometryError -> ElementRenumbering:
         """Renumbers the vertices and faces so that elements near each other
         on the surface are near each other in memory (texture coordinates
         move with their faces).
@@ -457,8 +472,8 @@ struct SimplePolygonMesh(Copyable, Movable):
             Each old vertex's and face's new index.
 
         Raises:
-            Error: If a face has a vertex index out of range (the mesh is
-                unchanged).
+            GeometryError: If a face has a vertex index out of range (the mesh
+                is unchanged).
         """
         var r = element_renumbering(
             self.polygons, self.vertex_coordinates, order
@@ -576,7 +591,7 @@ struct SimplePolygonMesh(Copyable, Movable):
                         break
         self._keep_faces(keep)
 
-    def triangulate(mut self) raises:
+    def triangulate(mut self) raises GeometryError:
         """Splits each face into triangles by ear clipping (and its texture
         coordinates with it).
 
@@ -589,15 +604,18 @@ struct SimplePolygonMesh(Copyable, Movable):
         so a non-convex face's triangles overlap.
 
         Raises:
-            Error: If a face has fewer than 3 vertices or a vertex index of a
-                face of more than 3 is out of range (the mesh is unchanged).
+            GeometryError: If a face has fewer than 3 vertices or a vertex index
+                of a face of more than 3 is out of range (the mesh is
+                unchanged).
         """
         var faces = List[List[Int]]()
         var params = List[List[Vector2]]()
         for f in range(len(self.polygons)):
             ref poly = self.polygons[f]
             if len(poly) <= 2:
-                raise Error("SimplePolygonMesh has degree < 3 polygon")
+                raise GeometryError(
+                    .connectivity, "SimplePolygonMesh has degree < 3 polygon"
+                )
             if len(poly) == 3:
                 faces.append(poly.copy())
                 if self.has_parameterization():
@@ -616,7 +634,9 @@ struct SimplePolygonMesh(Copyable, Movable):
         if self.has_parameterization():
             self.param_coordinates = params^
 
-    def consistently_orient_faces(mut self, outward_orient: Bool = True) raises:
+    def consistently_orient_faces(
+        mut self, outward_orient: Bool = True
+    ) raises GeometryError:
         """Reverses faces so that each patch of faces joined by manifold
         edges is consistently oriented, and, by default, faces outward.
 
@@ -637,8 +657,8 @@ struct SimplePolygonMesh(Copyable, Movable):
             outward_orient: Whether to orient the patches outward.
 
         Raises:
-            Error: With `outward_orient`, if a vertex index is out of range
-                or a vertex a face uses is not finite.
+            GeometryError: With `outward_orient`, if a vertex index is out of
+                range or a vertex a face uses is not finite.
         """
         # each face side: its edge's vertices in order, its face, and its
         # place in the face
@@ -731,7 +751,7 @@ struct SimplePolygonMesh(Copyable, Movable):
 
     def read_mesh_from_file(
         mut self, filename: String, type: MeshFileType = MeshFileType.DETECT
-    ) raises -> MeshFileType:
+    ) raises GeometryError -> MeshFileType:
         """Replaces this mesh with the one in a file.
 
         Args:
@@ -742,7 +762,7 @@ struct SimplePolygonMesh(Copyable, Movable):
             The format read (the detected one, for `DETECT`).
 
         Raises:
-            Error: If the type cannot be detected, or the file cannot be
+            GeometryError: If the type cannot be detected, or the file cannot be
                 read or parsed (the mesh is then unchanged).
         """
         var t = MeshFileType.resolve(filename, type)
@@ -750,13 +770,13 @@ struct SimplePolygonMesh(Copyable, Movable):
         try:
             data = read_file_bytes(filename)
         except e:
-            raise Error(t"couldn't open file {filename}: {e}")
+            raise GeometryError(.file, t"couldn't open file {filename}: {e}")
         self._read(data^, t, String(" in ", filename))
         return t
 
     def read_mesh_from_bytes(
         mut self, var data: List[Byte], type: MeshFileType
-    ) raises:
+    ) raises GeometryError:
         """Replaces this mesh with the one in a file's contents.
 
         Args:
@@ -764,16 +784,18 @@ struct SimplePolygonMesh(Copyable, Movable):
             type: Their format (not `DETECT`).
 
         Raises:
-            Error: If `type` is `DETECT`, or the data cannot be parsed (the
-                mesh is then unchanged).
+            GeometryError: If `type` is `DETECT`, or the data cannot be parsed
+                (the mesh is then unchanged).
         """
         if type == MeshFileType.DETECT:
-            raise Error("read_mesh_from_bytes: the file type must be given")
+            raise GeometryError(
+                .value, "read_mesh_from_bytes: the file type must be given"
+            )
         self._read(data^, type, "")
 
     def write_mesh(
         self, filename: String, type: MeshFileType = MeshFileType.DETECT
-    ) raises:
+    ) raises GeometryError:
         """Writes the mesh to a file.
 
         Only OBJ is supported, as in geometry-central; numbers are written
@@ -784,7 +806,8 @@ struct SimplePolygonMesh(Copyable, Movable):
             type: Its format; by default, the one its extension names.
 
         Raises:
-            Error: If the type is not OBJ, or the file cannot be written.
+            GeometryError: If the type is not OBJ, or the file cannot be
+                written.
         """
         var t = MeshFileType.resolve(filename, type)
         var text = String()
@@ -793,9 +816,13 @@ struct SimplePolygonMesh(Copyable, Movable):
             with open(filename, "w") as f:
                 f.write(text)
         except e:
-            raise Error(t"couldn't open output file {filename}: {e}")
+            raise GeometryError(
+                .file, t"couldn't open output file {filename}: {e}"
+            )
 
-    def write_mesh_to(self, mut out: Some[Writer], type: MeshFileType) raises:
+    def write_mesh_to(
+        self, mut out: Some[Writer], type: MeshFileType
+    ) raises GeometryError:
         """Writes the mesh as the text of a file.
 
         Args:
@@ -803,10 +830,12 @@ struct SimplePolygonMesh(Copyable, Movable):
             type: The format: only OBJ is supported.
 
         Raises:
-            Error: If the type is not OBJ.
+            GeometryError: If the type is not OBJ.
         """
         if type != MeshFileType.OBJ:
-            raise Error(t"write mesh file type {type} not supported")
+            raise GeometryError(
+                .format, t"write mesh file type {type} not supported"
+            )
         out.write("# Mesh exported from mogeometry\n")
         out.write("#  vertices: ", len(self.vertex_coordinates), "\n")
         out.write("#     faces: ", len(self.polygons), "\n\n")
@@ -885,7 +914,7 @@ struct SimplePolygonMesh(Copyable, Movable):
 
     def _read(
         mut self, var data: List[Byte], type: MeshFileType, suffix: String
-    ) raises:
+    ) raises GeometryError:
         """Replaces this mesh with the one in a file's contents, `suffix`
         added to error messages."""
         match type:
@@ -903,7 +932,9 @@ struct SimplePolygonMesh(Copyable, Movable):
             case MeshFileType.OFF:
                 self = _read_off(ByteReader(data^, "read_off", suffix))
             case _:
-                raise Error(t"did not recognize mesh file type {type}")
+                raise GeometryError(
+                    .format, t"did not recognize mesh file type {type}"
+                )
 
 
 def union_meshes(meshes: List[SimplePolygonMesh]) -> SimplePolygonMesh:
@@ -943,7 +974,7 @@ def union_meshes(meshes: List[SimplePolygonMesh]) -> SimplePolygonMesh:
 # ===----------------------------------------------------------------------=== #
 
 
-def _read_obj(var r: ByteReader) raises -> SimplePolygonMesh:
+def _read_obj(var r: ByteReader) raises GeometryError -> SimplePolygonMesh:
     """Reads an OBJ file's vertices, faces, and texture coordinates."""
     var mesh = SimplePolygonMesh()
     var coords = List[Vector2]()
@@ -995,7 +1026,9 @@ def _read_obj(var r: ByteReader) raises -> SimplePolygonMesh:
     return mesh^
 
 
-def _obj_corner(r: ByteReader, start: Int, end: Int) raises -> Tuple[Int, Int]:
+def _obj_corner(
+    r: ByteReader, start: Int, end: Int
+) raises GeometryError -> Tuple[Int, Int]:
     """Returns the position and texture coordinate indices of a face
     corner `v`, `v/vt`, `v/vt/vn`, or `v//vn`, as written (1-based,
     negative for relative; 0 for an absent texture coordinate)."""
@@ -1024,7 +1057,7 @@ def _obj_corner(r: ByteReader, start: Int, end: Int) raises -> Tuple[Int, Int]:
 
 def _obj_index(
     r: ByteReader, written: Int, count: Int, token: Tuple[Int, Int]
-) raises -> Int:
+) raises GeometryError -> Int:
     """Returns the 0-based index of an OBJ index as written: 1-based, or
     negative to count back from the last of the `count` so far."""
     if written > 0:
@@ -1040,7 +1073,7 @@ def _obj_index(
     return i
 
 
-def _read_off(var r: ByteReader) raises -> SimplePolygonMesh:
+def _read_off(var r: ByteReader) raises GeometryError -> SimplePolygonMesh:
     """Reads an OFF file's vertices and faces."""
     var mesh = SimplePolygonMesh()
     # the header, and the counts after it on its line, if any
@@ -1094,7 +1127,7 @@ def _next_content_line(mut r: ByteReader) -> Bool:
     return False
 
 
-def _read_stl(var r: ByteReader) raises -> SimplePolygonMesh:
+def _read_stl(var r: ByteReader) raises GeometryError -> SimplePolygonMesh:
     """Reads an ASCII or binary STL file."""
     # ASCII if the first 5 bytes are "solid", in any case
     var ascii = len(r.data) >= 5
@@ -1110,7 +1143,9 @@ def _read_stl(var r: ByteReader) raises -> SimplePolygonMesh:
     return _read_binary_stl(r^)
 
 
-def _read_ascii_stl(var r: ByteReader) raises -> SimplePolygonMesh:
+def _read_ascii_stl(
+    var r: ByteReader,
+) raises GeometryError -> SimplePolygonMesh:
     """Reads an ASCII STL file, each facet's corners as new vertices."""
     var mesh = SimplePolygonMesh()
     r.skip_line()  # the header
@@ -1144,7 +1179,9 @@ def _read_ascii_stl(var r: ByteReader) raises -> SimplePolygonMesh:
     return mesh^
 
 
-def _expect(r: ByteReader, token: Tuple[Int, Int], word: StringLiteral) raises:
+def _expect(
+    r: ByteReader, token: Tuple[Int, Int], word: StringLiteral
+) raises GeometryError:
     """Raises unless the token is `word`."""
     if not r.is_text(token[0], token[1], word):
         raise r.err(
@@ -1155,7 +1192,9 @@ def _expect(r: ByteReader, token: Tuple[Int, Int], word: StringLiteral) raises:
         )
 
 
-def _read_binary_stl(var r: ByteReader) raises -> SimplePolygonMesh:
+def _read_binary_stl(
+    var r: ByteReader,
+) raises GeometryError -> SimplePolygonMesh:
     """Reads a binary STL file, each facet's corners as new vertices."""
     var mesh = SimplePolygonMesh()
     r.skip(80)  # the header
@@ -1176,7 +1215,7 @@ def _read_binary_stl(var r: ByteReader) raises -> SimplePolygonMesh:
     return mesh^
 
 
-def _binary_vector(mut r: ByteReader) raises -> Vector3:
+def _binary_vector(mut r: ByteReader) raises GeometryError -> Vector3:
     """Reads three little-endian `float32`s as a vector."""
     var x = Float64(r.binary[.float32]())
     var y = Float64(r.binary[.float32]())
@@ -1194,7 +1233,7 @@ number)."""
 
 def _outward_votes(
     mesh: SimplePolygonMesh, patch: List[Int], n_patches: Int
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     """Returns each patch's votes for facing outward as it is (positive) or
     reversed (negative), by the even-odd rule along rays cast both ways from
     points on its faces (`consistently_orient_faces`).

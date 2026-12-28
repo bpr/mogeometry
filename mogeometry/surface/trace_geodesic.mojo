@@ -49,6 +49,7 @@ ref crossings = r2.path_points  # start, edge crossings, end
 
 from std.math import inf, isfinite
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     barycentric_displacement_to_cartesian,
     cartesian_vector_to_barycentric,
@@ -270,14 +271,14 @@ def _trace_in_face_barycentric(
     vec_len: Float64,
     hittable: SIMD[.bool, 4],
     options: TraceOptions,
-) raises -> _Step:
+) raises GeometryError -> _Step:
     """Takes the general step: from `start` along `vec_bary` (the same
     vector as `vec_dir * vec_len` in the face's plane), ending in the face
     or crossing the first hittable edge it reaches."""
     ref mesh = geom.mesh()
     var c = _corners(geom, face)
     if start.sum() < 0.5 and options.error_on_problem:
-        raise Error("trace_geodesic: bad barycentric point")
+        raise GeometryError(.value, "trace_geodesic: bad barycentric point")
     var end = start + vec_bary
     if is_inside_triangle(end):
         return _Step.ended(SurfacePoint(face, end), vec_dir, 0.0)
@@ -306,7 +307,10 @@ def _trace_in_face_barycentric(
 
     if cross_he == Halfedge():
         if options.error_on_problem:
-            raise Error("trace_geodesic: no halfedge intersection was selected")
+            raise GeometryError(
+                .internal,
+                "trace_geodesic: no halfedge intersection was selected",
+            )
         return _Step.ended(SurfacePoint(face, start), vec_dir, 0.0)
 
     var on_edge = start + t_ray * vec_bary
@@ -321,9 +325,12 @@ def _trace_in_face_barycentric(
     var dir_in_he = vec_dir / crossing.normalize()
     if not (isfinite(dir_in_he.x) and isfinite(dir_in_he.y)):
         if options.error_on_problem:
-            raise Error(
-                "trace_geodesic: bad value transforming to a new edge (a"
-                " zero-length edge?)"
+            raise GeometryError(
+                .internal,
+                (
+                    "trace_geodesic: bad value transforming to a new edge (a"
+                    " zero-length edge?)"
+                ),
             )
 
     # stop at the boundary or a barrier
@@ -354,7 +361,7 @@ def _trace_towards_edge(
     vec_dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
-) raises -> _Step:
+) raises GeometryError -> _Step:
     """Takes a step from the vertex opposite `towards_he`, into its
     face."""
     ref mesh = geom.mesh()
@@ -393,7 +400,7 @@ def _trace_from_edge_into_face(
     dir_in_he: Vector2,
     vec_len: Float64,
     options: TraceOptions,
-) raises -> _Step:
+) raises GeometryError -> _Step:
     """Takes a step into the face across `from_he`, from `t_from` along
     it, with the direction in `from_he`'s frame."""
     ref mesh = geom.mesh()
@@ -445,7 +452,7 @@ def _trace_from_edge(
     dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
-) raises -> _Step:
+) raises GeometryError -> _Step:
     """Takes the first step from a point on an edge, the direction in the
     edge's frame."""
     ref mesh = geom.mesh()
@@ -473,7 +480,7 @@ def _trace_from_face(
     dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
-) raises -> _Step:
+) raises GeometryError -> _Step:
     """Takes the first step from a point in a face."""
     var c = _corners(geom, face)
     var vec_bary = (
@@ -497,7 +504,7 @@ def _trace_from_vertex(
     dir: Vector2,
     vec_len: Float64,
     options: TraceOptions,
-) raises -> _Step:
+) raises GeometryError -> _Step:
     """Takes the first step from a vertex: into the wedge (corner) the
     direction points into, the angle unscaled from the vertex's tangent
     space to the face's."""
@@ -556,7 +563,7 @@ def _trace_iterative(
     mut result: TraceGeodesicResult,
     var step: _Step,
     options: TraceOptions,
-) raises:
+) raises GeometryError:
     """Crosses faces until the trace ends, then fills in the result."""
     ref mesh = geom.mesh()
     var iter = 0
@@ -590,14 +597,14 @@ def _trace_iterative(
         result.hit_boundary = True
 
 
-def _require(mut geom: Some[IntrinsicGeometry]) raises:
+def _require(mut geom: Some[IntrinsicGeometry]) raises GeometryError:
     """Requires the quantities a trace reads."""
     geom.require[Quantity.VERTEX_ANGLE_SUMS]()
     geom.require[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
     geom.require[Quantity.HALFEDGE_VECTORS_IN_FACE]()
 
 
-def _unrequire(mut geom: Some[IntrinsicGeometry]) raises:
+def _unrequire(mut geom: Some[IntrinsicGeometry]) raises GeometryError:
     """Unrequires the quantities a trace reads."""
     geom.unrequire[Quantity.VERTEX_ANGLE_SUMS]()
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
@@ -614,7 +621,7 @@ def trace_geodesic(
     start: SurfacePoint,
     trace_vec: Vector2,
     options: TraceOptions = TraceOptions(),
-) raises -> TraceGeodesicResult:
+) raises GeometryError -> TraceGeodesicResult:
     """Traces the straightest path from a point along a tangent vector,
     for the vector's length.
 
@@ -630,9 +637,9 @@ def trace_geodesic(
         the length traced.
 
     Raises:
-        Error: If `options.error_on_problem` and the trace runs into numerical
-            trouble, a face is not a triangle, or `start` is at an element the
-            mesh does not have (out of range or deleted).
+        GeometryError: If `options.error_on_problem` and the trace runs into
+            numerical trouble, a face is not a triangle, or `start` is at an
+            element the mesh does not have (out of range or deleted).
     """
     _check_point(geom.mesh(), start, "trace_geodesic")
     _require(geom)
@@ -643,7 +650,7 @@ def trace_geodesic(
     if trace_vec.norm2() == 0:
         _unrequire(geom)
         if options.error_on_problem:
-            raise Error("trace_geodesic: a zero vector")
+            raise GeometryError(.geometry, "trace_geodesic: a zero vector")
         result.end_point = start
         return result^
     var length = trace_vec.norm()
@@ -672,7 +679,7 @@ def trace_geodesic(
     start_bary: Vector3,
     trace_bary_vec: Vector3,
     options: TraceOptions = TraceOptions(),
-) raises -> TraceGeodesicResult:
+) raises GeometryError -> TraceGeodesicResult:
     """Traces the straightest path from a point in a face along a
     barycentric displacement in it.
 
@@ -690,9 +697,9 @@ def trace_geodesic(
         As the other `trace_geodesic()` overload.
 
     Raises:
-        Error: If `options.error_on_problem` and the trace runs into numerical
-            trouble, a face is not a triangle, or `start_face` is not a face of
-            the mesh (out of range or deleted).
+        GeometryError: If `options.error_on_problem` and the trace runs into
+            numerical trouble, a face is not a triangle, or `start_face` is not
+            a face of the mesh (out of range or deleted).
     """
     _check_element(geom.mesh(), start_face, "trace_geodesic")
     _require(geom)
@@ -703,7 +710,7 @@ def trace_geodesic(
     if trace_bary_vec.norm2() == 0:
         _unrequire(geom)
         if options.error_on_problem:
-            raise Error("trace_geodesic: a zero vector")
+            raise GeometryError(.geometry, "trace_geodesic: a zero vector")
         result.end_point = SurfacePoint(start_face, start_bary)
         return result^
     var bary = project_inside_triangle(start_bary)

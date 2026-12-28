@@ -38,6 +38,7 @@ from std.math import isfinite
 
 from molina.parallel import parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import Edge, EdgeData, Halfedge
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.utilities.elementary_geometry import (
@@ -233,7 +234,7 @@ def flip_to_delaunay(
     mut edge_lengths: EdgeData[Float64],
     flip_type: FlipType = FlipType.EUCLIDEAN,
     delaunay_eps: Float64 = 1e-6,
-) raises -> Int:
+) raises GeometryError -> Int:
     """Flips edges until every interior edge is Delaunay.
 
     An edge is Delaunay when its cotan weight (or, for `HYPERBOLIC`, its
@@ -256,7 +257,7 @@ def flip_to_delaunay(
         The number of flips made.
 
     Raises:
-        Error: If `edge_lengths` cannot be synced to the mesh.
+        GeometryError: If `edge_lengths` cannot be synced to the mesh.
     """
     edge_lengths.sync(mesh)
     # The first sweep's tests run in parallel on the unflipped mesh. A flip

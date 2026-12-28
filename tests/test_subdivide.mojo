@@ -29,6 +29,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/subdivide/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -331,7 +332,9 @@ def test_matches_geometry_central() raises:
                 loop_faces = r.faces.copy()
         if not triangular:
             var geom = _geometry(c)
-            with assert_raises(contains="not all triangles"):
+            with assert_raises(
+                check=lambda (e: GeometryError): e.kind == .unsupported
+            ):
                 loop_subdivide(geom)
 
 
@@ -614,7 +617,7 @@ def test_loop_through_a_manager() raises:
     splittable[Edge(7)] = False
     var constrained = MutationManager()
     constrained.set_splittable_edges(splittable^)
-    with assert_raises(contains="may not split edge 7"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         loop_subdivide(other, constrained)
 
 
@@ -639,7 +642,7 @@ def test_errors_and_symmetry() raises:
             Vector3(0, 1, 1),
         ],
     )
-    with assert_raises(contains="not all triangles"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         loop_subdivide(cube)
     # The cube, Catmull-Clark subdivided twice, keeps its center
     catmull_clark_subdivide(cube)

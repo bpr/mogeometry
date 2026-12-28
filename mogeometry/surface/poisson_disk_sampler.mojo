@@ -52,6 +52,7 @@ var samples = sampler.sample(geom, rng, PoissonDiskOptions(min_dist=0.1))
 
 from std.math import floor, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import Face, FaceData
 from mogeometry.surface.surface_point import SurfacePoint, _check_point
 from mogeometry.surface.trace_geodesic import trace_geodesic
@@ -127,15 +128,12 @@ struct _Grid(Movable):
             Int64(floor(c.x)), Int64(floor(c.y)), Int64(floor(c.z)), 0
         )
 
-    def add(mut self, p: Vector3) raises:
+    def add(mut self, p: Vector3):
         var c = self.cell(p)
         var key = Self._key(Int(c[0]), Int(c[1]), Int(c[2]))
-        if key in self.buckets:
-            self.buckets[key].append(p)
-        else:
-            self.buckets[key] = [p]
+        self.buckets.setdefault(key, List[Vector3]()).append(p)
 
-    def any_within(self, p: Vector3, r: Float64) raises -> Bool:
+    def any_within(self, p: Vector3, r: Float64) -> Bool:
         var c = self.cell(p)
         for di in range(-2, 3):
             for dj in range(-2, 3):
@@ -143,8 +141,8 @@ struct _Grid(Movable):
                     var key = Self._key(
                         Int(c[0]) + di, Int(c[1]) + dj, Int(c[2]) + dk
                     )
-                    if key in self.buckets:
-                        for q in self.buckets[key]:
+                    if case .some(ref points) = self.buckets.get(key):
+                        for q in points:
                             if (p - q).norm() < r:
                                 return True
         return False
@@ -161,7 +159,7 @@ struct PoissonDiskSampler(Movable):
     var _n_vertices: Int
     """The number of vertices of the mesh it was built for."""
 
-    def __init__(out self, geom: VertexPositionGeometry) raises:
+    def __init__(out self, geom: VertexPositionGeometry) raises GeometryError:
         """Prepares to sample a surface: finds its connected components and
         its bounding box.
 
@@ -169,7 +167,7 @@ struct PoissonDiskSampler(Movable):
             geom: The surface's geometry.
 
         Raises:
-            Error: If the mesh has no vertices.
+            GeometryError: If the mesh has no vertices.
         """
         ref mesh = geom.mesh()
         var lo = Vector3.constant(Float64.max)
@@ -199,7 +197,7 @@ struct PoissonDiskSampler(Movable):
         mut geom: VertexPositionGeometry,
         mut rng: RandomGenerator,
         options: PoissonDiskOptions = PoissonDiskOptions(),
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Samples the surface.
 
         Args:
@@ -212,16 +210,20 @@ struct PoissonDiskSampler(Movable):
             The samples, in the order they were made.
 
         Raises:
-            Error: If the geometry has another number of vertices, `min_dist` is
-                not positive, or a point to avoid is at an element the mesh does
-                not have (out of range or deleted).
+            GeometryError: If the geometry has another number of vertices,
+                `min_dist` is not positive, or a point to avoid is at an element
+                the mesh does not have (out of range or deleted).
         """
         if geom.mesh().n_vertices() != self._n_vertices:
-            raise Error("PoissonDiskSampler: not the geometry it was built for")
+            raise GeometryError(
+                .mismatch,
+                "PoissonDiskSampler: not the geometry it was built for",
+            )
         var r = options.min_dist
         if not (r > 0.0):
-            raise Error(
-                t"PoissonDiskSampler: min_dist must be positive, found {r}"
+            raise GeometryError(
+                .value,
+                t"PoissonDiskSampler: min_dist must be positive, found {r}",
             )
         for ref pt in options.points_to_avoid:
             _check_point(geom.mesh(), pt, "PoissonDiskSampler.sample")

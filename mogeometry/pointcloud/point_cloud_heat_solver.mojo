@@ -55,6 +55,7 @@ var logmap = solver.compute_log_map(geom, source)
 
 from molina import CSRMatrix, RealArray, SparseCholesky, SparseLU, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.pointcloud.point_cloud import Point, PointData
 from mogeometry.pointcloud.point_position_geometry import (
     PointPositionGeometry,
@@ -98,7 +99,7 @@ struct PointCloudHeatSolver(Movable):
 
     def __init__(
         out self, mut geom: PointPositionGeometry, t_coef: Float64 = 1.0
-    ) raises:
+    ) raises GeometryError:
         """Builds the tufted triangulation, if needed, and sets the time
         step.
 
@@ -109,7 +110,7 @@ struct PointCloudHeatSolver(Movable):
                 squared (defaults to 1).
 
         Raises:
-            Error: If the tufted triangulation cannot be built.
+            GeometryError: If the tufted triangulation cannot be built.
         """
         geom.require[PointQuantity.TUFTED_TRIANGULATION]()
         ref cover = geom.tufted_cover()
@@ -130,14 +131,19 @@ struct PointCloudHeatSolver(Movable):
     # Systems
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, geom: PointPositionGeometry) raises:
+    def _check(self, geom: PointPositionGeometry) raises GeometryError:
         if geom.cloud().n_points() != self._n:
-            raise Error(
-                t"PointCloudHeatSolver: built on {self._n} points, given a"
-                t" geometry with {geom.cloud().n_points()}"
+            raise GeometryError(
+                .mismatch,
+                (
+                    t"PointCloudHeatSolver: built on {self._n} points, given a"
+                    t" geometry with {geom.cloud().n_points()}"
+                ),
             )
 
-    def _ensure_heat(mut self, mut geom: PointPositionGeometry) raises:
+    def _ensure_heat(
+        mut self, mut geom: PointPositionGeometry
+    ) raises GeometryError:
         if len(self._heat) > 0:
             return
         geom.require[PointQuantity.TUFTED_TRIANGULATION]()
@@ -154,14 +160,16 @@ struct PointCloudHeatSolver(Movable):
         geom.unrequire[PointQuantity.LAPLACIAN]()
         geom.unrequire[PointQuantity.TUFTED_TRIANGULATION]()
 
-    def _ensure_vector(mut self, mut geom: PointPositionGeometry) raises:
+    def _ensure_vector(
+        mut self, mut geom: PointPositionGeometry
+    ) raises GeometryError:
         if len(self._vector) > 0:
             return
         self._vector.append(SparseCholesky(self._vector_operator(geom)))
 
     def _vector_operator(
         self, mut geom: PointPositionGeometry
-    ) raises -> CSRMatrix:
+    ) raises GeometryError -> CSRMatrix:
         """Returns `M + t L_conn` in real form."""
         geom.require[PointQuantity.TUFTED_TRIANGULATION]()
         geom.require[PointQuantity.CONNECTION_LAPLACIAN]()
@@ -186,7 +194,7 @@ struct PointCloudHeatSolver(Movable):
 
     def compute_distance(
         mut self, mut geom: PointPositionGeometry, source: Point
-    ) raises -> PointData[Float64]:
+    ) raises GeometryError -> PointData[Float64]:
         """Returns the geodesic distance from a point.
 
         Args:
@@ -197,14 +205,14 @@ struct PointCloudHeatSolver(Movable):
             The distance at each point (0 at the source).
 
         Raises:
-            Error: If the geometry has another number of points, a system does
-                not factor, or a source is not a point of the cloud.
+            GeometryError: If the geometry has another number of points, a
+                system does not factor, or a source is not a point of the cloud.
         """
         return self.compute_distance(geom, [source])
 
     def compute_distance(
         mut self, mut geom: PointPositionGeometry, sources: List[Point]
-    ) raises -> PointData[Float64]:
+    ) raises GeometryError -> PointData[Float64]:
         """Returns the geodesic distance from the nearest of several points.
 
         Heat starts at the sources, and the result is shifted so that
@@ -218,13 +226,15 @@ struct PointCloudHeatSolver(Movable):
             The distance at each point.
 
         Raises:
-            Error: If the geometry has another number of points, there are no
-                sources, a system does not factor, or a source is not a point of
-                the cloud.
+            GeometryError: If the geometry has another number of points, there
+                are no sources, a system does not factor, or a source is not a
+                point of the cloud.
         """
         self._check(geom)
         if len(sources) == 0:
-            raise Error("PointCloudHeatSolver: must have at least one source")
+            raise GeometryError(
+                .value, "PointCloudHeatSolver: must have at least one source"
+            )
         for p in sources:
             _check_element(
                 geom.cloud(), p, "PointCloudHeatSolver.compute_distance"
@@ -252,7 +262,7 @@ struct PointCloudHeatSolver(Movable):
         mut geom: PointPositionGeometry,
         sources: List[Point],
         values: List[Float64],
-    ) raises -> PointData[Float64]:
+    ) raises GeometryError -> PointData[Float64]:
         """Returns the values at the sources extended to every point: at
         each point, the value of the nearest source, smoothly blended
         (the ratio of two heat flows).
@@ -268,21 +278,26 @@ struct PointCloudHeatSolver(Movable):
             The extended values.
 
         Raises:
-            Error: If the geometry has another number of points, there are no
-                sources or not one value per source, a system does not factor,
-                or a source is not a point of the cloud.
+            GeometryError: If the geometry has another number of points, there
+                are no sources or not one value per source, a system does not
+                factor, or a source is not a point of the cloud.
         """
         self._check(geom)
         if len(sources) == 0:
-            raise Error("PointCloudHeatSolver: must have at least one source")
+            raise GeometryError(
+                .value, "PointCloudHeatSolver: must have at least one source"
+            )
         for p in sources:
             _check_element(
                 geom.cloud(), p, "PointCloudHeatSolver.extend_scalars"
             )
         if len(values) != len(sources):
-            raise Error(
-                t"PointCloudHeatSolver.extend_scalars: {len(values)} values for"
-                t" {len(sources)} sources"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PointCloudHeatSolver.extend_scalars: {len(values)} values"
+                    t" for {len(sources)} sources"
+                ),
             )
         self._ensure_heat(geom)
         var rhs_vals = real_vector(self._n)
@@ -312,7 +327,7 @@ struct PointCloudHeatSolver(Movable):
         mut geom: PointPositionGeometry,
         source: Point,
         vector: Vector2,
-    ) raises -> PointData[Vector2]:
+    ) raises GeometryError -> PointData[Vector2]:
         """Returns a tangent vector transported from a point to every point
         along shortest geodesics.
 
@@ -326,8 +341,8 @@ struct PointCloudHeatSolver(Movable):
             source's.
 
         Raises:
-            Error: If the geometry has another number of points, a system does
-                not factor, or a source is not a point of the cloud.
+            GeometryError: If the geometry has another number of points, a
+                system does not factor, or a source is not a point of the cloud.
         """
         return self.transport_tangent_vectors(geom, [source], [vector])
 
@@ -336,7 +351,7 @@ struct PointCloudHeatSolver(Movable):
         mut geom: PointPositionGeometry,
         sources: List[Point],
         vectors: List[Vector2],
-    ) raises -> PointData[Vector2]:
+    ) raises GeometryError -> PointData[Vector2]:
         """Returns tangent vectors at several points transported to every
         point, each point taking the nearest source's (smoothly blended).
 
@@ -353,13 +368,15 @@ struct PointCloudHeatSolver(Movable):
             The vector at each point, in its tangent basis.
 
         Raises:
-            Error: If the geometry has another number of points, there are no
-                sources or not one vector per source, a system does not factor,
-                or a source is not a point of the cloud.
+            GeometryError: If the geometry has another number of points, there
+                are no sources or not one vector per source, a system does not
+                factor, or a source is not a point of the cloud.
         """
         self._check(geom)
         if len(sources) == 0:
-            raise Error("PointCloudHeatSolver: must have at least one source")
+            raise GeometryError(
+                .value, "PointCloudHeatSolver: must have at least one source"
+            )
         for p in sources:
             _check_element(
                 geom.cloud(),
@@ -367,9 +384,12 @@ struct PointCloudHeatSolver(Movable):
                 "PointCloudHeatSolver.transport_tangent_vectors",
             )
         if len(vectors) != len(sources):
-            raise Error(
-                t"PointCloudHeatSolver.transport_tangent_vectors:"
-                t" {len(vectors)} vectors for {len(sources)} sources"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PointCloudHeatSolver.transport_tangent_vectors:"
+                    t" {len(vectors)} vectors for {len(sources)} sources"
+                ),
             )
         self._ensure_vector(geom)
         var n = self._n
@@ -420,7 +440,7 @@ struct PointCloudHeatSolver(Movable):
 
     def compute_log_map(
         mut self, mut geom: PointPositionGeometry, source: Point
-    ) raises -> PointData[Vector2]:
+    ) raises GeometryError -> PointData[Vector2]:
         """Returns the log map from a point: for each point, the direction
         (in the source's tangent basis) and distance at which a geodesic
         from the source reaches it.
@@ -437,8 +457,8 @@ struct PointCloudHeatSolver(Movable):
             The log map at each point, in the source's tangent basis.
 
         Raises:
-            Error: If the geometry has another number of points, a system does
-                not factor, or a source is not a point of the cloud.
+            GeometryError: If the geometry has another number of points, a
+                system does not factor, or a source is not a point of the cloud.
         """
         self._check(geom)
         _check_element(
@@ -484,7 +504,7 @@ struct PointCloudHeatSolver(Movable):
         curves: List[List[Point]],
         cloud_normals: PointData[Vector3],
         options: SignedHeatOptions = SignedHeatOptions(),
-    ) raises -> PointData[Float64]:
+    ) raises GeometryError -> PointData[Float64]:
         """Returns the signed distance to curves through points: positive on
         the side the curves' normals (the cloud normal crossed with the
         curve's direction) point to.
@@ -506,14 +526,16 @@ struct PointCloudHeatSolver(Movable):
             The signed distance at each point.
 
         Raises:
-            Error: If the geometry has another number of points, there are no
-                curves, a system does not factor, a curve's point is not a
-                point of the cloud, or `cloud_normals` does not have a value per
-                point.
+            GeometryError: If the geometry has another number of points, there
+                are no curves, a system does not factor, a curve's point is not
+                a point of the cloud, or `cloud_normals` does not have a value
+                per point.
         """
         self._check(geom)
         if len(curves) == 0:
-            raise Error("PointCloudHeatSolver: must have at least one source")
+            raise GeometryError(
+                .value, "PointCloudHeatSolver: must have at least one source"
+            )
         cloud_normals._check_size(
             geom.cloud(), "PointCloudHeatSolver.compute_signed_distance"
         )
@@ -736,7 +758,7 @@ def _shift_to_curves(
 
 def _grounded_solve(
     l: CSRMatrix, a: CSRMatrix, rhs: RealArray, soft: Float64, pins: Bool
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Solves `L phi = rhs` with `A phi = 0` (a saddle system, by
     `SparseLU`) or, for `soft >= 0`, `(L + soft A^T A) phi = rhs` (by
     Cholesky). Each connected component of `L` whose constants the system

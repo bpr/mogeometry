@@ -73,6 +73,7 @@ from std.os import abort
 
 from molina import CSRMatrix
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     BoundaryLoopData,
     CornerData,
@@ -851,7 +852,7 @@ trait BaseGeometry(Copyable, Movable):
 
     # Quantity management.
 
-    def require[quantity: Int](mut self) raises:
+    def require[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity if needed and keeps it until a matching
         `unrequire()`.
 
@@ -861,7 +862,8 @@ trait BaseGeometry(Copyable, Movable):
             quantity: The quantity (`Quantity.FACE_AREAS`, ...).
 
         Raises:
-            Error: If the computation does (faces that must be triangles).
+            GeometryError: If the computation does (faces that must be
+                triangles).
 
         Constraints:
             The geometry must provide the quantity
@@ -876,7 +878,7 @@ trait BaseGeometry(Copyable, Movable):
         self._ensure[quantity]()
         self._cache().counts[quantity] += 1
 
-    def unrequire[quantity: Int](mut self) raises:
+    def unrequire[quantity: Int](mut self) raises GeometryError:
         """Notes that a `require[quantity]()` no longer needs the quantity.
 
         It stays computed until `purge()`.
@@ -885,7 +887,7 @@ trait BaseGeometry(Copyable, Movable):
             quantity: The quantity.
 
         Raises:
-            Error: If it is unrequired more often than required. An
+            GeometryError: If it is unrequired more often than required. An
                 intrinsic triangulation itself requires the quantities its
                 mutations maintain; those requirements cannot be undone.
 
@@ -897,9 +899,12 @@ trait BaseGeometry(Copyable, Movable):
             Quantity.level(quantity) <= Self._level()
         ), "this geometry does not provide that quantity"
         if self._cache().counts[quantity] <= Self._held(quantity):
-            raise Error(
-                t"{Quantity.name(quantity)} was unrequired more often than"
-                t" required"
+            raise GeometryError(
+                .state,
+                (
+                    t"{Quantity.name(quantity)} was unrequired more often than"
+                    t" required"
+                ),
             )
         self._cache().counts[quantity] -= 1
 
@@ -939,7 +944,7 @@ trait BaseGeometry(Copyable, Movable):
             and self._cache().tick == self.mesh().modification_tick()
         )
 
-    def refresh(mut self) raises:
+    def refresh(mut self) raises GeometryError:
         """Brings the quantities up to date after the mesh or the input
         changed.
 
@@ -947,7 +952,7 @@ trait BaseGeometry(Copyable, Movable):
         recomputes the required ones. Does nothing if nothing changed.
 
         Raises:
-            Error: If syncing the input or a computation does.
+            GeometryError: If syncing the input or a computation does.
         """
         if self.is_fresh():
             return
@@ -1107,15 +1112,15 @@ trait BaseGeometry(Copyable, Movable):
         """
         ...
 
-    def _sync_input(mut self) raises:
+    def _sync_input(mut self) raises GeometryError:
         """Syncs the input (positions, lengths) to the mesh.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         ...
 
-    def _compute[quantity: Int](mut self) raises:
+    def _compute[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity into the cache; its dependencies are already
         computed.
 
@@ -1123,7 +1128,8 @@ trait BaseGeometry(Copyable, Movable):
             quantity: The quantity.
 
         Raises:
-            Error: If the computation does (faces that must be triangles).
+            GeometryError: If the computation does (faces that must be
+                triangles).
         """
         ...
 
@@ -1174,7 +1180,7 @@ trait BaseGeometry(Copyable, Movable):
 
     # Shared by every realization.
 
-    def _ensure[quantity: Int](mut self) raises:
+    def _ensure[quantity: Int](mut self) raises GeometryError:
         """Computes a quantity, after its dependencies, unless it is
         stored.
 
@@ -1182,7 +1188,7 @@ trait BaseGeometry(Copyable, Movable):
             quantity: The quantity.
 
         Raises:
-            Error: If a computation does.
+            GeometryError: If a computation does.
         """
         if self._cache().has(quantity):
             return
@@ -1223,14 +1229,14 @@ trait BaseGeometry(Copyable, Movable):
                     ),
                 )
 
-    def _compute_base[quantity: Int](mut self) raises:
+    def _compute_base[quantity: Int](mut self) raises GeometryError:
         """Computes the base quantities (element indices).
 
         Parameters:
             quantity: The quantity.
 
         Raises:
-            Error: Never; the signature matches `_compute()`.
+            GeometryError: Never; the signature matches `_compute()`.
 
         Constraints:
             The quantity must be a base quantity.

@@ -82,6 +82,7 @@ _ = tri.delaunay_refine(25.0)  # no angle under 25 degrees
 from std.math import acos, inf, sqrt
 from std.memory import bitcast
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     displacement_length,
     normalize_barycentric,
@@ -139,7 +140,7 @@ trait RefinementPredicate(ImplicitlyCopyable):
 
     def should_refine[
         T: IntrinsicTriangulation
-    ](self, tri: T, f: Face) raises -> Bool:
+    ](self, tri: T, f: Face) raises GeometryError -> Bool:
         """Returns whether a face should get its circumcenter inserted.
 
         Refinement ends when it is false at every face, so it must become
@@ -156,7 +157,7 @@ trait RefinementPredicate(ImplicitlyCopyable):
             True to refine the face.
 
         Raises:
-            Error: On failure.
+            GeometryError: On failure.
         """
         ...
 
@@ -180,7 +181,7 @@ struct AngleCircumradiusPredicate(RefinementPredicate):
 
     def should_refine[
         T: IntrinsicTriangulation
-    ](self, tri: T, f: Face) raises -> Bool:
+    ](self, tri: T, f: Face) raises GeometryError -> Bool:
         """Returns whether a face has a small angle or a large circumradius
         that refinement can improve.
 
@@ -195,7 +196,7 @@ struct AngleCircumradiusPredicate(RefinementPredicate):
             True to refine the face.
 
         Raises:
-            Error: If the input geometry's angle sums are missing.
+            GeometryError: If the input geometry's angle sums are missing.
         """
         ref mesh = tri.mesh()
         var n_needle = 0
@@ -250,7 +251,9 @@ trait SplitObserver:
 
     def on_split[
         T: IntrinsicTriangulation
-    ](mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge) raises:
+    ](
+        mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge
+    ) raises GeometryError:
         """Handles a split.
 
         Parameters:
@@ -264,7 +267,7 @@ trait SplitObserver:
             back: The halfedge from the new vertex toward its tail.
 
         Raises:
-            Error: On failure.
+            GeometryError: On failure.
         """
         ...
 
@@ -275,7 +278,9 @@ struct _NoObserver(SplitObserver):
 
     def on_split[
         T: IntrinsicTriangulation
-    ](mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge) raises:
+    ](
+        mut self, tri: T, old_edge: Edge, front: Halfedge, back: Halfedge
+    ) raises GeometryError:
         """Does nothing."""
         pass
 
@@ -286,7 +291,7 @@ struct _NoRefinement(RefinementPredicate):
 
     def should_refine[
         T: IntrinsicTriangulation
-    ](self, tri: T, f: Face) raises -> Bool:
+    ](self, tri: T, f: Face) raises GeometryError -> Bool:
         """Returns False."""
         return False
 
@@ -359,7 +364,9 @@ struct _RefineQueues(Movable):
         """Returns whether the edge queue has entries."""
         return self.head < len(self.edges)
 
-    def push_edge(mut self, mesh: ManifoldSurfaceMesh, e: Edge) raises:
+    def push_edge(
+        mut self, mesh: ManifoldSurfaceMesh, e: Edge
+    ) raises GeometryError:
         """Queues an edge unless it is queued."""
         self.in_queue.sync(mesh)
         if not self.in_queue[e]:
@@ -541,15 +548,17 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         """
         ...
 
-    def _sync_all(mut self) raises:
+    def _sync_all(mut self) raises GeometryError:
         """Syncs every container to the mesh after it grew.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         ...
 
-    def common_subdivision_copy(mut self) raises -> CommonSubdivision:
+    def common_subdivision_copy(
+        mut self,
+    ) raises GeometryError -> CommonSubdivision:
         """Returns a copy of the common subdivision of the input mesh (`A`)
         and the triangulation (`B`) (each realization's
         `common_subdivision()` returns a reference to it).
@@ -558,7 +567,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The subdivision.
 
         Raises:
-            Error: If building it fails.
+            GeometryError: If building it fails.
         """
         ...
 
@@ -573,7 +582,9 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         """
         ...
 
-    def flip_edge_if_not_delaunay(mut self, e: Edge) raises -> Bool:
+    def flip_edge_if_not_delaunay(
+        mut self, e: Edge
+    ) raises GeometryError -> Bool:
         """Flips an edge if it is not intrinsically Delaunay.
 
         Args:
@@ -584,11 +595,11 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             flip is not possible).
 
         Raises:
-            Error: If updating the triangulation does.
+            GeometryError: If updating the triangulation does.
         """
         ...
 
-    def flip_edge_if_possible(mut self, e: Edge) raises -> Bool:
+    def flip_edge_if_possible(mut self, e: Edge) raises GeometryError -> Bool:
         """Flips an edge if the two triangles beside it form a convex
         quadrilateral.
 
@@ -599,11 +610,13 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             Whether it was flipped.
 
         Raises:
-            Error: If updating the triangulation does.
+            GeometryError: If updating the triangulation does.
         """
         ...
 
-    def insert_vertex(mut self, point: SurfacePoint) raises -> Vertex:
+    def insert_vertex(
+        mut self, point: SurfacePoint
+    ) raises GeometryError -> Vertex:
         """Inserts a vertex at a point of the triangulation, in a face or
         on an edge.
 
@@ -614,11 +627,13 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The new vertex.
 
         Raises:
-            Error: If the point is at a vertex, or placing it fails.
+            GeometryError: If the point is at a vertex, or placing it fails.
         """
         ...
 
-    def split_edge(mut self, he: Halfedge, t: Float64) raises -> Halfedge:
+    def split_edge(
+        mut self, he: Halfedge, t: Float64
+    ) raises GeometryError -> Halfedge:
         """Splits an edge at a point along a halfedge.
 
         Args:
@@ -630,11 +645,13 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             edge's first halfedge.
 
         Raises:
-            Error: If placing the vertex fails.
+            GeometryError: If placing the vertex fails.
         """
         ...
 
-    def remove_inserted_vertex(mut self, v: Vertex) raises -> Face:
+    def remove_inserted_vertex(
+        mut self, v: Vertex
+    ) raises GeometryError -> Face:
         """Removes an inserted vertex, flipping edges at it until it has
         three, then merging its faces.
 
@@ -645,13 +662,13 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The merged face, or the null `Face()` if it was not removed.
 
         Raises:
-            Error: If updating the triangulation does.
+            GeometryError: If updating the triangulation does.
         """
         ...
 
     def trace_intrinsic_halfedge_along_input(
         mut self, he: Halfedge, trim_end: Bool = True
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Traces a halfedge of the triangulation across the input mesh.
 
         Args:
@@ -664,13 +681,13 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             the end.
 
         Raises:
-            Error: If the trace does.
+            GeometryError: If the trace does.
         """
         ...
 
     def trace_input_halfedge_along_intrinsic(
         mut self, input_he: Halfedge, trim_end: Bool = True
-    ) raises -> List[SurfacePoint]:
+    ) raises GeometryError -> List[SurfacePoint]:
         """Traces a halfedge of the input mesh across the triangulation.
 
         Args:
@@ -682,13 +699,13 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The path on the triangulation.
 
         Raises:
-            Error: If the trace does.
+            GeometryError: If the trace does.
         """
         ...
 
     def equivalent_point_on_input(
         mut self, point_on_intrinsic: SurfacePoint
-    ) raises -> SurfacePoint:
+    ) raises GeometryError -> SurfacePoint:
         """Returns the point of the input at a point of the triangulation.
 
         Args:
@@ -698,7 +715,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The same point of the surface, on the input mesh.
 
         Raises:
-            Error: If finding it fails.
+            GeometryError: If finding it fails.
         """
         ...
 
@@ -767,7 +784,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
     # Marked edges, immediates, and queries
     # ===------------------------------------------------------------------=== #
 
-    def set_marked_edges(mut self, marked: EdgeData[Bool]) raises:
+    def set_marked_edges(mut self, marked: EdgeData[Bool]) raises GeometryError:
         """Marks edges, which are then fixed: never flipped, and split into
         two marked halves.
 
@@ -775,7 +792,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             marked: True at each edge to mark (built on `mesh()`).
 
         Raises:
-            Error: If `marked` belongs to another mesh.
+            GeometryError: If `marked` belongs to another mesh.
         """
         var m = marked.copy()
         m.sync(self.mesh())
@@ -794,14 +811,14 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         """
         return Bool(self._core().marked_edges)
 
-    def marked_edges(self) raises -> EdgeData[Bool]:
+    def marked_edges(self) raises GeometryError -> EdgeData[Bool]:
         """Returns the marked edges (all false if none were set).
 
         Returns:
             A copy of the flags.
 
         Raises:
-            Error: If `MeshData.sync()` does.
+            GeometryError: If `MeshData.sync()` does.
         """
         if case .some(ref marked) = self._core().marked_edges:
             return marked.copy()
@@ -992,7 +1009,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def min_angle_degrees_at_valid_faces(
         self, min_angle_sum: Float64
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the smallest corner angle among the faces refinement can
         improve: those whose vertices' angle sums, and whose input face's
         vertices' angle sums (if the face is inside one), are all at least
@@ -1005,7 +1022,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The angle, in degrees (`10 * 180 / pi` if no face counts).
 
         Raises:
-            Error: If the input's angle sums are missing.
+            GeometryError: If the input's angle sums are missing.
         """
         var smallest = 10.0
         ref sums = self.vertex_angle_sums()
@@ -1070,7 +1087,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def trace_all_intrinsic_edges_along_input(
         mut self,
-    ) raises -> EdgeData[List[SurfacePoint]]:
+    ) raises GeometryError -> EdgeData[List[SurfacePoint]]:
         """Traces every edge of the triangulation across the input mesh,
         along its first halfedge (`trace_intrinsic_halfedge_along_input()`).
 
@@ -1078,7 +1095,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             Each edge's path.
 
         Raises:
-            Error: If a trace does.
+            GeometryError: If a trace does.
         """
         var out = EdgeData[List[SurfacePoint]](
             self.mesh(), List[SurfacePoint]()
@@ -1091,7 +1108,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def trace_all_input_edges_along_intrinsic(
         mut self,
-    ) raises -> EdgeData[List[SurfacePoint]]:
+    ) raises GeometryError -> EdgeData[List[SurfacePoint]]:
         """Traces every input edge across the triangulation, along its
         first halfedge (`trace_input_halfedge_along_intrinsic()`).
 
@@ -1099,7 +1116,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             Each input edge's path (on the input mesh's edges).
 
         Raises:
-            Error: If a trace does.
+            GeometryError: If a trace does.
         """
         var out = EdgeData[List[SurfacePoint]](
             self._core().input.mesh(), List[SurfacePoint]()
@@ -1115,7 +1132,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def recover_trace_t_values(
         self, trace: List[SurfacePoint]
-    ) raises -> List[Float64]:
+    ) raises GeometryError -> List[Float64]:
         """Returns where each point of a path on the input mesh is along
         it, from 0 at the start to 1 at the end, by length.
 
@@ -1127,7 +1144,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             Each point's fraction of the path's length.
 
         Raises:
-            Error: If two consecutive points share no face.
+            GeometryError: If two consecutive points share no face.
         """
         ref input_mesh = self._core().input.mesh()
         ref lengths = self._core().input.edge_lengths()
@@ -1135,7 +1152,9 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         for i in range(len(trace) - 1):
             var f = shared_face(input_mesh, trace[i], trace[i + 1])
             if f == Face():
-                raise Error("recover_trace_t_values: points share no face")
+                raise GeometryError(
+                    .index, "recover_trace_t_values: points share no face"
+                )
             var prev = trace[i].in_face(input_mesh, f)
             var next = trace[i + 1].in_face(input_mesh, f)
             var h = input_mesh.halfedge(f)
@@ -1228,14 +1247,14 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
     # High-level mutators
     # ===------------------------------------------------------------------=== #
 
-    def flip_to_delaunay(mut self) raises -> Int:
+    def flip_to_delaunay(mut self) raises GeometryError -> Int:
         """Flips edges until every edge is intrinsically Delaunay.
 
         Returns:
             The number of flips.
 
         Raises:
-            Error: If a flip's update does.
+            GeometryError: If a flip's update does.
         """
         var q = _RefineQueues(self.mesh())
         for e in self.mesh().edges():
@@ -1261,7 +1280,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         angle_thresh_degrees: Float64 = 25.0,
         circumradius_thresh: Float64 = inf[.float64](),
         max_insertions: Int = -1,
-    ) raises -> Int:
+    ) raises GeometryError -> Int:
         """Inserts circumcenters and flips until the triangulation is
         Delaunay, with no angle under a threshold and no circumradius over
         one (Chew's second algorithm, intrinsically).
@@ -1281,7 +1300,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The number of insertions.
 
         Raises:
-            Error: If an insertion's trace fails.
+            GeometryError: If an insertion's trace fails.
         """
         return self.delaunay_refine(
             AngleCircumradiusPredicate(
@@ -1294,7 +1313,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         mut self,
         should_refine: Some[RefinementPredicate],
         max_insertions: Int = -1,
-    ) raises -> Int:
+    ) raises GeometryError -> Int:
         """Inserts circumcenters and flips until the triangulation is
         Delaunay and no face satisfies a predicate.
 
@@ -1313,7 +1332,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The number of insertions.
 
         Raises:
-            Error: If an insertion's trace fails.
+            GeometryError: If an insertion's trace fails.
         """
         var observer = _NoObserver()
         return self.delaunay_refine_observed(
@@ -1325,7 +1344,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         should_refine: Some[RefinementPredicate],
         max_insertions: Int,
         mut observer: Some[SplitObserver],
-    ) raises -> Int:
+    ) raises GeometryError -> Int:
         """Refines as `delaunay_refine()`, telling an observer of each edge
         split right after it (before the vertices near it are removed).
 
@@ -1339,7 +1358,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The number of insertions.
 
         Raises:
-            Error: If an insertion's trace, or the observer, fails.
+            GeometryError: If an insertion's trace, or the observer, fails.
         """
         var q = _RefineQueues(self.mesh())
         for e in self.mesh().edges():
@@ -1368,7 +1387,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         should_refine: Some[RefinementPredicate],
         max_insertions: Int,
         mut observer: Some[SplitObserver],
-    ) raises -> Int:
+    ) raises GeometryError -> Int:
         """Runs refinement from its initial queues."""
         var recheck = 0
         var n_insertions = 0
@@ -1420,7 +1439,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
                 break
         return n_insertions
 
-    def insert_circumcenter(mut self, f: Face) raises -> Vertex:
+    def insert_circumcenter(mut self, f: Face) raises GeometryError -> Vertex:
         """Inserts a vertex at a face's circumcenter, traced from its
         barycenter; if a fixed edge is in the way, at that edge's midpoint
         instead.
@@ -1432,11 +1451,11 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The new vertex.
 
         Raises:
-            Error: If the trace or the insertion does.
+            GeometryError: If the trace or the insertion does.
         """
         return self.insert_vertex(self._circumcenter_target(f))
 
-    def insert_barycenter(mut self, f: Face) raises -> Vertex:
+    def insert_barycenter(mut self, f: Face) raises GeometryError -> Vertex:
         """Inserts a vertex at a face's barycenter.
 
         Args:
@@ -1446,7 +1465,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             The new vertex.
 
         Raises:
-            Error: If the insertion does.
+            GeometryError: If the insertion does.
         """
         return self.insert_vertex(SurfacePoint(f, Vector3.constant(1.0 / 3.0)))
 
@@ -1493,7 +1512,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             to=self._cache().halfedge_vectors_in_vertex.unsafe_value()
         ).unsafe_origin_cast[origin_of(self)]()[]
 
-    def _mark_fresh(mut self) raises:
+    def _mark_fresh(mut self) raises GeometryError:
         """Records that the maintained quantities match the mutated mesh:
         drops the others, and recomputes those still required (unless a
         batch of mutations is running: see `_begin_deferral()`)."""
@@ -1521,7 +1540,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         self._core().deferring = True
         return was_deferring
 
-    def _end_deferral(mut self, was_deferring: Bool) raises:
+    def _end_deferral(mut self, was_deferring: Bool) raises GeometryError:
         """Ends a batch of mutations, recomputing the required quantities
         unless an enclosing batch is still running.
 
@@ -1529,7 +1548,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
             was_deferring: What `_begin_deferral()` returned.
 
         Raises:
-            Error: If a computation does.
+            GeometryError: If a computation does.
         """
         self._core().deferring = was_deferring
         if not was_deferring:
@@ -1540,7 +1559,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         it dropped are recomputed by the next `require()`."""
         self._core().deferring = was_deferring
 
-    def _ensure_required(mut self) raises:
+    def _ensure_required(mut self) raises GeometryError:
         """Computes the required quantities that are not stored."""
         comptime for quantity in range(Quantity.COUNT):
             comptime if Quantity.level(quantity) <= GeometryLevel.INTRINSIC:
@@ -1595,7 +1614,9 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         self._vectors_in_face()[he_bc] = p_c - p_b
         self._vectors_in_face()[he_ca] = -p_c
 
-    def _circumcenter_target(mut self, f: Face) raises -> SurfacePoint:
+    def _circumcenter_target(
+        mut self, f: Face
+    ) raises GeometryError -> SurfacePoint:
         """Returns where `insert_circumcenter()` inserts: the circumcenter,
         traced from the barycenter, or the midpoint of a fixed edge in the
         way."""
@@ -1669,7 +1690,9 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
                 weight = inf[.float64]()
         return _Entry(_key(weight), _key(area), f.index(), area)
 
-    def _queue_neighbor_edges(self, e: Edge, mut q: _RefineQueues) raises:
+    def _queue_neighbor_edges(
+        self, e: Edge, mut q: _RefineQueues
+    ) raises GeometryError:
         """Queues the four edges around a flipped edge."""
         var he = self.mesh().halfedge(e)
         var he_n = self.mesh().next(he)
@@ -1718,7 +1741,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def _drain_flips(
         mut self, mut q: _RefineQueues, should_refine: Some[RefinementPredicate]
-    ) raises:
+    ) raises GeometryError:
         """Queues what each logged flip may have broken: its two faces (if
         still alive), and the four edges around it."""
         var events = self._take_events()
@@ -1736,7 +1759,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
 
     def _flip_from_queue(
         mut self, mut q: _RefineQueues, should_refine: Some[RefinementPredicate]
-    ) raises:
+    ) raises GeometryError:
         """Flips the queued edges that are not Delaunay, queueing what each
         flip affects."""
         while q.has_edges():
@@ -1753,7 +1776,7 @@ trait IntrinsicTriangulation(IntrinsicGeometry):
         mut q: _RefineQueues,
         should_refine: Some[RefinementPredicate],
         mut observer: Some[SplitObserver],
-    ) raises -> Vertex:
+    ) raises GeometryError -> Vertex:
         """Inserts a face's circumcenter during refinement; if that splits
         a fixed edge, flips to Delaunay and removes the inserted vertices
         near the split (geometry-central's split callback)."""

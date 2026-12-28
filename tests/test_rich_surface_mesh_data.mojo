@@ -35,6 +35,7 @@ from mogeometry import (
     read_manifold_mesh_and_data,
     read_mesh_and_data,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.utilities import ElementMesh, MeshElement
 from mogeometry.utilities.scan import read_file_bytes
 
@@ -219,7 +220,7 @@ def _values[
     E: MeshElement, dtype: DType
 ](
     data: RichSurfaceMeshData, mesh: Some[ElementMesh], name: String
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     """A getter's values in element order, as the reference records them."""
     var got = data.get_element_property[E, dtype](mesh, name)
     var out = List[Int]()
@@ -239,7 +240,7 @@ def _get_kind[
     mesh: Some[ElementMesh],
     name: String,
     type: String,
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     if type == "double":
         return _values[E, DType.float64](data, mesh, name)
     if type == "float":
@@ -256,12 +257,12 @@ def _get_kind[
         return _values[E, DType.uint16](data, mesh, name)
     if type == "uchar":
         return _values[E, DType.uint8](data, mesh, name)
-    raise Error(t"unknown type {type}")
+    raise GeometryError(.value, t"unknown type {type}")
 
 
 def _get(
     data: RichSurfaceMeshData, mesh: Some[ElementMesh], g: Get
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     if g.element == "vertex":
         return _get_kind[Vertex](data, mesh, g.name, g.type)
     if g.element == "halfedge":
@@ -281,7 +282,7 @@ def _check_gets(
     for ref g in f.gets:
         var at = String(f.path, ": get ", g.element, " ", g.name, " ", g.type)
         if not g.ok:
-            with assert_raises():
+            with assert_raises[GeometryError]():
                 _ = _get(data, mesh, g)
             continue
         var got = _get(data, mesh, g)
@@ -451,13 +452,17 @@ def test_reads_geometry_centrals_files() raises:
             if not f.valid:
                 # geometry-central read its own file back broken; the port
                 # refuses it
-                with assert_raises():
+                with assert_raises(
+                    check=lambda (e: GeometryError): e.kind == .connectivity
+                ):
                     _ = read_manifold_mesh_and_data(f.path)
                 continue
             if c.general:
                 var back = read_mesh_and_data(f.path)
                 _check_gets(back.data, back.mesh, f)
-                with assert_raises(contains="general SurfaceMesh"):
+                with assert_raises(
+                    check=lambda (e: GeometryError): e.kind == .format
+                ):
                     _ = read_manifold_mesh_and_data(f.path)
             else:
                 var back = read_manifold_mesh_and_data(f.path)
@@ -473,7 +478,9 @@ def test_reads_geometry_centrals_files() raises:
                                 f.path,
                             )
                             k += 1
-                with assert_raises(contains="ManifoldSurfaceMesh"):
+                with assert_raises(
+                    check=lambda (e: GeometryError): e.kind == .format
+                ):
                     _ = read_mesh_and_data(f.path)
             n += 1
     assert_equal(n, 11)
@@ -687,17 +694,17 @@ def test_wrong_mesh_raises() raises:
     var b = ManifoldSurfaceMesh([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
     var data = RichSurfaceMeshData(a)
     var values = VertexData[Float64](b, 1.0)
-    with assert_raises(contains="not the mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         data.add_vertex_property(b, "u", values)
     data.add_mesh_connectivity(a)
-    with assert_raises(contains="added already"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         data.add_mesh_connectivity(a)
     # compressed since: the indices may have moved
     var c = ManifoldSurfaceMesh([[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]])
     var on_c = RichSurfaceMeshData(c)
     _ = c.collapse_edge_triangular(c.edge(0))
     c.compress()
-    with assert_raises(contains="compressed"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = on_c.get_vertex_property[.float64](c, "x")
 
 
@@ -707,25 +714,25 @@ def test_errors() raises:
     data.add_vertex_property(mesh, "u", VertexData[Float64](mesh, 1.5))
     # a property of another length (the element was made for 4 vertices)
     data.ply.element("vertex").count = 5
-    with assert_raises(contains="values for"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = data.to_bytes()
     data.ply.element("vertex").count = 4
-    with assert_raises(contains="no property"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = data.get_vertex_property[.float64](mesh, "w")
-    with assert_raises(contains="no element"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = data.get_face_property[.float64](mesh, "u")
     # a file without connectivity
-    with assert_raises(contains="without connectivity"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = read_manifold_mesh_and_data(data.to_bytes())
     # Int data is written as int, and must fit
     var big = VertexData[Int](mesh, 7)
     data.add_vertex_property(mesh, "i", big)
     assert_equal(data.ply.element("vertex").property("i").type_name(), "int")
     big[mesh.vertex(2)] = 1 << 40
-    with assert_raises(contains="32-bit"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         data.add_vertex_property(mesh, "i", big)
     # colors that are neither uchar nor float
-    with assert_raises(contains="vertex colors"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = data.get_vertex_colors(mesh)
 
 
@@ -738,7 +745,9 @@ def test_corrupt_arrays_raise() raises:
     bad.element("gc_internal_halfedge").property(
         "gc_internal_heNextArr"
     ).values[3] = 1000.0
-    with assert_raises(contains="out of range"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = read_manifold_mesh_and_data(bad.to_bytes(PlyFormat.BINARY))
     # in range, but not a mesh
     var swapped = data.ply.copy()
@@ -750,7 +759,9 @@ def test_corrupt_arrays_raise() raises:
     var t = next[0]
     next[0] = next[1]
     next[1] = t
-    with assert_raises():
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = read_manifold_mesh_and_data(swapped.to_bytes(PlyFormat.BINARY))
     # the general reader's arrays have no deleted elements
     var book = SurfaceMesh([[0, 1, 2], [1, 0, 3], [0, 1, 4]])
@@ -759,7 +770,9 @@ def test_corrupt_arrays_raise() raises:
     general.ply.element("gc_internal_face").property(
         "gc_internal_fHalfedgeArr"
     ).values[1] = Float64(0xFFFFFFFF)
-    with assert_raises(contains="out of range"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = read_mesh_and_data(general.to_bytes())
 
 
@@ -815,22 +828,22 @@ def test_ply_type_rules() raises:
     assert_equal(e.get_property[.uint64]("u")[1], 0xFFFFFFFF)
     assert_equal(e.get_property[.float64]("f")[0], Float64(Float32(0.1)))
     # narrower, other sign, other kind: refused
-    with assert_raises(contains="does not hold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = e.get_property[.int8]("s")
-    with assert_raises(contains="does not hold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = e.get_property[.int32]("u")
-    with assert_raises(contains="does not hold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = e.get_property[.float64]("s")
-    with assert_raises(contains="does not hold"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = e.get_property[.int32]("f")
     # a 64-bit value must fit in 32 bits
-    with assert_raises(contains="32-bit"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         e.add_property[.int64]("w", [Int64(1) << 31, Int64(0)])
-    with assert_raises(contains="32-bit"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         e.add_property[.uint64]("w", [UInt64(1) << 32, UInt64(0)])
     e.add_property[.int64]("w", [-(Int64(1) << 31), Int64(5)])
     assert_equal(e.property("w").type_name(), "int")
-    with assert_raises(contains="2 elements"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         e.add_property[.uint8]("x", [UInt8(1)])
     # replacing keeps one property of the name, last
     e.add_property[.uint8]("s", [UInt8(1), UInt8(2)])
@@ -863,9 +876,9 @@ def test_ply_lists() raises:
         var u = back.element("face").get_list_property_any_sign[.int32]("u")
         assert_equal(Int(u[0][0]), -1)  # converted as C converts
         assert_equal(len(u[1]), 0)
-        with assert_raises(contains="does not hold"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
             _ = back.element("face").get_list_property[.int32]("u")
-        with assert_raises(contains="is a list property"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
             _ = back.element("face").get_property[.int32]("u")
 
 
@@ -875,7 +888,7 @@ def test_ply_header() raises:
     d.obj_info.append("units: m")
     d.add_element("empty", 2)
     d.add_vertex_positions([Vector3(1.5, -2.0, 0.1), Vector3(3.0, 4.0, 5.0)])
-    with assert_raises(contains="already exists"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         d.add_element("empty", 1)
     for format in [
         PlyFormat.ASCII,
@@ -916,21 +929,21 @@ def test_ply_malformed() raises:
         "ply\nformat ascii 1.0\nelement e 2\nproperty uchar"
         " c\nend_header\n3\n300\n"
     )
-    with assert_raises(contains="does not fit"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = PlyData(List[Byte](text.as_bytes()))
     var short = (
         "ply\nformat binary_little_endian 1.0\nelement e 2\nproperty int"
         " c\nend_header\n\x01\x00\x00\x00\x02"
     )
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = PlyData(List[Byte](short.as_bytes()))
     var neg = (
         "ply\nformat ascii 1.0\nelement e 1\nproperty list uchar int"
         " c\nend_header\n-1\n"
     )
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = PlyData(List[Byte](neg.as_bytes()))
-    with assert_raises(contains="not a PLY file"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = PlyData(List[Byte]("off\n".as_bytes()))
 
 

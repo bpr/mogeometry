@@ -26,6 +26,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/stripe_patterns/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -723,21 +724,21 @@ def test_errors() raises:
     )
     var qf = VertexData[Vector2](quads.mesh(), Vector2(1.0, 0.0))
     var qq = VertexData[Float64](quads.mesh(), 1.0)
-    with assert_raises(contains="triangular"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_stripe_pattern(quads, qq, qf)
     var geom = _cylinder(8, 3, 0.3)
     var field = _unrolled_field(geom, 8, 0.0)
     var freq = VertexData[Float64](geom.mesh(), 1.0)
     var v = geom.mesh().vertex(3)
     freq[v] = Float64.max * 2
-    with assert_raises(contains="frequency at vertex 3"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_stripe_pattern(geom, freq, field)
     freq[v] = 1.0
     field[v] = Vector2(0.0, 0.0)
-    with assert_raises(contains="field at vertex 3"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = compute_stripe_pattern(geom, freq, field)
     field[v] = Vector2(Float64.max * 2, 0.0)
-    with assert_raises(contains="field at vertex 3"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = compute_stripe_pattern(geom, freq, field)
 
 

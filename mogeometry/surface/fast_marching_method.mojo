@@ -87,6 +87,7 @@ var phi = fmm_distance(geom, [loop], signed=True)  # loop: a closed curve
 
 from std.math import cos, inf, isfinite, sin, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     halfedge_index_in_triangle,
 )
@@ -148,7 +149,7 @@ def fmm_distance(
     curves: List[List[InitialDistance]],
     *,
     signed: Bool = False,
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns the geodesic distance from sources, by the fast marching
     method.
 
@@ -164,9 +165,9 @@ def fmm_distance(
         reach: components without a source).
 
     Raises:
-        Error: If a face is not a triangle, (signed) consecutive points of a
-            curve share no face, or a source is at an element the mesh does not
-            have (out of range or deleted).
+        GeometryError: If a face is not a triangle, (signed) consecutive points
+            of a curve share no face, or a source is at an element the mesh does
+            not have (out of range or deleted).
     """
     for ref curve in curves:
         for ref x in curve:
@@ -187,7 +188,7 @@ def fmm_distance(
     sources: List[InitialDistance],
     *,
     signed: Bool = False,
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns the geodesic distance from sources, by the fast marching
     method: one set of points, or one curve.
 
@@ -203,9 +204,9 @@ def fmm_distance(
         reach).
 
     Raises:
-        Error: If a face is not a triangle, (signed) consecutive points share no
-            face, or a source is at an element the mesh does not have (out of
-            range or deleted).
+        GeometryError: If a face is not a triangle, (signed) consecutive points
+            share no face, or a source is at an element the mesh does not have
+            (out of range or deleted).
     """
     var curves = List[List[InitialDistance]]()
     curves.append(sources.copy())
@@ -521,7 +522,7 @@ struct _SegmentFaces(ImplicitlyCopyable, Movable):
 
 def _segment_faces(
     mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
-) raises -> _SegmentFaces:
+) raises GeometryError -> _SegmentFaces:
     """Returns the faces the segment from `a` to `b` lies in."""
     var e = shared_edge(mesh, a, b)
     if e != Edge():
@@ -535,9 +536,12 @@ def _segment_faces(
         return _SegmentFaces(f0, f1)
     var f = shared_face(mesh, a, b)
     if f == Face():
-        raise Error(
-            "fmm_distance: for signed distance, consecutive points of a"
-            " curve must share a face"
+        raise GeometryError(
+            .value,
+            (
+                "fmm_distance: for signed distance, consecutive points of a"
+                " curve must share a face"
+            ),
         )
     return _SegmentFaces(f, Face())
 
@@ -590,7 +594,7 @@ def _face_sides(
     segs: List[_SegmentFaces],
     closed: Bool,
     mut st: _State,
-) raises:
+) raises GeometryError:
     """Sets, in each face the curve passes through, the side of each of its
     vertices off the curve, from each piece of the curve in the face (a
     run of consecutive segments in it). A piece from boundary point `E`
@@ -689,7 +693,7 @@ def _direction(
     cyclic: Bool,
     p: SurfacePoint,
     seg: _SegmentFaces,
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Returns the direction from the fan's vertex to `p` (along a segment in
     `seg`'s faces) as a position in the fan: `k` along its `k`-th
     halfedge, `k + t` between the `k`-th and the next (the order of rays
@@ -710,7 +714,9 @@ def _direction(
         if cyclic and pos >= Float64(len(fan)):
             pos -= Float64(len(fan))
         return pos
-    raise Error("fmm_distance: internal error: segment not at its vertex")
+    raise GeometryError(
+        .internal, "fmm_distance: internal error: segment not at its vertex"
+    )
 
 
 def _fan_sides(
@@ -719,7 +725,7 @@ def _fan_sides(
     segs: List[_SegmentFaces],
     closed: Bool,
     mut st: _State,
-) raises:
+) raises GeometryError:
     """Sets, around each vertex of the curve (not an open curve's ends),
     the side of each neighbor: left if it is in the counterclockwise sweep
     from the curve's way out to its way back in."""
@@ -750,7 +756,7 @@ def _init_signs(
     curves: List[List[InitialDistance]],
     mut st: _State,
     mut next_label: Int,
-) raises:
+) raises GeometryError:
     """Sets the side of every vertex next to the curves (in a face a curve
     passes through, or a neighbor of a curve's vertex): -1 on the left,
     +1 on the right; the curves' own vertices +1. The front carries the
@@ -930,10 +936,12 @@ def _fmm(
     angles: CornerData[Float64],
     curves: List[List[InitialDistance]],
     signed: Bool,
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Runs the method on a mesh's edge lengths and corner angles."""
     if not mesh.is_triangular():
-        raise Error("fmm_distance: the mesh must be a triangle mesh")
+        raise GeometryError(
+            .unsupported, "fmm_distance: the mesh must be a triangle mesh"
+        )
     var st = _State(mesh)
     var next_label = 0
     if signed:

@@ -72,6 +72,7 @@ if hit.hit:
 
 from std.math import inf, isnan
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.embedded_geometry_interface import EmbeddedGeometry
 from mogeometry.surface.halfedge_element_types import Face
@@ -144,7 +145,7 @@ struct RayHitResult(ImplicitlyCopyable, Movable, Writable):
 
 def to_surface_point(
     hit: RayHitResult, mesh: ManifoldSurfaceMesh
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns a hit as a point in its face.
 
     Args:
@@ -155,15 +156,19 @@ def to_surface_point(
         The point in face `hit.face_index` with `hit.face_coords`.
 
     Raises:
-        Error: If `hit` is a miss, or its face is not a live face of `mesh`.
+        GeometryError: If `hit` is a miss, or its face is not a live face of
+            `mesh`.
     """
     if not hit.hit:
-        raise Error("to_surface_point: the RayHitResult is not a hit")
+        raise GeometryError(
+            .state, "to_surface_point: the RayHitResult is not a hit"
+        )
     if not (0 <= hit.face_index < mesh.face_index_size()) or mesh.is_dead(
         Face(hit.face_index)
     ):
-        raise Error(
-            t"to_surface_point: face {hit.face_index} is not in the mesh"
+        raise GeometryError(
+            .index,
+            t"to_surface_point: face {hit.face_index} is not in the mesh",
         )
     return SurfacePoint(Face(hit.face_index), hit.face_coords)
 
@@ -238,15 +243,17 @@ struct MeshRayTracer(Movable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, mut geom: Some[EmbeddedGeometry]) raises:
+    def __init__(
+        out self, mut geom: Some[EmbeddedGeometry]
+    ) raises GeometryError:
         """Builds a tracer for a geometry's mesh, at its vertex positions.
 
         Args:
             geom: The geometry; its mesh must be triangular.
 
         Raises:
-            Error: If a face is not a triangle, or a vertex position is not
-                finite.
+            GeometryError: If a face is not a triangle, or a vertex position is
+                not finite.
         """
         geom.require[Quantity.VERTEX_POSITIONS]()
         ref mesh = geom.mesh()
@@ -261,29 +268,33 @@ struct MeshRayTracer(Movable):
         for f in mesh.faces():
             if mesh.degree(f) != 3:
                 geom.unrequire[Quantity.VERTEX_POSITIONS]()
-                raise Error("MeshRayTracer: mesh must be triangulated")
+                raise GeometryError(
+                    .unsupported, "MeshRayTracer: mesh must be triangulated"
+                )
             for v in mesh.adjacent_vertices(f):
                 vertices.append(v.index())
             faces.append(f.index())
         geom.unrequire[Quantity.VERTEX_POSITIONS]()
         self = Self(positions^, vertices^, faces^)
 
-    def __init__(out self, mesh: SimplePolygonMesh) raises:
+    def __init__(out self, mesh: SimplePolygonMesh) raises GeometryError:
         """Builds a tracer for a polygon soup of triangles.
 
         Args:
             mesh: The soup; every polygon must be a triangle.
 
         Raises:
-            Error: If a polygon is not a triangle, a vertex index is out of
-                range, or a vertex a triangle uses is not finite.
+            GeometryError: If a polygon is not a triangle, a vertex index is out
+                of range, or a vertex a triangle uses is not finite.
         """
         var vertices = List[Int](capacity=3 * len(mesh.polygons))
         var faces = List[Int](capacity=len(mesh.polygons))
         for f in range(len(mesh.polygons)):
             ref poly = mesh.polygons[f]
             if len(poly) != 3:
-                raise Error("MeshRayTracer: mesh must be triangulated")
+                raise GeometryError(
+                    .unsupported, "MeshRayTracer: mesh must be triangulated"
+                )
             for i in poly:
                 vertices.append(i)
             faces.append(f)
@@ -294,7 +305,7 @@ struct MeshRayTracer(Movable):
         var positions: List[Vector3],
         var vertices: List[Int],
         var faces: List[Int],
-    ) raises:
+    ) raises GeometryError:
         """Builds a tracer for triangles given by their vertices.
 
         Args:
@@ -303,7 +314,7 @@ struct MeshRayTracer(Movable):
             faces: The face each triangle reports when hit.
 
         Raises:
-            Error: If a vertex index is out of range, or a vertex a
+            GeometryError: If a vertex index is out of range, or a vertex a
                 triangle uses is not finite.
         """
         var n = len(faces)
@@ -311,10 +322,14 @@ struct MeshRayTracer(Movable):
         var upper = -lower
         for i in vertices:
             if not (0 <= i < len(positions)):
-                raise Error(t"MeshRayTracer: vertex index {i} out of range")
+                raise GeometryError(
+                    .index, t"MeshRayTracer: vertex index {i} out of range"
+                )
             var p = positions[i]
             if not p.is_finite():
-                raise Error(t"MeshRayTracer: vertex {i} is not finite")
+                raise GeometryError(
+                    .geometry, t"MeshRayTracer: vertex {i} is not finite"
+                )
             lower = lower.componentwise_min(p)
             upper = upper.componentwise_max(p)
         self._length_scale = (upper - lower).norm() if n > 0 else 0.0
@@ -347,7 +362,7 @@ struct MeshRayTracer(Movable):
         direction: Vector3,
         min_distance: Optional[Float64] = None,
         max_distance: Float64 = inf[.float64](),
-    ) raises -> RayHitResult:
+    ) raises GeometryError -> RayHitResult:
         """Finds where a ray first meets the mesh.
 
         Args:
@@ -362,20 +377,26 @@ struct MeshRayTracer(Movable):
             The hit nearest the origin, within the distances, or a miss.
 
         Raises:
-            Error: If `origin` is not finite, `direction` is zero or not
+            GeometryError: If `origin` is not finite, `direction` is zero or not
                 finite, or the distances are NaN, negative, or out of order.
         """
         var lo = min_distance.or_else(1e-6 * self._length_scale)
         if not origin.is_finite():
-            raise Error("MeshRayTracer.trace: the origin is not finite")
+            raise GeometryError(
+                .geometry, "MeshRayTracer.trace: the origin is not finite"
+            )
         if not direction.is_finite() or direction == Vector3.zero():
-            raise Error(
-                "MeshRayTracer.trace: the direction must be finite and nonzero"
+            raise GeometryError(
+                .geometry,
+                "MeshRayTracer.trace: the direction must be finite and nonzero",
             )
         if isnan(lo) or isnan(max_distance) or lo < 0.0 or lo > max_distance:
-            raise Error(
-                "MeshRayTracer.trace: the distances must satisfy"
-                " 0 <= min_distance <= max_distance"
+            raise GeometryError(
+                .value,
+                (
+                    "MeshRayTracer.trace: the distances must satisfy"
+                    " 0 <= min_distance <= max_distance"
+                ),
             )
         if len(self._faces) == 0:
             return RayHitResult()

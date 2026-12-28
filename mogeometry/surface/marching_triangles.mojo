@@ -60,6 +60,7 @@ for curve in curves:
 
 from std.math import isfinite
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_vector import BarycentricVector
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
@@ -188,7 +189,7 @@ struct _PointsOnLevelSet(Movable):
         self.index = Dict[Int, Int]()
         self.n_vertices = n_vertices
 
-    def find_or_add(mut self, p: SurfacePoint) raises -> Int:
+    def find_or_add(mut self, p: SurfacePoint) raises GeometryError -> Int:
         """Returns the index of `p`, adding it if it is new.
 
         Args:
@@ -277,7 +278,7 @@ def marching_triangles(
     mut geom: Some[IntrinsicGeometry],
     u: VertexData[Float64],
     iso_value: Float64 = 0.0,
-) raises -> List[List[SurfacePoint]]:
+) raises GeometryError -> List[List[SurfacePoint]]:
     """Returns the curves on which a function, linear over each triangle,
     equals an iso value.
 
@@ -296,7 +297,7 @@ def marching_triangles(
         The curves, in geometry-central's order.
 
     Raises:
-        Error: If the mesh is not triangular.
+        GeometryError: If the mesh is not triangular.
 
     Examples:
 
@@ -306,7 +307,9 @@ def marching_triangles(
     ```
     """
     if not geom.mesh().is_triangular():
-        raise Error("marching_triangles: the mesh must be triangular")
+        raise GeometryError(
+            .unsupported, "marching_triangles: the mesh must be triangular"
+        )
     geom.require[Quantity.EDGE_LENGTHS]()
     ref mesh = geom.mesh()
     ref lengths = geom.edge_lengths()

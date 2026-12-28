@@ -37,7 +37,7 @@ alias, function, and method (dunders included) needs one.
   again is written `Some[Trait]`:
 
   ```mojo
-  def heat_method_distance(mut geom: Some[IntrinsicGeometry], v: Vertex) raises -> ...
+  def heat_method_distance(mut geom: Some[IntrinsicGeometry], v: Vertex) raises GeometryError -> ...
   ```
 
   A type parameter used twice (two arguments of the same type, or an
@@ -118,7 +118,8 @@ In this order, each only where it applies, each at most once:
 - `Returns:` is a sentence: `The distance at each vertex.` Never
   "None".
 - `Raises:` names the error type, then the condition:
-  `Error: If a face is not a triangle.` mogeometry raises only `Error`.
+  `GeometryError: If a face is not a triangle.` mogeometry raises only
+  `GeometryError` (`mogeometry/errors.mojo`).
 - `Preconditions:` is for a `debug_assert` the caller must satisfy (the
   program stops; it cannot be caught), always plural:
   `The handle must belong to this mesh.`
@@ -131,7 +132,7 @@ In this order, each only where it applies, each at most once:
 ```mojo
 def heat_method_distance(
     mut geom: Some[IntrinsicGeometry], source: Vertex
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns the geodesic distance from a vertex to every vertex, by the
     heat method.
 
@@ -146,7 +147,7 @@ def heat_method_distance(
         The distance at each vertex of the mesh.
 
     Raises:
-        Error: If the mesh is not triangular.
+        GeometryError: If the mesh is not triangular.
     """
 ```
 

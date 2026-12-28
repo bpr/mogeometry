@@ -48,6 +48,7 @@ from std.math import isfinite, sqrt
 
 from molina.parallel import chunk_scratch, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.pointcloud.neighborhoods import Neighborhoods
 from mogeometry.pointcloud.point_cloud import (
     Point,
@@ -91,7 +92,7 @@ def build_local_triangulations(
     neighbors: Neighborhoods,
     tangent_coordinates: PointLists[Vector2],
     with_degeneracy_heuristic: Bool = True,
-) raises -> PointData[List[PointTriangle]]:
+) raises GeometryError -> PointData[List[PointTriangle]]:
     """Builds each point's triangles of its local Delaunay triangulation.
 
     Args:
@@ -107,20 +108,26 @@ def build_local_triangulations(
         For each point, its triangles, in angular order.
 
     Raises:
-        Error: If `neighbors` is not of a cloud of as many points, or a point
-            has another number of tangent coordinates than of neighbors.
+        GeometryError: If `neighbors` is not of a cloud of as many points, or a
+            point has another number of tangent coordinates than of neighbors.
     """
     var n = cloud.n_points()
     if len(neighbors.neighbors.starts()) != n + 1:
-        raise Error(
-            t"build_local_triangulations: neighbors of"
-            t" {len(neighbors.neighbors.starts()) - 1} points for a cloud of"
-            t" {n}"
+        raise GeometryError(
+            .shape,
+            (
+                t"build_local_triangulations: neighbors of"
+                t" {len(neighbors.neighbors.starts()) - 1} points for a cloud"
+                t" of {n}"
+            ),
         )
     if tangent_coordinates.starts() != neighbors.neighbors.starts():
-        raise Error(
-            "build_local_triangulations: the points' tangent coordinates and"
-            " neighbors differ in number"
+        raise GeometryError(
+            .shape,
+            (
+                "build_local_triangulations: the points' tangent coordinates"
+                " and neighbors differ in number"
+            ),
         )
     var result = PointData[List[PointTriangle]](cloud, List[PointTriangle]())
     var k_max = 0

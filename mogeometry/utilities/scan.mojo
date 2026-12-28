@@ -34,6 +34,8 @@ from std.memory import bitcast, unsafe_memcpy
 from std.os import stat
 from std.sys import Endian, size_of
 
+from mogeometry.errors import GeometryError
+
 
 struct ByteReader(Movable):
     """Reads the bytes of a file, from a cursor.
@@ -89,7 +91,7 @@ struct ByteReader(Movable):
     # ===------------------------------------------------------------------=== #
 
     @staticmethod
-    def open(path: String, context: String) raises -> Self:
+    def open(path: String, context: String) raises GeometryError -> Self:
         """Returns a reader over the contents of a file; error messages end
         with the file's name.
 
@@ -101,7 +103,7 @@ struct ByteReader(Movable):
             The reader, at offset 0.
 
         Raises:
-            Error: If the file cannot be read.
+            GeometryError: If the file cannot be read.
         """
         return Self(read_file_bytes(path), context, String(" in ", path))
 
@@ -109,7 +111,7 @@ struct ByteReader(Movable):
     # Methods
     # ===------------------------------------------------------------------=== #
 
-    def err(self, message: String) -> Error:
+    def err(self, message: String) -> GeometryError:
         """Returns an error with this reader's context.
 
         Args:
@@ -118,7 +120,7 @@ struct ByteReader(Movable):
         Returns:
             `"<context>: <message><suffix>"`.
         """
-        return Error(t"{self.context}: {message}{self.suffix}")
+        return GeometryError(.format, t"{self.context}: {message}{self.suffix}")
 
     # Lines
 
@@ -200,7 +202,7 @@ struct ByteReader(Movable):
         if self.pos < n:
             self.pos += 1
 
-    def token_span(mut self) raises -> Tuple[Int, Int]:
+    def token_span(mut self) raises GeometryError -> Tuple[Int, Int]:
         """Returns the offsets of the next whitespace-delimited token, and
         moves past it.
 
@@ -208,7 +210,7 @@ struct ByteReader(Movable):
             Its start and end.
 
         Raises:
-            Error: If only white space is left.
+            GeometryError: If only white space is left.
         """
         self.skip_space()
         var start = self.pos
@@ -223,14 +225,14 @@ struct ByteReader(Movable):
             raise self.err(String(t"line ends early: [{self.line_text()}]"))
         return (start, self.pos)
 
-    def token(mut self) raises -> String:
+    def token(mut self) raises GeometryError -> String:
         """Returns the next whitespace-delimited token.
 
         Returns:
             The token.
 
         Raises:
-            Error: If only white space is left.
+            GeometryError: If only white space is left.
         """
         var r = self.token_span()
         return self._text(r[0], r[1])
@@ -258,7 +260,7 @@ struct ByteReader(Movable):
                 return False
         return True
 
-    def float_(mut self) raises -> Float64:
+    def float_(mut self) raises GeometryError -> Float64:
         """Returns the next token, as a float, correctly rounded.
 
         A decimal with a significand of at most 2^53 and a power of ten
@@ -270,7 +272,7 @@ struct ByteReader(Movable):
             The value.
 
         Raises:
-            Error: If only white space is left, or the token is not a
+            GeometryError: If only white space is left, or the token is not a
                 number.
         """
         self.skip_space()
@@ -288,14 +290,14 @@ struct ByteReader(Movable):
         except:
             raise self.err(String(t"not a number: {self._text(r[0], r[1])}"))
 
-    def int_(mut self) raises -> Int:
+    def int_(mut self) raises GeometryError -> Int:
         """Returns the next token, as an integer.
 
         Returns:
             The value.
 
         Raises:
-            Error: If only white space is left, or the token is not an
+            GeometryError: If only white space is left, or the token is not an
                 integer of at most 18 digits.
         """
         var r = self.token_span()
@@ -341,7 +343,7 @@ struct ByteReader(Movable):
 
     # Binary
 
-    def binary[dtype: DType](mut self) raises -> Scalar[dtype]:
+    def binary[dtype: DType](mut self) raises GeometryError -> Scalar[dtype]:
         """Returns the next binary value, in the reader's byte order.
 
         Parameters:
@@ -351,7 +353,7 @@ struct ByteReader(Movable):
             The value.
 
         Raises:
-            Error: If fewer than `size_of[dtype]()` bytes are left.
+            GeometryError: If fewer than `size_of[dtype]()` bytes are left.
         """
         comptime size = size_of[dtype]()
         if self.pos + size > len(self.data):
@@ -370,7 +372,7 @@ struct ByteReader(Movable):
             return _swap(x)
         return x
 
-    def require_items(self, count: Int, size: Int) raises:
+    def require_items(self, count: Int, size: Int) raises GeometryError:
         """Checks that `count` items of at least `size` bytes each are
         left, before allocating room for them.
 
@@ -382,19 +384,19 @@ struct ByteReader(Movable):
             size: The size of each, in bytes (positive).
 
         Raises:
-            Error: If fewer are left, or `count` is negative.
+            GeometryError: If fewer are left, or `count` is negative.
         """
         if count < 0 or count > (len(self.data) - self.pos) // size:
             raise self.err("file ends early")
 
-    def skip(mut self, count: Int) raises:
+    def skip(mut self, count: Int) raises GeometryError:
         """Moves past `count` bytes.
 
         Args:
             count: The number of bytes.
 
         Raises:
-            Error: If fewer than `count` bytes are left, or `count` is
+            GeometryError: If fewer than `count` bytes are left, or `count` is
                 negative.
         """
         if count < 0 or count > len(self.data) - self.pos:
@@ -413,7 +415,7 @@ struct ByteReader(Movable):
         return String(from_utf8_lossy=Span(self.data)[start:end])
 
 
-def read_file_bytes(path: String) raises -> List[Byte]:
+def read_file_bytes(path: String) raises GeometryError -> List[Byte]:
     """Returns the contents of a file.
 
     Args:
@@ -423,7 +425,7 @@ def read_file_bytes(path: String) raises -> List[Byte]:
         Its bytes.
 
     Raises:
-        Error: If the file cannot be read.
+        GeometryError: If the file cannot be read.
     """
     var data: List[Byte]
     with open(path, "r") as f:

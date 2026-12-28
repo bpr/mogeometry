@@ -35,6 +35,7 @@ var x = p.interpolate(mesh, values)  # linear interpolation
 
 from std.math import isfinite, nan
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import (
     Edge,
     Face,
@@ -311,7 +312,9 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
             case _:
                 return self
 
-    def in_face(self, mesh: ManifoldSurfaceMesh, f: Face) raises -> Self:
+    def in_face(
+        self, mesh: ManifoldSurfaceMesh, f: Face
+    ) raises GeometryError -> Self:
         """Returns the same point as a point in face `f`.
 
         Args:
@@ -322,7 +325,7 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
             The face point.
 
         Raises:
-            Error: If the point is not in or on `f`.
+            GeometryError: If the point is not in or on `f`.
         """
         match self.type:
             case .VERTEX:
@@ -349,9 +352,13 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
             case _:
                 if self.face == f:
                     return self
-        raise Error(t"SurfacePoint {self} not adjacent to target face {f}")
+        raise GeometryError(
+            .index, t"SurfacePoint {self} not adjacent to target face {f}"
+        )
 
-    def in_edge(self, mesh: ManifoldSurfaceMesh, e: Edge) raises -> Self:
+    def in_edge(
+        self, mesh: ManifoldSurfaceMesh, e: Edge
+    ) raises GeometryError -> Self:
         """Returns the same point as a point along edge `e`.
 
         Args:
@@ -362,7 +369,7 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
             The edge point.
 
         Raises:
-            Error: If the point is not on `e` or at one of its ends.
+            GeometryError: If the point is not on `e` or at one of its ends.
         """
         if self.type == SurfacePointType.VERTEX:
             var he = mesh.halfedge(e)
@@ -372,7 +379,9 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
                 return Self(e, 1.0)
         elif self.type == SurfacePointType.EDGE and self.edge == e:
             return self
-        raise Error(t"SurfacePoint {self} not adjacent to target edge {e}")
+        raise GeometryError(
+            .index, t"SurfacePoint {self} not adjacent to target edge {e}"
+        )
 
     def nearest_vertex(self, mesh: ManifoldSurfaceMesh) -> Vertex:
         """Returns the vertex nearest the point, by its coordinates.
@@ -459,7 +468,7 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
                 var w = self.face_coords
                 return (w.x * a) + (w.y * b) + (w.z * c)
 
-    def validate(self) raises:
+    def validate(self) raises GeometryError:
         """Checks that the point is valid.
 
         A valid point has a valid element, and finite coordinates within
@@ -467,55 +476,71 @@ struct SurfacePoint(Equatable, ImplicitlyCopyable, Writable):
         (barycentric coordinates).
 
         Raises:
-            Error: If the point is invalid.
+            GeometryError: If the point is invalid.
         """
         comptime EPS = 1e-4
         match self.type:
             case .VERTEX:
                 if not self.vertex.is_valid():
-                    raise Error(
-                        "surface point with type VERTEX has invalid vertex ref"
+                    raise GeometryError(
+                        .index,
+                        "surface point with type VERTEX has invalid vertex ref",
                     )
             case .EDGE:
                 if not self.edge.is_valid():
-                    raise Error(
-                        "surface point with type EDGE has invalid edge ref"
+                    raise GeometryError(
+                        .index,
+                        "surface point with type EDGE has invalid edge ref",
                     )
                 if not isfinite(self.t_edge):
-                    raise Error(
-                        "surface point with type EDGE has non-finite t_edge"
+                    raise GeometryError(
+                        .geometry,
+                        "surface point with type EDGE has non-finite t_edge",
                     )
                 if self.t_edge < -EPS or self.t_edge > 1.0 + EPS:
-                    raise Error(
-                        t"surface point with type EDGE has t_edge outside of"
-                        t" [0,1] = {self.t_edge}"
+                    raise GeometryError(
+                        .value,
+                        (
+                            t"surface point with type EDGE has t_edge outside"
+                            t" of [0,1] = {self.t_edge}"
+                        ),
                     )
             case _:
                 var c = self.face_coords
                 if not self.face.is_valid():
-                    raise Error(
-                        "surface point with type FACE has invalid face ref"
+                    raise GeometryError(
+                        .index,
+                        "surface point with type FACE has invalid face ref",
                     )
                 if not c.is_finite():
-                    raise Error(
-                        "surface point with type FACE has non-finite face"
-                        " coords"
+                    raise GeometryError(
+                        .geometry,
+                        (
+                            "surface point with type FACE has non-finite face"
+                            " coords"
+                        ),
                     )
                 if c.x < -EPS or c.y < -EPS or c.z < -EPS:
-                    raise Error(
-                        t"surface point with type FACE has negative bary"
-                        t" coord {c}"
+                    raise GeometryError(
+                        .value,
+                        (
+                            t"surface point with type FACE has negative bary"
+                            t" coord {c}"
+                        ),
                     )
                 if c.x + c.y + c.z > 1.0 + EPS:
-                    raise Error(
-                        t"surface point with type FACE has bary coord that sum"
-                        t" to > 1 {c}"
+                    raise GeometryError(
+                        .value,
+                        (
+                            t"surface point with type FACE has bary coord that"
+                            t" sum to > 1 {c}"
+                        ),
                     )
 
 
 def _check_point(
     mesh: ManifoldSurfaceMesh, p: SurfacePoint, caller: StaticString
-) raises:
+) raises GeometryError:
     """Raises unless a point is at an element of a mesh
     (`_check_element()`), naming the function `caller`. The coordinates are
     `SurfacePoint.validate()`'s to check."""

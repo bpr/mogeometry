@@ -36,6 +36,7 @@ from mogeometry import (
     Vertex,
     VertexData,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/surface/reference.txt"
 
@@ -234,7 +235,9 @@ def test_invalid_input_raises() raises:
         if rec.valid:
             continue
         assert_true(rec.threw, String(t"geometry-central accepted {rec.name}"))
-        with assert_raises():
+        with assert_raises(
+            check=lambda (e: GeometryError): e.kind == .connectivity
+        ):
             _ = ManifoldSurfaceMesh(rec.faces)
         n += 1
     assert_equal(n, 8)
@@ -242,10 +245,14 @@ def test_invalid_input_raises() raises:
 
 def test_degenerate_input_raises() raises:
     var empty = List[List[Int]]()
-    with assert_raises(contains="unreferenced vertex 0"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(empty)
     var negative: List[List[Int]] = [[0, -1, 2]]
-    with assert_raises(contains="negative vertex index"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(negative)
 
 
@@ -496,13 +503,17 @@ def test_edge_navigators() raises:
     var grid = _mesh("grid_triangles")
     for e in grid.edges():
         if grid.is_boundary(e):
-            with assert_raises(contains="boundary edge"):
+            with assert_raises(
+                check=lambda (e: GeometryError): e.kind == .unsupported
+            ):
                 _ = grid.diamond_boundary(e)
             break
     var quads = _mesh("grid_quads")
     for e in quads.edges():
         if not quads.is_boundary(e):
-            with assert_raises(contains="non-triangular"):
+            with assert_raises(
+                check=lambda (e: GeometryError): e.kind == .unsupported
+            ):
                 _ = quads.diamond_boundary(e)
             break
     var far = _mesh("tet")
@@ -650,7 +661,7 @@ def test_container_sizes() raises:
     var data = FaceData[Float64](mesh, values^, 0.0)
     for f in mesh.faces():
         assert_equal(data[f], Float64(f.index()))
-    with assert_raises(contains="values for"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = FaceData[Float64](mesh, List[Float64](), 0.0)
 
 
@@ -662,7 +673,7 @@ def test_container_sync() raises:
     var copy = mesh.copy()
     data.sync(copy)
     var other = _mesh("annulus")
-    with assert_raises(contains="not the mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         data.sync(other)
 
 
@@ -1063,16 +1074,22 @@ def test_twin_list_constructor() raises:
 
     var bad = glue.copy()
     bad[0][0] = FaceSide(1, 1)
-    with assert_raises(contains="glued elsewhere"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(pillow, bad)
     var bad_ends: List[List[FaceSide]] = [
         [FaceSide(1, 1), FaceSide(), FaceSide()],
         [FaceSide(), FaceSide(0, 0), FaceSide()],
     ]
-    with assert_raises(contains="between other vertices"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(pillow, bad_ends)
     var short: List[List[FaceSide]] = [[FaceSide()]]
-    with assert_raises(contains="same shape"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(pillow, short)
 
 
@@ -1105,7 +1122,7 @@ def _torus_triangles(n: Int) -> List[List[Int]]:
     return faces^
 
 
-def _twin_list_fast(faces: List[List[Int]]) raises -> List[List[FaceSide]]:
+def _twin_list_fast(faces: List[List[Int]]) -> List[List[FaceSide]]:
     """`_twin_list` by a dictionary, for large meshes."""
     var side = Dict[Int, FaceSide]()
     var n_vertices = 0
@@ -1124,7 +1141,7 @@ def _twin_list_fast(faces: List[List[Int]]) raises -> List[List[FaceSide]]:
         var d = len(faces[f])
         for k in range(d):
             var key = faces[f][(k + 1) % d] * n_vertices + faces[f][k]
-            row.append(side[key] if key in side else FaceSide())
+            row.append(side.get(key, FaceSide()))
         out.append(row^)
     return out^
 
@@ -1159,11 +1176,15 @@ def test_twin_list_constructor_large() raises:
     var late = len(faces) * 3 // 4
     var bad = twins.copy()
     bad[late][1] = bad[late][0]
-    with assert_raises(contains="glued elsewhere"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(faces, bad)
     var negative = faces.copy()
     negative[late][2] = -7
-    with assert_raises(contains="negative vertex index -7"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(negative, twins)
     # two tori sharing one vertex: an hourglass
     var torus = _torus_triangles(120)
@@ -1174,9 +1195,13 @@ def test_twin_list_constructor_large() raises:
         for v in f:
             t.append(v + shift)
         pinched.append(t^)
-    with assert_raises(contains="imagine an"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(pinched)
-    with assert_raises(contains="imagine an"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = ManifoldSurfaceMesh(pinched, _twin_list_fast(pinched))
 
 

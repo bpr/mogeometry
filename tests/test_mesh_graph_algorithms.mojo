@@ -27,6 +27,7 @@ from mogeometry import (
     spanning_tree_between_vertices,
     vertex_dijkstra_distance_within_radius,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.utilities.disjoint_sets import DisjointSets
 
@@ -487,15 +488,15 @@ def test_rejects_vertices_off_the_mesh() raises:
     geom.refresh()
     var v = geom.mesh().vertex(0)
     for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = shortest_edge_path(geom, bad, v)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = shortest_edge_path(geom, v, bad)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = shortest_edge_path(geom, bad, bad)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = vertex_dijkstra_distance_within_radius(geom, bad, 2.0)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = spanning_tree_between_vertices(geom, [v, bad])
 
 

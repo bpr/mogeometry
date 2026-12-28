@@ -34,6 +34,7 @@ computations take (it changes the tufted cover: see `reorder_points`).
 
 from std.math import sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.pointcloud.point_cloud import (
     PointCloud,
     PointData,
@@ -82,7 +83,7 @@ struct SampledCloud(Movable):
 
     def into_geometry(
         deinit self, k_neighbors: Int = 30
-    ) raises -> PointPositionGeometry:
+    ) raises GeometryError -> PointPositionGeometry:
         """Returns the geometry of the sampled cloud (dropping `sources`;
         copy them first to keep them).
 
@@ -93,11 +94,13 @@ struct SampledCloud(Movable):
             The geometry, owning the cloud and positions.
 
         Raises:
-            Error: If the geometry cannot be built.
+            GeometryError: If the geometry cannot be built.
         """
         return PointPositionGeometry(self.cloud^, self.positions^, k_neighbors)
 
-    def reorder(mut self, order: ElementOrder) raises -> List[Int]:
+    def reorder(
+        mut self, order: ElementOrder
+    ) raises GeometryError -> List[Int]:
         """Renumbers the points so that points near each other are near each
         other in memory (`reorder_points`; the sources move with them).
 
@@ -114,7 +117,7 @@ struct SampledCloud(Movable):
             Each old point's new index.
 
         Raises:
-            Error: If the order is `ElementOrder.RCM`.
+            GeometryError: If the order is `ElementOrder.RCM`.
         """
         var n = self.cloud.n_points()
         var coords = List[Vector3](capacity=n)
@@ -133,7 +136,7 @@ struct SampledCloud(Movable):
 
 def uniformly_sample_points_on_surface(
     mut geom: VertexPositionGeometry, n_pts: Int, mut rng: RandomGenerator
-) raises -> SampledCloud:
+) raises GeometryError -> SampledCloud:
     """Samples points uniformly by area from a triangle mesh's surface.
 
     Args:
@@ -145,7 +148,7 @@ def uniformly_sample_points_on_surface(
         The cloud, its positions, and where on the mesh each point is.
 
     Raises:
-        Error: If a face is not a triangle, or `n_pts` is negative.
+        GeometryError: If a face is not a triangle, or `n_pts` is negative.
     """
     ref mesh = geom.mesh()
     geom.require[Quantity.FACE_AREAS]()
@@ -153,9 +156,12 @@ def uniformly_sample_points_on_surface(
     var faces = List[Int](capacity=mesh.n_faces())
     for f in mesh.faces():
         if mesh.degree(f) != 3:
-            raise Error(
-                "uniformly_sample_points_on_surface: can only sample point"
-                " cloud from triangular mesh"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "uniformly_sample_points_on_surface: can only sample point"
+                    " cloud from triangular mesh"
+                ),
             )
         areas.append(geom.face_areas()[f])
         faces.append(f.index())

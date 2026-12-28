@@ -45,6 +45,7 @@ from std.math import inf
 
 from molina.parallel import chunk_scratch, max_threads, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.parallel_utilities import imm_ptr, mut_ptr
 from mogeometry.utilities.vector3 import Vector3
 
@@ -350,7 +351,9 @@ struct NearestNeighborFinder(Movable):
     def _scratch(self, k: Int) -> _Scratch:
         return _Scratch(k, self._depth + 1)
 
-    def k_nearest(self, query: Vector3, k: Int) raises -> List[Int]:
+    def k_nearest(
+        self, query: Vector3, k: Int
+    ) raises GeometryError -> List[Int]:
         """Returns the `k` points nearest a position, nearest first.
 
         Args:
@@ -361,12 +364,12 @@ struct NearestNeighborFinder(Movable):
             Their indices.
 
         Raises:
-            Error: If `k` exceeds the number of points or is negative.
+            GeometryError: If `k` exceeds the number of points or is negative.
         """
         if k < 0:
-            raise Error("k_nearest: k is negative")
+            raise GeometryError(.value, "k_nearest: k is negative")
         if k > len(self._points):
-            raise Error("k is greater than number of points")
+            raise GeometryError(.value, "k is greater than number of points")
         var s = self._scratch(k)
         var count = self._search(query, k, s.d2s, s.found, s.stack, s.gaps)
         var out = List[Int](capacity=count)
@@ -374,7 +377,9 @@ struct NearestNeighborFinder(Movable):
             out.append(s.found[i])
         return out^
 
-    def k_nearest_neighbors(self, source: Int, k: Int) raises -> List[Int]:
+    def k_nearest_neighbors(
+        self, source: Int, k: Int
+    ) raises GeometryError -> List[Int]:
         """Returns the `k` points nearest one of the points, nearest first,
         leaving it out.
 
@@ -390,15 +395,17 @@ struct NearestNeighborFinder(Movable):
             Their indices.
 
         Raises:
-            Error: If `k + 1` exceeds the number of points, `k` is negative,
-                or `source` is out of range.
+            GeometryError: If `k + 1` exceeds the number of points, `k` is
+                negative, or `source` is out of range.
         """
         if source < 0 or source >= len(self._points):
-            raise Error(t"k_nearest_neighbors: no point with index {source}")
+            raise GeometryError(
+                .index, t"k_nearest_neighbors: no point with index {source}"
+            )
         if k < 0:
-            raise Error("k_nearest_neighbors: k is negative")
+            raise GeometryError(.value, "k_nearest_neighbors: k is negative")
         if k >= len(self._points):
-            raise Error("k+1 is greater than number of points")
+            raise GeometryError(.value, "k+1 is greater than number of points")
         var out = self.k_nearest(self._points[source], k + 1)
         for i in range(len(out)):
             if out[i] == source:
@@ -407,7 +414,7 @@ struct NearestNeighborFinder(Movable):
         _ = out.pop()
         return out^
 
-    def all_k_nearest_neighbors(self, k: Int) raises -> List[Int]:
+    def all_k_nearest_neighbors(self, k: Int) raises GeometryError -> List[Int]:
         """Returns the `k` nearest other points of every point, as
         `k_nearest_neighbors` finds them, in one list.
 
@@ -425,16 +432,18 @@ struct NearestNeighborFinder(Movable):
             Point `i`'s neighbors, nearest first, at `[i * k, (i + 1) * k)`.
 
         Raises:
-            Error: If `k + 1` exceeds the number of points (there are
+            GeometryError: If `k + 1` exceeds the number of points (there are
                 some), or `k` is negative.
         """
         var n = len(self._points)
         if k < 0:
-            raise Error("all_k_nearest_neighbors: k is negative")
+            raise GeometryError(
+                .value, "all_k_nearest_neighbors: k is negative"
+            )
         if n == 0:
             return List[Int]()
         if k >= n:
-            raise Error("k+1 is greater than number of points")
+            raise GeometryError(.value, "k+1 is greater than number of points")
         # SAFETY: each query writes all `k` entries of its point: it finds
         # `k + 1` distinct points (there are as many), at most one of them the
         # point itself.

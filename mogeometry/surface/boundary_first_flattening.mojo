@@ -77,6 +77,7 @@ from std.os import abort
 
 from molina import CSRMatrix, RealArray, SparseCholesky, real_vector
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import Vertex, VertexData
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
@@ -149,7 +150,9 @@ struct BFF(Movable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, mut geom: Some[IntrinsicGeometry]) raises:
+    def __init__(
+        out self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Factors the cotan Laplacian's interior block.
 
         Args:
@@ -157,19 +160,24 @@ struct BFF(Movable):
                 topology of a disk.
 
         Raises:
-            Error: If the mesh is not a triangulated disk, or a factorization
+            GeometryError: If the mesh is not a triangulated disk, or a
+                factorization
             fails (degenerate triangles).
         """
         comptime Q = Quantity
         ref m = geom.mesh()
         if not m.is_triangular():
-            raise Error("BFF: the mesh must be triangular")
+            raise GeometryError(
+                .unsupported, "BFF: the mesh must be triangular"
+            )
         if (
             m.n_boundary_loops() != 1
             or m.euler_characteristic() != 2
             or m.n_connected_components() != 1
         ):
-            raise Error("BFF: the mesh must be a topological disk")
+            raise GeometryError(
+                .unsupported, "BFF: the mesh must be a topological disk"
+            )
         geom.require[Q.VERTEX_INDICES]()
         geom.require[Q.COTAN_LAPLACIAN]()
         geom.require[Q.VERTEX_ANGLE_SUMS]()
@@ -238,7 +246,7 @@ struct BFF(Movable):
 
     def flatten(
         self, geom: Some[IntrinsicGeometry]
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the flattening with zero scale factors on the boundary,
         which has the least area distortion.
 
@@ -249,7 +257,7 @@ struct BFF(Movable):
             Each vertex's position in the plane.
 
         Raises:
-            Error: If `geom` is not the solver's geometry.
+            GeometryError: If `geom` is not the solver's geometry.
         """
         self._check(geom)
         var u = List[Float64](length=self._n_boundary, fill=0.0)
@@ -257,7 +265,7 @@ struct BFF(Movable):
 
     def flatten_from_scale_factors(
         self, geom: Some[IntrinsicGeometry], u: VertexData[Float64]
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the flattening that scales lengths at the boundary by
         `exp(u)`.
 
@@ -270,7 +278,7 @@ struct BFF(Movable):
             Each vertex's position in the plane.
 
         Raises:
-            Error: If `geom` is not the solver's geometry.
+            GeometryError: If `geom` is not the solver's geometry.
         """
         self._check(geom)
         var ub = self._boundary_values(geom, u)
@@ -278,7 +286,7 @@ struct BFF(Movable):
 
     def flatten_from_exterior_angles(
         mut self, geom: Some[IntrinsicGeometry], k: VertexData[Float64]
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the flattening whose boundary turns by `k` at each
         boundary vertex.
 
@@ -291,7 +299,8 @@ struct BFF(Movable):
             Each vertex's position in the plane.
 
         Raises:
-            Error: If `geom` is not the solver's geometry, or the angles do not
+            GeometryError: If `geom` is not the solver's geometry, or the angles
+                do not
             sum to `2 pi` (within 1e-3).
         """
         self._check(geom)
@@ -304,7 +313,7 @@ struct BFF(Movable):
         geom: Some[IntrinsicGeometry],
         u: VertexData[Float64],
         k: VertexData[Float64],
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the flattening from scale factors and exterior angles
         both given (they should agree, as one map of the other).
 
@@ -317,7 +326,7 @@ struct BFF(Movable):
             Each vertex's position in the plane.
 
         Raises:
-            Error: If `geom` is not the solver's geometry.
+            GeometryError: If `geom` is not the solver's geometry.
         """
         self._check(geom)
         return self._flatten(
@@ -328,7 +337,7 @@ struct BFF(Movable):
 
     def dirichlet_to_neumann(
         self, geom: Some[IntrinsicGeometry], u: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the exterior angles of the flattening with scale factors
         `u`.
 
@@ -340,7 +349,7 @@ struct BFF(Movable):
             The exterior angle at each boundary vertex (zero inside).
 
         Raises:
-            Error: If `geom` is not the solver's geometry.
+            GeometryError: If `geom` is not the solver's geometry.
         """
         self._check(geom)
         return self._on_boundary(
@@ -349,7 +358,7 @@ struct BFF(Movable):
 
     def neumann_to_dirichlet(
         mut self, geom: Some[IntrinsicGeometry], k: VertexData[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the scale factors of the flattening with exterior angles
         `k`, with mean zero on the boundary.
 
@@ -362,7 +371,8 @@ struct BFF(Movable):
             The log scale factor at each boundary vertex (zero inside).
 
         Raises:
-            Error: If `geom` is not the solver's geometry, or the angles do not
+            GeometryError: If `geom` is not the solver's geometry, or the angles
+                do not
             sum to `2 pi` (within 1e-3).
         """
         self._check(geom)
@@ -375,7 +385,7 @@ struct BFF(Movable):
         geom: Some[IntrinsicGeometry],
         u: VertexData[Float64],
         k: VertexData[Float64],
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the boundary curve of the flattening with scale factors
         `u` and exterior angles `k`, its lengths rounded so that it closes.
 
@@ -390,7 +400,7 @@ struct BFF(Movable):
             Each boundary vertex's position (zero inside).
 
         Raises:
-            Error: If `geom` is not the solver's geometry.
+            GeometryError: If `geom` is not the solver's geometry.
         """
         self._check(geom)
         var xy = self._boundary_positions(
@@ -409,7 +419,7 @@ struct BFF(Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, geom: Some[IntrinsicGeometry]) raises:
+    def _check(self, geom: Some[IntrinsicGeometry]) raises GeometryError:
         """Raises unless `geom` has the vertex and edge counts of the
         geometry the solver was built from."""
         ref mesh = geom.mesh()
@@ -417,11 +427,13 @@ struct BFF(Movable):
             mesh.n_vertices() != self._n_vertices
             or mesh.n_edges() != self._n_edges
         ):
-            raise Error("BFF: not the geometry the solver was built from")
+            raise GeometryError(
+                .mismatch, "BFF: not the geometry the solver was built from"
+            )
 
     def _boundary_values(
         self, geom: Some[IntrinsicGeometry], data: VertexData[Float64]
-    ) raises -> List[Float64]:
+    ) raises GeometryError -> List[Float64]:
         """Returns `data` at the boundary vertices, in boundary index
         order."""
         ref mesh = geom.mesh()
@@ -434,7 +446,7 @@ struct BFF(Movable):
 
     def _on_boundary(
         self, geom: Some[IntrinsicGeometry], values: List[Float64]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns boundary values (in boundary index order) as vertex
         data, zero in the interior."""
         ref mesh = geom.mesh()
@@ -445,14 +457,16 @@ struct BFF(Movable):
                 out[v] = values[self._block[i]]
         return out^
 
-    def _solve_interior(self, rhs: RealArray) raises -> RealArray:
+    def _solve_interior(self, rhs: RealArray) raises GeometryError -> RealArray:
         """Solves with the factored interior block (an empty vector if
         there is no interior vertex)."""
         if case .some(ref lii) = self._lii:
             return lii.solve(rhs)
         return real_vector(0)
 
-    def _dirichlet_to_neumann(self, u: List[Float64]) raises -> List[Float64]:
+    def _dirichlet_to_neumann(
+        self, u: List[Float64]
+    ) raises GeometryError -> List[Float64]:
         """Returns the exterior angles of the scale factors `u`,
         `Omega_b - Lbi Lii^-1 (Omega_i + Lib u) + Lbb u`.
 
@@ -482,7 +496,7 @@ struct BFF(Movable):
 
     def _neumann_to_dirichlet(
         mut self, k: List[Float64]
-    ) raises -> List[Float64]:
+    ) raises GeometryError -> List[Float64]:
         """Returns the scale factors of the exterior angles `k`: the
         boundary values of `-L^-1 (Omega_i, Omega_b - k)`, their mean
         removed."""
@@ -574,7 +588,7 @@ struct BFF(Movable):
 
     def _flatten(
         self, geom: Some[IntrinsicGeometry], u: List[Float64], k: List[Float64]
-    ) raises -> VertexData[Vector2]:
+    ) raises GeometryError -> VertexData[Vector2]:
         """Returns the flattening with boundary scale factors `u` and
         exterior angles `k`: the boundary curve, then its harmonic
         extension into the interior."""
@@ -604,7 +618,7 @@ struct BFF(Movable):
         return out^
 
 
-def _array(x: List[Float64]) raises -> RealArray:
+def _array(x: List[Float64]) raises GeometryError -> RealArray:
     """Returns a list's values as a `RealArray`."""
     var out = real_vector(len(x))
     for i in range(len(x)):
@@ -613,19 +627,22 @@ def _array(x: List[Float64]) raises -> RealArray:
     return out^
 
 
-def _check_turning(k: List[Float64]) raises:
+def _check_turning(k: List[Float64]) raises GeometryError:
     """Raises unless the exterior angles sum to `2 pi` (within 1e-3)."""
     var total = 0.0
     for x in k:
         total += x
     if abs(total - 2.0 * pi) >= 1e-3:
-        raise Error(
-            t"BFF: the exterior angles must sum to 2 pi, but they sum to"
-            t" {total}"
+        raise GeometryError(
+            .value,
+            (
+                t"BFF: the exterior angles must sum to 2 pi, but they sum to"
+                t" {total}"
+            ),
         )
 
 
-def _grounded(l: CSRMatrix) raises -> CSRMatrix:
+def _grounded(l: CSRMatrix) raises GeometryError -> CSRMatrix:
     """Returns `l` with vertex 0's row and column replaced by the
     identity's."""
     var n = l.nrows
@@ -644,7 +661,7 @@ def _grounded(l: CSRMatrix) raises -> CSRMatrix:
 
 def parameterize_bff(
     mut geom: Some[IntrinsicGeometry],
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns the boundary first flattening of a disk with zero scale
     factors on the boundary.
 
@@ -655,7 +672,7 @@ def parameterize_bff(
         Each vertex's position in the plane.
 
     Raises:
-        Error: If the mesh is not a triangulated disk.
+        GeometryError: If the mesh is not a triangulated disk.
     """
     var bff = BFF(geom)
     return bff.flatten(geom)
@@ -664,7 +681,7 @@ def parameterize_bff(
 def parameterize_bff_from_scale_factors(
     mut geom: Some[IntrinsicGeometry],
     boundary_scale_factors: VertexData[Float64],
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns the boundary first flattening of a disk with given scale
     factors on the boundary.
 
@@ -677,7 +694,7 @@ def parameterize_bff_from_scale_factors(
         Each vertex's position in the plane.
 
     Raises:
-        Error: If the mesh is not a triangulated disk.
+        GeometryError: If the mesh is not a triangulated disk.
     """
     var bff = BFF(geom)
     return bff.flatten_from_scale_factors(geom, boundary_scale_factors)
@@ -685,7 +702,7 @@ def parameterize_bff_from_scale_factors(
 
 def parameterize_bff_from_exterior_angles(
     mut geom: Some[IntrinsicGeometry], exterior_angles: VertexData[Float64]
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     """Returns the boundary first flattening of a disk with given exterior
     angles on the boundary.
 
@@ -698,7 +715,8 @@ def parameterize_bff_from_exterior_angles(
         Each vertex's position in the plane.
 
     Raises:
-        Error: If the mesh is not a triangulated disk, or the angles do not sum
+        GeometryError: If the mesh is not a triangulated disk, or the angles do
+            not sum
         to `2 pi` (within 1e-3).
     """
     var bff = BFF(geom)

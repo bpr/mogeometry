@@ -42,6 +42,7 @@ from mogeometry import (
     trace_geodesic,
     trim_trace_result,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/trace_geodesic/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -674,7 +675,7 @@ def test_zero_vector_and_barycentric_form() raises:
     var r = trace_geodesic(geom, start, Vector2.zero())
     assert_true(r.end_point == start)
     assert_equal(r.length, 0.0)
-    with assert_raises(contains="a zero vector"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = trace_geodesic(
             geom, start, Vector2.zero(), TraceOptions(error_on_problem=True)
         )
@@ -747,9 +748,9 @@ def test_rejects_starts_off_the_mesh() raises:
         SurfacePoint(Edge(1_000_000), 0.5),
         SurfacePoint(Face(1_000_000), Vector3(0.2, 0.3, 0.5)),
     ]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = trace_geodesic(geom, bad, Vector2(0.1, 0.0))
-    with assert_raises(contains="there is no element"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
         _ = trace_geodesic(
             geom,
             Face(1_000_000),

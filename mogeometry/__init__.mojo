@@ -24,6 +24,7 @@ one for one. `docs/plan.md` gives what is ported and in what order the rest
 comes.
 """
 
+from mogeometry.errors import GeometryError, GeometryErrorKind
 from mogeometry.surface import (
     AngleCircumradiusPredicate,
     AttributeTransfer,

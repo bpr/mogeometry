@@ -83,6 +83,7 @@ var log = mmp.log(geom, p)  # in the source's frame
 
 from std.math import cos, inf, isfinite, sin, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_coordinate_helpers import (
     barycentric_displacement_to_cartesian,
 )
@@ -585,7 +586,9 @@ struct GeodesicAlgorithmExact(Movable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, mut geom: Some[IntrinsicGeometry]) raises:
+    def __init__(
+        out self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Creates a solver for a geometry; call `propagate()` before any
         query.
 
@@ -593,10 +596,13 @@ struct GeodesicAlgorithmExact(Movable):
             geom: The geometry (a triangle mesh).
 
         Raises:
-            Error: If a face is not a triangle.
+            GeometryError: If a face is not a triangle.
         """
         if not geom.mesh().is_triangular():
-            raise Error("GeodesicAlgorithmExact: the mesh must be triangular")
+            raise GeometryError(
+                .unsupported,
+                "GeodesicAlgorithmExact: the mesh must be triangular",
+            )
         geom.require[Quantity.EDGE_LENGTHS]()
         geom.require[Quantity.CORNER_ANGLES]()
         geom.require[Quantity.VERTEX_GAUSSIAN_CURVATURES]()
@@ -638,7 +644,7 @@ struct GeodesicAlgorithmExact(Movable):
         sources: List[SurfacePoint],
         max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[SurfacePoint] = List[SurfacePoint](),
-    ) raises:
+    ) raises GeometryError:
         """Computes the distance from the sources, replacing the last
         propagation's.
 
@@ -651,7 +657,8 @@ struct GeodesicAlgorithmExact(Movable):
                 distance above, whichever comes first).
 
         Raises:
-            Error: If the geometry is not the solver's, or a point is invalid.
+            GeometryError: If the geometry is not the solver's, or a point is
+                invalid.
         """
         self._check(geom)
         ref mesh = geom.mesh()
@@ -794,7 +801,7 @@ struct GeodesicAlgorithmExact(Movable):
         sources: List[Vertex],
         max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[Vertex] = List[Vertex](),
-    ) raises:
+    ) raises GeometryError:
         """Computes the distance from source vertices.
 
         Args:
@@ -804,8 +811,8 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: Vertices to stop once covered.
 
         Raises:
-            Error: If the geometry is not the solver's, or a point is not a
-                vertex of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or a point is
+                not a vertex of its mesh (out of range or deleted).
         """
         var s = List[SurfacePoint](capacity=len(sources))
         for v in sources:
@@ -821,7 +828,7 @@ struct GeodesicAlgorithmExact(Movable):
         source: SurfacePoint,
         max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[SurfacePoint] = List[SurfacePoint](),
-    ) raises:
+    ) raises GeometryError:
         """Computes the distance from one source point.
 
         Args:
@@ -831,7 +838,8 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: As for a list of sources.
 
         Raises:
-            Error: If the geometry is not the solver's, or a point is invalid.
+            GeometryError: If the geometry is not the solver's, or a point is
+                invalid.
         """
         self.propagate(geom, [source], max_propagation_distance, stop_points)
 
@@ -841,7 +849,7 @@ struct GeodesicAlgorithmExact(Movable):
         source: Vertex,
         max_propagation_distance: Float64 = inf[.float64](),
         stop_points: List[Vertex] = List[Vertex](),
-    ) raises:
+    ) raises GeometryError:
         """Computes the distance from one source vertex.
 
         Args:
@@ -851,14 +859,14 @@ struct GeodesicAlgorithmExact(Movable):
             stop_points: Vertices to stop once covered.
 
         Raises:
-            Error: If the geometry is not the solver's, or a point is not a
-                vertex of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or a point is
+                not a vertex of its mesh (out of range or deleted).
         """
         self.propagate(geom, [source], max_propagation_distance, stop_points)
 
     def closest_source(
         self, geom: Some[IntrinsicGeometry], point: SurfacePoint
-    ) raises -> ClosestSource:
+    ) raises GeometryError -> ClosestSource:
         """Returns the source nearest a point, and its distance.
 
         Args:
@@ -870,8 +878,8 @@ struct GeodesicAlgorithmExact(Movable):
             unreached).
 
         Raises:
-            Error: If the geometry is not the solver's, or `point` is not on its
-                mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `point` is
+                not on its mesh (out of range or deleted).
         """
         self._check(geom)
         _check_point(
@@ -884,7 +892,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def closest_source(
         self, geom: Some[IntrinsicGeometry], v: Vertex
-    ) raises -> ClosestSource:
+    ) raises GeometryError -> ClosestSource:
         """Returns the source nearest a vertex, and its distance.
 
         Args:
@@ -895,14 +903,14 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's, or `v` is not a vertex
-                of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `v` is not a
+                vertex of its mesh (out of range or deleted).
         """
         return self.closest_source(geom, SurfacePoint(v))
 
     def distance(
         self, geom: Some[IntrinsicGeometry], point: SurfacePoint
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the geodesic distance from the nearest source to a
         point.
 
@@ -914,14 +922,14 @@ struct GeodesicAlgorithmExact(Movable):
             The distance (`inf` if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's, or `point` is not on its
-                mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `point` is
+                not on its mesh (out of range or deleted).
         """
         return self.closest_source(geom, point).distance
 
     def distance(
         self, geom: Some[IntrinsicGeometry], v: Vertex
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the geodesic distance from the nearest source to a
         vertex.
 
@@ -933,14 +941,14 @@ struct GeodesicAlgorithmExact(Movable):
             The distance (`inf` if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's, or `v` is not a vertex
-                of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `v` is not a
+                vertex of its mesh (out of range or deleted).
         """
         return self.closest_source(geom, SurfacePoint(v)).distance
 
     def distance_function(
         self, geom: Some[IntrinsicGeometry]
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the geodesic distance at every vertex.
 
         Args:
@@ -950,7 +958,7 @@ struct GeodesicAlgorithmExact(Movable):
             The distance at each vertex (`inf` where unreached).
 
         Raises:
-            Error: If the geometry is not the solver's.
+            GeometryError: If the geometry is not the solver's.
         """
         self._check(geom)
         ref mesh = geom.mesh()
@@ -963,7 +971,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def trace_back(
         self, geom: Some[IntrinsicGeometry], point: SurfacePoint
-    ) raises -> TraceBackResult:
+    ) raises GeometryError -> TraceBackResult:
         """Returns the shortest path from a point back to its nearest
         source.
 
@@ -976,8 +984,8 @@ struct GeodesicAlgorithmExact(Movable):
             in one face) and its length; an empty path if unreached.
 
         Raises:
-            Error: If the geometry is not the solver's, or `point` is not on its
-                mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `point` is
+                not on its mesh (out of range or deleted).
         """
         self._check(geom)
         ref mesh = geom.mesh()
@@ -998,8 +1006,9 @@ struct GeodesicAlgorithmExact(Movable):
             if self._pool[step.interval].direction == _FROM_SOURCE:
                 break
             if len(path) > limit:
-                raise Error(
-                    "GeodesicAlgorithmExact: lost the path to the source"
+                raise GeometryError(
+                    .internal,
+                    "GeodesicAlgorithmExact: lost the path to the source",
                 )
         var s = self._sources[source]
         var back = path[len(path) - 1]
@@ -1018,7 +1027,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def trace_back(
         self, geom: Some[IntrinsicGeometry], v: Vertex
-    ) raises -> TraceBackResult:
+    ) raises GeometryError -> TraceBackResult:
         """Returns the shortest path from a vertex back to its nearest
         source.
 
@@ -1030,14 +1039,14 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's, or `v` is not a vertex
-                of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `v` is not a
+                vertex of its mesh (out of range or deleted).
         """
         return self.trace_back(geom, SurfacePoint(v))
 
     def distance_gradient(
         self, mut geom: Some[IntrinsicGeometry], point: SurfacePoint
-    ) raises -> Vector2:
+    ) raises GeometryError -> Vector2:
         """Returns the gradient of the distance at a point: the unit
         vector along the shortest path, pointing away from the source, in
         the point's tangent basis (its vertex's, edge's, or face's).
@@ -1050,8 +1059,8 @@ struct GeodesicAlgorithmExact(Movable):
             The gradient (zero at a source; NaN if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's, or `point` is not on its
-                mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `point` is
+                not on its mesh (out of range or deleted).
         """
         self._check(geom)
         _check_point(
@@ -1080,7 +1089,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def distance_gradient(
         self, mut geom: Some[IntrinsicGeometry], v: Vertex
-    ) raises -> Vector2:
+    ) raises GeometryError -> Vector2:
         """Returns the gradient of the distance at a vertex, in its
         tangent basis.
 
@@ -1092,14 +1101,14 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's, or `v` is not a vertex
-                of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `v` is not a
+                vertex of its mesh (out of range or deleted).
         """
         return self.distance_gradient(geom, SurfacePoint(v))
 
     def log(
         self, mut geom: Some[IntrinsicGeometry], point: SurfacePoint
-    ) raises -> Vector2:
+    ) raises GeometryError -> Vector2:
         """Returns the logarithmic map at the nearest source: the vector in
         the source's tangent basis (its vertex's, edge's, or face's) along
         the shortest path to the point, as long as the path.
@@ -1112,8 +1121,8 @@ struct GeodesicAlgorithmExact(Movable):
             The log map (zero at a source or if unreached).
 
         Raises:
-            Error: If the geometry is not the solver's, or `point` is not on its
-                mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `point` is
+                not on its mesh (out of range or deleted).
         """
         var trace = self.trace_back(geom, point)
         var n = len(trace.path) - 1
@@ -1133,7 +1142,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def log(
         self, mut geom: Some[IntrinsicGeometry], v: Vertex
-    ) raises -> Vector2:
+    ) raises GeometryError -> Vector2:
         """Returns the logarithmic map at the nearest source, of a
         vertex.
 
@@ -1145,8 +1154,8 @@ struct GeodesicAlgorithmExact(Movable):
             As for a point.
 
         Raises:
-            Error: If the geometry is not the solver's, or `v` is not a vertex
-                of its mesh (out of range or deleted).
+            GeometryError: If the geometry is not the solver's, or `v` is not a
+                vertex of its mesh (out of range or deleted).
         """
         return self.log(geom, SurfacePoint(v))
 
@@ -1204,7 +1213,7 @@ struct GeodesicAlgorithmExact(Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, geom: Some[IntrinsicGeometry]) raises:
+    def _check(self, geom: Some[IntrinsicGeometry]) raises GeometryError:
         """Raises unless `geom` has the element counts of the geometry the
         solver was built from."""
         ref mesh = geom.mesh()
@@ -1213,9 +1222,12 @@ struct GeodesicAlgorithmExact(Movable):
             or mesh.n_edges() != self._n_edges
             or mesh.n_faces() != self._n_faces
         ):
-            raise Error(
-                "GeodesicAlgorithmExact: given another geometry than the one"
-                " it was built from"
+            raise GeometryError(
+                .mismatch,
+                (
+                    "GeodesicAlgorithmExact: given another geometry than the"
+                    " one it was built from"
+                ),
             )
 
     def _set_stop_conditions(
@@ -1223,7 +1235,7 @@ struct GeodesicAlgorithmExact(Movable):
         mesh: ManifoldSurfaceMesh,
         stop_points: List[SurfacePoint],
         max_distance: Float64,
-    ) raises:
+    ) raises GeometryError:
         """Records the maximum distance and the vertex nearest each stop
         point."""
         self._max_distance = max_distance
@@ -1266,7 +1278,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _initialize_propagation_data(
         mut self, mesh: ManifoldSurfaceMesh
-    ) raises:
+    ) raises GeometryError:
         """Clears the intervals and queues the sources' intervals on the
         edges they see."""
         self._pool = List[_Interval]()
@@ -1752,14 +1764,18 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _local_coordinates(
         self, mesh: ManifoldSurfaceMesh, e: Edge, point: SurfacePoint
-    ) raises -> Vector2:
+    ) raises GeometryError -> Vector2:
         """Returns a point's coordinates in an edge's frame (its first
         halfedge's tail at the origin, its tip at `(length, 0)`), above the
         axis; the point must share a face with the edge."""
         var f = shared_face(mesh, point, SurfacePoint(e, 0.5))
         if f == Face():
-            raise Error(
-                t"GeodesicAlgorithmExact: point {point} is not next to edge {e}"
+            raise GeometryError(
+                .index,
+                (
+                    t"GeodesicAlgorithmExact: point {point} is not next to"
+                    t" edge {e}"
+                ),
             )
         var bary = point.in_face(mesh, f).face_coords
         var he = mesh.halfedge(e)
@@ -1785,13 +1801,14 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _surface_distance(
         self, mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
-    ) raises -> Float64:
+    ) raises GeometryError -> Float64:
         """Returns the straight distance between two points of one
         face."""
         var f = shared_face(mesh, a, b)
         if f == Face():
-            raise Error(
-                t"GeodesicAlgorithmExact: points {a} and {b} share no face"
+            raise GeometryError(
+                .index,
+                t"GeodesicAlgorithmExact: points {a} and {b} share no face",
             )
         var disp = (
             a.in_face(mesh, f).face_coords - b.in_face(mesh, f).face_coords
@@ -1803,7 +1820,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _find_closest_point(
         self, mesh: ManifoldSurfaceMesh, e: Edge, point: SurfacePoint
-    ) raises -> _Best:
+    ) raises GeometryError -> _Best:
         """Returns the interval of an edge through which a point (sharing
         a face with it) is nearest a source
         (`IntervalList::find_closest_point`)."""
@@ -1824,7 +1841,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _best_point_on_edges(
         self, mesh: ManifoldSurfaceMesh, point: SurfacePoint
-    ) raises -> _Best:
+    ) raises GeometryError -> _Best:
         """Returns the nearest-source interval among the edges a shortest
         path to `point` can last cross (`possible_traceback_edges` and
         `best_point_on_the_edge_set`)."""
@@ -1837,7 +1854,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _best_first_interval(
         self, mesh: ManifoldSurfaceMesh, point: SurfacePoint
-    ) raises -> _Best:
+    ) raises GeometryError -> _Best:
         """Returns the interval that gives a point its distance."""
         var best = _Best(_NONE, GEODESIC_INF, 0.0, -1)
         match point.type:
@@ -1903,7 +1920,7 @@ struct GeodesicAlgorithmExact(Movable):
 
     def _step(
         self, mesh: ManifoldSurfaceMesh, point: SurfacePoint
-    ) raises -> _Best:
+    ) raises GeometryError -> _Best:
         """Returns the last stretch of the shortest path to a point: the
         interval (and the position along its edge) through which it last
         crosses an edge, or `_NONE` and the source if it comes straight
@@ -1924,7 +1941,9 @@ struct GeodesicAlgorithmExact(Movable):
         ):
             return direct
         if via.interval == _NONE:
-            raise Error("GeodesicAlgorithmExact: lost the path to the source")
+            raise GeometryError(
+                .internal, "GeodesicAlgorithmExact: lost the path to the source"
+            )
         return via
 
 
@@ -2128,7 +2147,7 @@ def _face_vector(
 
 def _to_point_frame(
     geom: Some[IntrinsicGeometry], v: Vector2, f: Face, p: SurfacePoint
-) raises -> Vector2:
+) raises GeometryError -> Vector2:
     """Returns a vector in face `f`'s tangent basis in the basis of a
     point of the face: its vertex's, its edge's (along the edge's first
     halfedge), or the face's (`transform_to_coordinate_system`;
@@ -2143,7 +2162,9 @@ def _to_point_frame(
                     / geom.halfedge_vectors_in_face()[h]
                     * geom.halfedge_vectors_in_vertex()[h]
                 )
-        raise Error("GeodesicAlgorithmExact: vertex not in face")
+        raise GeometryError(
+            .index, "GeodesicAlgorithmExact: vertex not in face"
+        )
     if p.type == SurfacePointType.EDGE:
         for h in mesh.adjacent_halfedges(p.edge):
             if mesh.is_interior(h) and mesh.face(h) == f:
@@ -2151,17 +2172,17 @@ def _to_point_frame(
                 if not mesh.orientation(h):
                     r = -r
                 return r
-        raise Error("GeodesicAlgorithmExact: edge not in face")
+        raise GeometryError(.index, "GeodesicAlgorithmExact: edge not in face")
     return v
 
 
-def _require_frames(mut geom: Some[IntrinsicGeometry]) raises:
+def _require_frames(mut geom: Some[IntrinsicGeometry]) raises GeometryError:
     """Requires the halfedge vectors in faces and in vertices."""
     geom.require[Quantity.HALFEDGE_VECTORS_IN_FACE]()
     geom.require[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
 
 
-def _unrequire_frames(mut geom: Some[IntrinsicGeometry]) raises:
+def _unrequire_frames(mut geom: Some[IntrinsicGeometry]) raises GeometryError:
     """Unrequires the halfedge vectors in vertices and in faces."""
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_VERTEX]()
     geom.unrequire[Quantity.HALFEDGE_VECTORS_IN_FACE]()
@@ -2169,7 +2190,7 @@ def _unrequire_frames(mut geom: Some[IntrinsicGeometry]) raises:
 
 def exact_geodesic_distance(
     mut geom: Some[IntrinsicGeometry], v: Vertex
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns the exact geodesic distance from a vertex to every
     vertex.
 
@@ -2181,8 +2202,8 @@ def exact_geodesic_distance(
         The distance at each vertex (`inf` where unreached).
 
     Raises:
-        Error: If a face is not a triangle, or `v` is not a vertex of the mesh
-            (out of range or deleted).
+        GeometryError: If a face is not a triangle, or `v` is not a vertex of
+            the mesh (out of range or deleted).
     """
     var mmp = GeodesicAlgorithmExact(geom)
     mmp.propagate(geom, v)

@@ -47,6 +47,7 @@ var geom = make_manifold_surface_mesh_and_geometry(
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.vector3 import Vector3
 
 
@@ -142,7 +143,7 @@ def element_renumbering(
     polygons: List[List[Int]],
     vertex_positions: List[Vector3],
     order: ElementOrder,
-) raises -> ElementRenumbering:
+) raises GeometryError -> ElementRenumbering:
     """Computes a renumbering of a soup's vertices and faces.
 
     Args:
@@ -155,15 +156,18 @@ def element_renumbering(
         Each old vertex's and face's new index.
 
     Raises:
-        Error: If a face has a vertex index out of range.
+        GeometryError: If a face has a vertex index out of range.
     """
     var n = len(vertex_positions)
     for ref poly in polygons:
         for v in poly:
             if v < 0 or v >= n:
-                raise Error(
-                    t"element_renumbering: vertex index {v} out of range for"
-                    t" {n} vertices"
+                raise GeometryError(
+                    .index,
+                    (
+                        t"element_renumbering: vertex index {v} out of range"
+                        t" for {n} vertices"
+                    ),
                 )
     var nf = len(polygons)
     if order == ElementOrder.INPUT or n == 0:

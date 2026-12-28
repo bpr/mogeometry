@@ -41,6 +41,7 @@ print(geom.mesh().n_faces())  # 1
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.halfedge_element_types import CornerData, VertexData
 from mogeometry.surface.manifold_surface_mesh import ManifoldSurfaceMesh
 from mogeometry.surface.surface_mesh import SurfaceMesh
@@ -121,7 +122,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         self.positions = positions^
         self.param = param^
 
-    def repair(mut self) raises:
+    def repair(mut self) raises GeometryError:
         """Makes the mesh manifold and oriented: orients each sheet of faces
         (`orient_faces_by_majority()`), splits the edges with more than two
         faces, pairing them in their order around the edge
@@ -142,7 +143,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         (strip repeated faces first: see `SurfaceMesh`).
 
         Raises:
-            Error: If the mesh would outgrow `MESH_INDEX`.
+            GeometryError: If the mesh would outgrow `MESH_INDEX`.
         """
         # == Orient, then move each inverted face's texture coordinates
         # with its vertices: halfedge h now leaves the vertex its
@@ -171,7 +172,9 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
             if p != v:
                 self.positions[v] = self.positions[p]
 
-    def to_manifold_geometry(self) raises -> VertexPositionGeometry:
+    def to_manifold_geometry(
+        self,
+    ) raises GeometryError -> VertexPositionGeometry:
         """Returns the mesh as a `ManifoldSurfaceMesh` with its positions
         (vertex and face indices kept: `SurfaceMesh.to_manifold_mesh()`).
 
@@ -179,7 +182,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
             The geometry.
 
         Raises:
-            Error: If the mesh is not manifold and oriented (`repair()`
+            GeometryError: If the mesh is not manifold and oriented (`repair()`
                 first), or `ManifoldSurfaceMesh` rejects it.
         """
         var mesh = self.mesh.to_manifold_mesh()
@@ -189,7 +192,9 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
         var positions = _positions(mesh, values)
         return VertexPositionGeometry(mesh^, positions^)
 
-    def to_parameterized_manifold_mesh(self) raises -> ParameterizedMesh:
+    def to_parameterized_manifold_mesh(
+        self,
+    ) raises GeometryError -> ParameterizedMesh:
         """Returns the mesh as a `ManifoldSurfaceMesh` with its positions and
         texture coordinates.
 
@@ -197,7 +202,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
             The geometry and the texture coordinates.
 
         Raises:
-            Error: If the mesh is not manifold and oriented (`repair()`
+            GeometryError: If the mesh is not manifold and oriented (`repair()`
                 first).
         """
         var geometry = self.to_manifold_geometry()
@@ -215,7 +220,7 @@ struct SurfaceMeshWithPositions(Copyable, Movable):
 
 def make_surface_mesh_and_geometry(
     polygons: List[List[Int]], vertex_positions: List[Vector3]
-) raises -> SurfaceMeshWithPositions:
+) raises GeometryError -> SurfaceMeshWithPositions:
     """Builds a general mesh from its faces, with its vertex positions.
 
     Args:
@@ -228,7 +233,7 @@ def make_surface_mesh_and_geometry(
         The mesh with its positions (and zero texture coordinates).
 
     Raises:
-        Error: If the faces do not make a `SurfaceMesh` (a face of fewer
+        GeometryError: If the faces do not make a `SurfaceMesh` (a face of fewer
             than three vertices, an unused vertex), or there are fewer
             positions than vertices.
     """
@@ -242,7 +247,7 @@ def make_parameterized_surface_mesh_and_geometry(
     polygons: List[List[Int]],
     vertex_positions: List[Vector3],
     param_coordinates: List[List[Vector2]],
-) raises -> SurfaceMeshWithPositions:
+) raises GeometryError -> SurfaceMeshWithPositions:
     """Builds a general mesh from its faces, with its vertex positions and
     the texture coordinates of its corners.
 
@@ -259,7 +264,7 @@ def make_parameterized_surface_mesh_and_geometry(
         The mesh with its positions and texture coordinates.
 
     Raises:
-        Error: If the faces do not make a `SurfaceMesh`, there are fewer
+        GeometryError: If the faces do not make a `SurfaceMesh`, there are fewer
             positions than vertices, or the texture coordinates do not
             match the faces.
     """
@@ -278,7 +283,7 @@ def make_parameterized_surface_mesh_and_geometry(
 
 def make_manifold_surface_mesh_and_geometry(
     polygons: List[List[Int]], vertex_positions: List[Vector3]
-) raises -> VertexPositionGeometry:
+) raises GeometryError -> VertexPositionGeometry:
     """Builds a manifold mesh from its faces, with its vertex positions.
 
     Args:
@@ -290,7 +295,7 @@ def make_manifold_surface_mesh_and_geometry(
         The geometry (which owns the mesh).
 
     Raises:
-        Error: If the faces do not make a manifold, oriented mesh (see
+        GeometryError: If the faces do not make a manifold, oriented mesh (see
             `ManifoldSurfaceMesh`), or there are fewer positions than
             vertices.
     """
@@ -303,7 +308,7 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
     polygons: List[List[Int]],
     vertex_positions: List[Vector3],
     param_coordinates: List[List[Vector2]],
-) raises -> ParameterizedMesh:
+) raises GeometryError -> ParameterizedMesh:
     """Builds a manifold mesh from its faces, with its vertex positions and
     the texture coordinates of its corners.
 
@@ -319,7 +324,7 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
         The geometry (which owns the mesh) and the texture coordinates.
 
     Raises:
-        Error: If the faces do not make a manifold, oriented mesh (see
+        GeometryError: If the faces do not make a manifold, oriented mesh (see
             `ManifoldSurfaceMesh`), there are fewer positions than
             vertices, or the texture coordinates do not match the faces.
     """
@@ -338,39 +343,47 @@ def make_parameterized_manifold_surface_mesh_and_geometry(
 
 def _check_param(
     param_coordinates: List[List[Vector2]], polygons: List[List[Int]]
-) raises:
+) raises GeometryError:
     """Checks that texture coordinates are empty or one per face corner.
 
     Raises:
-        Error: If there is another number of lists than of faces, or of
+        GeometryError: If there is another number of lists than of faces, or of
             coordinates than a face's corners.
     """
     if len(param_coordinates) == 0:
         return
     if len(param_coordinates) != len(polygons):
-        raise Error(
-            t"{len(param_coordinates)} lists of texture coordinates for"
-            t" {len(polygons)} faces"
+        raise GeometryError(
+            .shape,
+            (
+                t"{len(param_coordinates)} lists of texture coordinates for"
+                t" {len(polygons)} faces"
+            ),
         )
     for i in range(len(polygons)):
         if len(param_coordinates[i]) != len(polygons[i]):
-            raise Error(
-                t"face {i} has {len(polygons[i])} corners and"
-                t" {len(param_coordinates[i])} texture coordinates"
+            raise GeometryError(
+                .shape,
+                (
+                    t"face {i} has {len(polygons[i])} corners and"
+                    t" {len(param_coordinates[i])} texture coordinates"
+                ),
             )
 
 
 def _positions(
     mesh: Some[ElementMesh], vertex_positions: List[Vector3]
-) raises -> VertexData[Vector3]:
+) raises GeometryError -> VertexData[Vector3]:
     """Returns the first `n_vertices()` positions as vertex data.
 
     Raises:
-        Error: If there are fewer positions than vertices.
+        GeometryError: If there are fewer positions than vertices.
     """
     var n = mesh.element_capacity(ElementKind.VERTEX)
     if len(vertex_positions) < n:
-        raise Error(t"{len(vertex_positions)} positions for {n} vertices")
+        raise GeometryError(
+            .shape, t"{len(vertex_positions)} positions for {n} vertices"
+        )
     var values = List[Vector3](capacity=n)
     for i in range(n):
         values.append(vertex_positions[i])

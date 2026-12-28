@@ -47,6 +47,7 @@ for p in cloud.points():
 ```
 """
 
+from mogeometry.errors import GeometryError
 from mogeometry.utilities.element import (
     ElementHandle,
     ElementKind,
@@ -110,7 +111,7 @@ struct PointRange(Copyable, Iterator):
             Its handle.
 
         Raises:
-            Error: StopIteration: After the last one.
+            GeometryError: StopIteration: After the last one.
         """
         if self._i >= self._end:
             raise StopIteration()
@@ -138,17 +139,19 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
     # Life cycle methods
     # ===------------------------------------------------------------------=== #
 
-    def __init__(out self, n_points: Int) raises:
+    def __init__(out self, n_points: Int) raises GeometryError:
         """Creates a cloud of `n_points` points.
 
         Args:
             n_points: The number of points.
 
         Raises:
-            Error: If `n_points` is negative.
+            GeometryError: If `n_points` is negative.
         """
         if n_points < 0:
-            raise Error(t"PointCloud: negative number of points {n_points}")
+            raise GeometryError(
+                .value, t"PointCloud: negative number of points {n_points}"
+            )
         self._n_points = n_points
         # FNV-1a over the count's eight bytes, as meshes hash their faces
         var h: UInt64 = 0xCBF29CE484222325
@@ -188,7 +191,9 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
         """
         return 0
 
-    def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
+    def renumbering(
+        self, kind: Int, generation: Int
+    ) raises GeometryError -> List[Int]:
         """Raises: a cloud is never renumbered.
 
         Args:
@@ -199,9 +204,11 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
             Nothing; it always raises.
 
         Raises:
-            Error: Always.
+            GeometryError: Always.
         """
-        raise Error("PointCloud: a point cloud is never renumbered")
+        raise GeometryError(
+            .state, "PointCloud: a point cloud is never renumbered"
+        )
 
     def has_element(self, kind: Int, index: Int) -> Bool:
         """Returns whether an index is a point (clouds have no other kind).
@@ -306,19 +313,19 @@ struct PointCloud(Copyable, ElementMesh, Movable, Writable):
         """
         return True
 
-    def validate_connectivity(self) raises:
+    def validate_connectivity(self) raises GeometryError:
         """Checks the cloud's counts (geometry-central's sanity check).
 
         Raises:
-            Error: If the count is negative.
+            GeometryError: If the count is negative.
         """
         if self._n_points < 0:
-            raise Error("PointCloud: negative point count")
+            raise GeometryError(.value, "PointCloud: negative point count")
 
 
 def reorder_points(
     mut positions: List[Vector3], order: ElementOrder
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     """Renumbers points so that points near each other are near each other
     in memory.
 
@@ -338,14 +345,17 @@ def reorder_points(
         Each old point's new index.
 
     Raises:
-        Error: If the order is `ElementOrder.RCM`, which orders a mesh by
-            its edges (a cloud has none).
+        GeometryError: If the order is `ElementOrder.RCM`, which orders a mesh
+            by its edges (a cloud has none).
     """
     var n = len(positions)
     if order == ElementOrder.RCM:
-        raise Error(
-            "reorder_points: RCM orders a mesh by its edges and a point"
-            " cloud has none; use ElementOrder.SPATIAL"
+        raise GeometryError(
+            .value,
+            (
+                "reorder_points: RCM orders a mesh by its edges and a point"
+                " cloud has none; use ElementOrder.SPATIAL"
+            ),
         )
     var new_point = List[Int](capacity=n)
     if order == ElementOrder.INPUT:
@@ -407,7 +417,7 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
         cloud: PointCloud,
         var start: List[Int],
         var values: List[Self.ValueType],
-    ) raises:
+    ) raises GeometryError:
         """Creates the lists from their values, point after point.
 
         Args:
@@ -418,23 +428,32 @@ struct PointLists[ValueType: Copyable & Deinitable](Copyable, Movable, Sized):
             values: Every point's values.
 
         Raises:
-            Error: If `start` does not have one entry per point and one
+            GeometryError: If `start` does not have one entry per point and one
                 more, does not start at 0, decreases, or does not end at
                 `len(values)`.
         """
         var n = cloud.n_points()
         if len(start) != n + 1:
-            raise Error(
-                t"PointLists: expected {n + 1} starts (one per point, and the"
-                t" end), found {len(start)}"
+            raise GeometryError(
+                .shape,
+                (
+                    t"PointLists: expected {n + 1} starts (one per point, and"
+                    t" the end), found {len(start)}"
+                ),
             )
         if start[0] != 0 or start[n] != len(values):
-            raise Error(
-                "PointLists: the starts must run from 0 to the number of values"
+            raise GeometryError(
+                .shape,
+                (
+                    "PointLists: the starts must run from 0 to the number of"
+                    " values"
+                ),
             )
         for i in range(n):
             if start[i + 1] < start[i]:
-                raise Error(t"PointLists: the starts decrease at point {i}")
+                raise GeometryError(
+                    .shape, t"PointLists: the starts decrease at point {i}"
+                )
         self._start = start^
         self._values = values^
         self._tag = cloud.mesh_tag()

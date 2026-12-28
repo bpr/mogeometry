@@ -21,6 +21,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/polygon_mesh_heat_solver/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -708,31 +709,31 @@ def test_errors() raises:
     var geom = _flat(7, 7, 0.2)
     var v = geom.mesh().vertex(3)
     var w = geom.mesh().vertex(4)
-    with assert_raises(contains="t_coef"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = PolygonMeshHeatSolver(geom, 0.0)
     var solver = PolygonMeshHeatSolver(geom)
-    with assert_raises(contains="no sources"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_distance(geom, List[Vertex]())
-    with assert_raises(contains="no sources"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.extend_scalars(geom, List[Vertex](), List[Float64]())
-    with assert_raises(contains="2 sources and 1 values"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = solver.extend_scalars(geom, [v, w], [1.0])
-    with assert_raises(contains="no sources"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.transport_tangent_vectors(
             geom, List[Vertex](), List[Vector2]()
         )
-    with assert_raises(contains="source vector 1"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.transport_tangent_vectors(
             geom, [v, w], [Vector2(1.0, 0.0), Vector2(0.0, 0.0)]
         )
-    with assert_raises(contains="no curves"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_signed_distance(geom, List[List[Vertex]]())
-    with assert_raises(contains="fewer than two"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_signed_distance(geom, [[v]])
-    with assert_raises(contains="repeats vertex"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_signed_distance(geom, [[v, w, w]])
     var other = _flat(5, 5, 0.2)
-    with assert_raises(contains="built on 49 vertices"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = solver.compute_distance(other, other.mesh().vertex(0))
 
 
@@ -747,15 +748,15 @@ def test_rejects_sources_off_the_mesh() raises:
     var solver = PolygonMeshHeatSolver(geom)
     var v = geom.mesh().vertex(3)
     for bad in [dead, Vertex(-1), Vertex(1_000_000)]:
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_distance(geom, [v, bad])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.extend_scalars(geom, [v, bad], [1.0, 2.0])
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.transport_tangent_vectors(
                 geom, [v, bad], [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
             )
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_signed_distance(geom, [[v, bad]])
 
 

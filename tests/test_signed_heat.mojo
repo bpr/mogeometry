@@ -20,6 +20,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/signed_heat/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -275,7 +276,9 @@ def test_signed_heat_matches_geometry_central() raises:
                 c.name, " query ", k_query, " (", _family(q), "): "
             )
             if q.threw and _invalid_input(q):
-                with assert_raises():
+                with assert_raises(
+                    check=lambda (e: GeometryError): e.kind == .unsupported
+                ):
                     _ = solver.compute_distance(geom, curves, points, options)
                 continue
             var got = solver.compute_distance(geom, curves, points, options)
@@ -508,35 +511,35 @@ def test_signed_heat_errors() raises:
     var c = mesh.vertex(60)
     var w = mesh.vertex(61)
     var far = mesh.vertex(100)
-    with assert_raises(contains="no sources"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_distance(geom, List[Curve]())
-    with assert_raises(contains="a curve of 1 nodes"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_distance(geom, [Curve([SurfacePoint(c)])])
-    with assert_raises(contains="consecutive nodes coincide"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .geometry):
         _ = solver.compute_distance(
             geom, [Curve([SurfacePoint(c), SurfacePoint(c), SurfacePoint(w)])]
         )
-    with assert_raises(contains="the curves have no segment"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_distance(
             geom, [Curve([SurfacePoint(c), SurfacePoint(far)])]
         )
     var e = mesh.edge(mesh.halfedge(c))
-    with assert_raises(contains="point sources within edges"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = solver.compute_distance(geom, [SurfacePoint(e, 0.5)])
-    with assert_raises(contains="point sources within faces"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = solver.compute_distance(
             geom, [SurfacePoint(mesh.face(3), Vector3(0.2, 0.3, 0.5))]
         )
-    with assert_raises(contains="not constrained to edges"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = solver.compute_distance(
             geom, [Curve([SurfacePoint(e, 0.5), SurfacePoint(c)], False)]
         )
-    with assert_raises(contains="must be joined by edges"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = solver.compute_distance(
             geom, [Curve([SurfacePoint(c), SurfacePoint(far)], False)]
         )
     # an unsigned curve along the boundary
-    with assert_raises(contains="ends at the boundary"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = solver.compute_distance(
             geom,
             [
@@ -551,7 +554,7 @@ def test_signed_heat_errors() raises:
             ],
         )
     var other = _flat_grid(5)
-    with assert_raises(contains="built on 121 vertices"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .mismatch):
         _ = solver.compute_distance(
             other, [SurfacePoint(other.mesh().vertex(0))]
         )
@@ -573,10 +576,12 @@ def test_rejects_sources_off_the_mesh() raises:
     var v = SurfacePoint(geom.mesh().vertex(0))
     for vertex in [dead, Vertex(-1), Vertex(1_000_000)]:
         var bad = SurfacePoint(vertex)
-        with assert_raises(contains="there is no element"):
+        with assert_raises(check=lambda (e: GeometryError): e.kind == .index):
             _ = solver.compute_distance(geom, [bad])
         for signed in [False, True]:
-            with assert_raises(contains="there is no element"):
+            with assert_raises(
+                check=lambda (e: GeometryError): e.kind == .index
+            ):
                 _ = solver.compute_distance(geom, [Curve([v, bad], signed)])
 
 

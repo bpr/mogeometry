@@ -97,11 +97,17 @@ guides for this project and wins where it differs:
   that match an external API may be excepted. Existing internal ones are
   not renamed either unless the user asks.
 - **Private methods go last,** under "Private methods".
-- **The library raises plain `Error`.** No API declares a typed error
-  yet. Keep existing APIs as they are, and ask the user before
-  introducing a typed error. The typed `assert_raises` overloads can't
-  match `Error`, so tests of these APIs keep using
-  `assert_raises(contains=...)` with the message.
+- **The library raises `GeometryError`** (`mogeometry/errors.mojo`), private
+  functions too: `raise GeometryError(.shape, message)`. molina's
+  `LinalgError` and `IOError` convert to it by themselves, keeping what went
+  wrong. `MutationPolicy`'s methods stay plain `raises`: they are the
+  caller's code, and a policy method whose error type differs from the
+  trait's is silently not called. The manager reports their errors as
+  `.external`.
+  Tests check the kind:
+  `assert_raises(check=lambda (e: GeometryError): e.kind == .shape)`. A helper
+  called inside that block must be `raises GeometryError` as well, or the
+  block raises plain `Error` and the check never sees the error.
 
 Also from that file and [AGENTS.md](../../../AGENTS.md):
 

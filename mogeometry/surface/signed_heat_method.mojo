@@ -78,6 +78,7 @@ from molina import (
     real_vector,
 )
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.barycentric_vector import BarycentricVector
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import (
@@ -254,30 +255,35 @@ struct Curve(Copyable, Movable):
 
 def _halfedge_between(
     mesh: ManifoldSurfaceMesh, a: Vertex, b: Vertex
-) raises -> Halfedge:
+) raises GeometryError -> Halfedge:
     """Returns the halfedge from `a` to `b`, raising if there is
     none."""
     for he in mesh.outgoing_halfedges(a):
         if mesh.tip_vertex(he) == b:
             return he
-    raise Error(
-        t"SignedHeatSolver: the nodes {a} and {b} of an unsigned curve are not"
-        t" joined by an edge"
+    raise GeometryError(
+        .value,
+        (
+            t"SignedHeatSolver: the nodes {a} and {b} of an unsigned curve are"
+            t" not joined by an edge"
+        ),
     )
 
 
 def _segment(
     mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
-) raises -> BarycentricVector:
+) raises GeometryError -> BarycentricVector:
     """Returns the vector from `a` to `b`, raising if they coincide."""
     if a == b:
-        raise Error(t"SignedHeatSolver: consecutive nodes coincide at {a}")
+        raise GeometryError(
+            .geometry, t"SignedHeatSolver: consecutive nodes coincide at {a}"
+        )
     return BarycentricVector.between(mesh, a, b)
 
 
 def _mid_segment_point(
     mesh: ManifoldSurfaceMesh, a: SurfacePoint, b: SurfacePoint
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns the midpoint of a segment, as a point in a face it lies
     in."""
     var f = shared_face(mesh, a, b)
@@ -288,7 +294,7 @@ def _mid_segment_point(
 
 def _scalar_crouzeix_raviart(
     mesh: ManifoldSurfaceMesh, p: SurfacePoint, e: Edge
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Returns the value at `p` of the Crouzeix-Raviart basis function of
     `e` (1 at its midpoint, -1 at the opposite vertex), or 0 if `p` is not
     in a face of `e`."""
@@ -322,7 +328,7 @@ def _scalar_crouzeix_raviart(
             if mesh.edge(mesh.next(he)) == e:
                 return 1.0 - 2.0 * c[k]
             k += 1
-        raise Error("SignedHeatSolver: an edge not in its face")
+        raise GeometryError(.index, "SignedHeatSolver: an edge not in its face")
     var in_face = False
     for f in mesh.adjacent_faces(e):
         if f == p.face:
@@ -415,7 +421,7 @@ struct _Constraints(Movable):
 
 def _groups(
     mesh: ManifoldSurfaceMesh, index: VertexData[Int], a: _Constraints
-) raises -> List[Int]:
+) raises GeometryError -> List[Int]:
     """Returns the group of each vertex: the connected components,
     merged where a constraint ties them together."""
     var n = mesh.n_vertices()
@@ -444,7 +450,7 @@ def _groups(
 
 def _ground(
     group: List[Int], b: RealArray
-) raises -> Tuple[List[Bool], RealArray]:
+) raises GeometryError -> Tuple[List[Bool], RealArray]:
     """Returns the grounded vertex of each group (its first) and `b`
     projected onto the Laplacian's range (its mean removed per group),
     zero at the grounded vertices."""
@@ -480,7 +486,7 @@ def _solve_with_constraints(
     index: VertexData[Int],
     a: _Constraints,
     soft_weight: Float64,
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Solves `L phi = rhs` with `A phi = 0` (a saddle system,
     `SparseLU`) or, for `soft_weight >= 0`, `(L + w A^T A) phi = rhs`
     (Cholesky), with one vertex per group grounded."""
@@ -644,7 +650,7 @@ struct SignedHeatSolver(Movable):
 
     def __init__(
         out self, mut geom: Some[IntrinsicGeometry], t_coef: Float64 = 1.0
-    ) raises:
+    ) raises GeometryError:
         """Prepares the solver; the systems are built when first needed.
 
         Args:
@@ -655,7 +661,7 @@ struct SignedHeatSolver(Movable):
                 length; defaults to 1).
 
         Raises:
-            Error: If a face is not a triangle.
+            GeometryError: If a face is not a triangle.
         """
         comptime Q = Quantity
         geom.require[Q.EDGE_LENGTHS]()
@@ -712,7 +718,7 @@ struct SignedHeatSolver(Movable):
         curves: List[Curve],
         points: List[SurfacePoint],
         options: SignedHeatOptions = SignedHeatOptions(),
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance to curves and points: signed across the
         signed curves (positive on their left), unsigned elsewhere.
 
@@ -728,14 +734,16 @@ struct SignedHeatSolver(Movable):
             curves (with no curves: minimum zero).
 
         Raises:
-            Error: If there are no sources, the geometry has another number of
-                vertices or edges, a source is malformed (see the module doc
-                string), or a source is at an element the mesh does not have
-                (out of range or deleted).
+            GeometryError: If there are no sources, the geometry has another
+                number of vertices or edges, a source is malformed (see the
+                module doc string), or a source is at an element the mesh does
+                not have (out of range or deleted).
         """
         self._check(geom)
         if len(curves) == 0 and len(points) == 0:
-            raise Error("SignedHeatSolver.compute_distance: no sources")
+            raise GeometryError(
+                .value, "SignedHeatSolver.compute_distance: no sources"
+            )
         comptime CALLER = "SignedHeatSolver.compute_distance"
         for ref curve in curves:
             for ref node in curve.nodes:
@@ -755,7 +763,7 @@ struct SignedHeatSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         curves: List[Curve],
         options: SignedHeatOptions = SignedHeatOptions(),
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance to curves.
 
         Args:
@@ -769,7 +777,7 @@ struct SignedHeatSolver(Movable):
             curves.
 
         Raises:
-            Error: In the cases the general `compute_distance()` raises.
+            GeometryError: In the cases the general `compute_distance()` raises.
         """
         return self.compute_distance(
             geom, curves, List[SurfacePoint](), options
@@ -780,7 +788,7 @@ struct SignedHeatSolver(Movable):
         mut geom: Some[IntrinsicGeometry],
         points: List[SurfacePoint],
         options: SignedHeatOptions = SignedHeatOptions(),
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the unsigned distance to points.
 
         Args:
@@ -793,7 +801,7 @@ struct SignedHeatSolver(Movable):
             The distance at each vertex, shifted to minimum zero.
 
         Raises:
-            Error: In the cases the general `compute_distance()` raises.
+            GeometryError: In the cases the general `compute_distance()` raises.
         """
         return self.compute_distance(geom, List[Curve](), points, options)
 
@@ -801,7 +809,7 @@ struct SignedHeatSolver(Movable):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _check(self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _check(self, mut geom: Some[IntrinsicGeometry]) raises GeometryError:
         """Raises unless `geom` has the vertex and edge counts of the
         geometry the solver was built from."""
         ref mesh = geom.mesh()
@@ -809,24 +817,30 @@ struct SignedHeatSolver(Movable):
             mesh.n_vertices() != self._n_vertices
             or mesh.n_edges() != self._n_edges
         ):
-            raise Error(
-                t"SignedHeatSolver: built on {self._n_vertices} vertices and"
-                t" {self._n_edges} edges, given a geometry with"
-                t" {mesh.n_vertices()} and {mesh.n_edges()}"
+            raise GeometryError(
+                .mismatch,
+                (
+                    t"SignedHeatSolver: built on {self._n_vertices} vertices"
+                    t" and {self._n_edges} edges, given a geometry with"
+                    t" {mesh.n_vertices()} and {mesh.n_edges()}"
+                ),
             )
 
     def _preprocess_curves(
         self, mesh: ManifoldSurfaceMesh, curves: List[Curve]
-    ) raises -> List[Curve]:
+    ) raises GeometryError -> List[Curve]:
         """Returns the curves split wherever consecutive nodes share no
         face."""
         var out = List[Curve]()
         for curve in curves:
             var n = len(curve.nodes)
             if n < 2:
-                raise Error(
-                    t"SignedHeatSolver: a curve of {n} nodes (at least two are"
-                    t" needed)"
+                raise GeometryError(
+                    .value,
+                    (
+                        t"SignedHeatSolver: a curve of {n} nodes (at least two"
+                        t" are needed)"
+                    ),
                 )
             var nodes = List[SurfacePoint]()
             for i in range(n - 1):
@@ -839,7 +853,9 @@ struct SignedHeatSolver(Movable):
             out.append(Curve(nodes^, curve.is_signed))
         return out^
 
-    def _ensure_vector_heat(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _ensure_vector_heat(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Builds and factors the vector heat system, unless it is
         already."""
         if self._vector_heat:
@@ -861,7 +877,7 @@ struct SignedHeatSolver(Movable):
 
     def _ensure_double_laplacian(
         mut self, mut geom: Some[IntrinsicGeometry]
-    ) raises:
+    ) raises GeometryError:
         """Builds the Crouzeix-Raviart connection Laplacian in the
         two-block layout, unless it is already.
 
@@ -926,7 +942,7 @@ struct SignedHeatSolver(Movable):
 
     def _ensure_halfedge_vectors_in_vertex(
         mut self, mut geom: Some[IntrinsicGeometry]
-    ) raises:
+    ) raises GeometryError:
         """Computes the halfedge vectors in their tail vertices' bases,
         unless they are already.
 
@@ -967,7 +983,7 @@ struct SignedHeatSolver(Movable):
         curves: List[Curve],
         points: List[SurfacePoint],
         options: SignedHeatOptions,
-    ) raises -> List[Vector2]:
+    ) raises GeometryError -> List[Vector2]:
         """Returns the source normals diffused for the short time, one
         complex number per edge (by edge index)."""
         comptime Q = Quantity
@@ -1039,7 +1055,7 @@ struct SignedHeatSolver(Movable):
         lengths: EdgeData[Float64],
         curves: List[Curve],
         x0: List[Vector2],
-    ) raises -> List[Vector2]:
+    ) raises GeometryError -> List[Vector2]:
         """Returns the diffusion with each curve segment's tangential
         component held at zero: a saddle system in the two-block
         layout."""
@@ -1121,7 +1137,7 @@ struct SignedHeatSolver(Movable):
         curves: List[Curve],
         points: List[SurfacePoint],
         options: SignedHeatOptions,
-    ) raises -> VertexData[Float64]:
+    ) raises GeometryError -> VertexData[Float64]:
         """Returns the distance whose gradient best matches the normalized
         field: its divergence, then a Poisson solve under the level-set
         constraints, negated and shifted."""
@@ -1194,7 +1210,9 @@ struct SignedHeatSolver(Movable):
         geom.unrequire[Q.EDGE_LENGTHS]()
         return out^
 
-    def _ensure_poisson(mut self, mut geom: Some[IntrinsicGeometry]) raises:
+    def _ensure_poisson(
+        mut self, mut geom: Some[IntrinsicGeometry]
+    ) raises GeometryError:
         """Builds and factors the grounded cotan Laplacian, unless it is
         already."""
         if self._poisson:
@@ -1219,7 +1237,7 @@ def _projected_normal(
     a: SurfacePoint,
     b: SurfacePoint,
     e: Edge,
-) raises -> Vector2:
+) raises GeometryError -> Vector2:
     """Returns the normal of the segment `ab` (in a face) as a complex
     number in the basis of edge `e`, of the segment's length."""
     var segment = _segment(mesh, a, b)
@@ -1251,7 +1269,7 @@ def _signed_curve_source(
     lengths: EdgeData[Float64],
     curve: Curve,
     mut x0: List[Vector2],
-) raises:
+) raises GeometryError:
     """Adds each segment's normal, times its length, to `x0`: on its
     edge, or on the edges of its face, each in the edge's basis."""
     var n = len(curve.nodes)
@@ -1268,9 +1286,12 @@ def _signed_curve_source(
             continue
         var f = shared_face(mesh, a, b)
         if f == Face():
-            raise Error(
-                "SignedHeatSolver: each curve segment must be contained"
-                " within a single face"
+            raise GeometryError(
+                .value,
+                (
+                    "SignedHeatSolver: each curve segment must be contained"
+                    " within a single face"
+                ),
             )
         for ee in mesh.adjacent_edges(f):
             _add(x0, index[ee], _projected_normal(mesh, lengths, a, b, ee))
@@ -1281,7 +1302,7 @@ def _tangent_halfedge(
     scaled: CornerData[Float64],
     v: Vertex,
     vec: Vector2,
-) raises -> Halfedge:
+) raises GeometryError -> Halfedge:
     """Returns the first outgoing halfedge, counterclockwise from the
     vertex's, at which the scaled angle sum reaches `arg(vec) + pi`
     (geometry-central's `vertex_tangent_vector_halfedge`)."""
@@ -1291,9 +1312,12 @@ def _tangent_halfedge(
     var curr = start
     while True:
         if not mesh.is_interior(curr):
-            raise Error(
-                t"SignedHeatSolver: an unsigned curve ends at the boundary"
-                t" vertex {v}"
+            raise GeometryError(
+                .unsupported,
+                (
+                    t"SignedHeatSolver: an unsigned curve ends at the boundary"
+                    t" vertex {v}"
+                ),
             )
         angle += scaled[mesh.corner(curr)]
         if angle >= theta:
@@ -1301,7 +1325,9 @@ def _tangent_halfedge(
         curr = mesh.twin(mesh.next(mesh.next(curr)))
         if curr == start:
             break
-    raise Error(t"SignedHeatSolver: no halfedge at {v} for direction {vec}")
+    raise GeometryError(
+        .index, t"SignedHeatSolver: no halfedge at {v} for direction {vec}"
+    )
 
 
 def _corner_weights(
@@ -1334,16 +1360,18 @@ def _point_source(
     angles: CornerData[Float64],
     p: SurfacePoint,
     mut x0: List[Vector2],
-) raises:
+) raises GeometryError:
     """Adds a vertex source to `x0`: the outward radial field around it,
     integrated over each corner's arc."""
     if p.type == SurfacePointType.EDGE:
-        raise Error(
-            "SignedHeatSolver: point sources within edges are not supported"
+        raise GeometryError(
+            .unsupported,
+            "SignedHeatSolver: point sources within edges are not supported",
         )
     if p.type == SurfacePointType.FACE:
-        raise Error(
-            "SignedHeatSolver: point sources within faces are not supported"
+        raise GeometryError(
+            .unsupported,
+            "SignedHeatSolver: point sources within faces are not supported",
         )
     var v = p.vertex
     var angle_sum = 0.0
@@ -1365,22 +1393,28 @@ def _unsigned_curve_source(
     hv: HalfedgeData[Vector2],
     curve: Curve,
     mut x0: List[Vector2],
-) raises:
+) raises GeometryError:
     """Adds an unsigned curve's source to `x0`: each edge's normals on
     both sides, spread to its faces' other edges (so they do not cancel),
     and at the two ends the radial field over the half disk beyond the
     curve."""
     var n = len(curve.nodes)
     if n < 2:
-        raise Error(
-            "SignedHeatSolver: the nodes of an unsigned curve must be joined"
-            " by edges"
+        raise GeometryError(
+            .value,
+            (
+                "SignedHeatSolver: the nodes of an unsigned curve must be"
+                " joined by edges"
+            ),
         )
     for p in curve.nodes:
         if p.type != SurfacePointType.VERTEX:
-            raise Error(
-                "SignedHeatSolver: unsigned curves not constrained to edges"
-                " are not supported"
+            raise GeometryError(
+                .unsupported,
+                (
+                    "SignedHeatSolver: unsigned curves not constrained to edges"
+                    " are not supported"
+                ),
             )
     for i in range(n - 1):
         var common = mesh.edge(
@@ -1478,8 +1512,9 @@ def _unsigned_curve_source(
         var curr = mesh.twin(mesh.next(mesh.next(first)))
         while curr != last:
             if not mesh.is_interior(curr):
-                raise Error(
-                    "SignedHeatSolver: an unsigned curve ends at the boundary"
+                raise GeometryError(
+                    .unsupported,
+                    "SignedHeatSolver: an unsigned curve ends at the boundary",
                 )
             angle_sum += angles[mesh.corner(curr)]
             curr = mesh.twin(mesh.next(mesh.next(curr)))
@@ -1528,7 +1563,7 @@ def _unsigned_curve_source(
 
 def _sample_at_face_barycenters(
     mut geom: Some[IntrinsicGeometry], xt: List[Vector2]
-) raises -> FaceData[BarycentricVector]:
+) raises GeometryError -> FaceData[BarycentricVector]:
     """Returns the diffused field at each face's barycenter (the
     Crouzeix-Raviart interpolation of its edges' vectors), normalized."""
     comptime Q = Quantity
@@ -1578,7 +1613,7 @@ def _integrate_with_zero_set(
     curves: List[Curve],
     points: List[SurfacePoint],
     options: SignedHeatOptions,
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Solves the Poisson problem with all the sources on one level set:
     zero at the source vertices if every source is a vertex (and the
     constraint is exact), else the level-set solve with all the sources
@@ -1680,7 +1715,7 @@ def _integrate_with_level_sets(
     rhs: RealArray,
     curves: List[Curve],
     options: SignedHeatOptions,
-) raises -> RealArray:
+) raises GeometryError -> RealArray:
     """Solves the Poisson problem with each curve on a level set (exactly,
     or as a penalty)."""
     comptime Q = Quantity
@@ -1708,7 +1743,7 @@ def _average_on_source(
     lengths: EdgeData[Float64],
     phi: RealArray,
     curves: List[Curve],
-) raises -> Float64:
+) raises GeometryError -> Float64:
     """Returns the mean of `phi` along the curves (midpoint rule per
     segment, exact for the piecewise linear `phi`)."""
     var shift = 0.0
@@ -1728,8 +1763,11 @@ def _average_on_source(
                 k += 1
             normalization += length
     if normalization == 0:
-        raise Error(
-            "SignedHeatSolver: the curves have no segment (consecutive nodes"
-            " must share a face)"
+        raise GeometryError(
+            .value,
+            (
+                "SignedHeatSolver: the curves have no segment (consecutive"
+                " nodes must share a face)"
+            ),
         )
     return shift / normalization

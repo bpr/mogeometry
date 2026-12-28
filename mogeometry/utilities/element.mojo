@@ -46,6 +46,8 @@ print(Vertex().is_valid())  # False
 from std.hash import Hasher
 from std.sys import get_defined_string
 
+from mogeometry.errors import GeometryError
+
 comptime MESH_INDEX = DType.int32
 """The integer type meshes store connectivity in (handles are `Int`). One
 constant for every mesh; `DType.int64` lifts the limit of 2^31 halfedges
@@ -223,7 +225,9 @@ trait ElementMesh:
         """
         ...
 
-    def renumbering(self, kind: Int, generation: Int) raises -> List[Int]:
+    def renumbering(
+        self, kind: Int, generation: Int
+    ) raises GeometryError -> List[Int]:
         """Returns how the compression that started a generation renumbered
         the elements of a kind.
 
@@ -236,7 +240,7 @@ trait ElementMesh:
             For each new index, the old index of its element.
 
         Raises:
-            Error: If the mesh no longer keeps that renumbering.
+            GeometryError: If the mesh no longer keeps that renumbering.
         """
         ...
 
@@ -257,7 +261,9 @@ trait ElementMesh:
 
 def _check_element[
     kind: Int, //
-](mesh: Some[ElementMesh], e: ElementHandle[kind], caller: StaticString) raises:
+](
+    mesh: Some[ElementMesh], e: ElementHandle[kind], caller: StaticString
+) raises GeometryError:
     """Raises unless a handle refers to an element of a mesh, naming the
     function `caller`: its index is in range and not a deleted element's and,
     in debug builds, it carries the mesh's tag or none.
@@ -268,9 +274,12 @@ def _check_element[
     comptime if MESH_CHECKS:
         ok = ok and (e.tag() == 0 or e.tag() == mesh.mesh_tag())
     if not ok:
-        raise Error(
-            t"{caller}: there is no element {e} (its index is out of range,"
-            t" or it was deleted or is another mesh's)"
+        raise GeometryError(
+            .index,
+            (
+                t"{caller}: there is no element {e} (its index is out of range,"
+                t" or it was deleted or is another mesh's)"
+            ),
         )
 
 

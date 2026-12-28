@@ -41,6 +41,7 @@ from mogeometry import (
     union_meshes,
     write_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 from mogeometry.utilities import write_float
 
 comptime REFERENCE = "tests/data/meshio/reference.txt"
@@ -124,7 +125,7 @@ def resolve(path: String) -> Optional[String]:
     return path
 
 
-def file_type(word: String) raises -> MeshFileType:
+def file_type(word: String) raises GeometryError -> MeshFileType:
     if word == "-":
         return MeshFileType.DETECT
     return MeshFileType.from_name(word)
@@ -193,7 +194,7 @@ def test_read_matches_geometry_central() raises:
             continue
         var what = String("simple ", w[1])
         if w[3] == "threw":
-            with assert_raises():
+            with assert_raises[GeometryError]():
                 _ = SimplePolygonMesh(path, file_type(w[2]))
             continue
         var m = SimplePolygonMesh(path, file_type(w[2]))
@@ -215,7 +216,9 @@ def test_manifold_read_matches_geometry_central() raises:
             continue
         var what = String("manifold ", w[1])
         if w[3] == "threw":
-            with assert_raises():
+            with assert_raises(
+                check=lambda (e: GeometryError): e.kind == .connectivity
+            ):
                 _ = read_parameterized_manifold_surface_mesh(
                     path, file_type(w[2])
                 )
@@ -464,14 +467,14 @@ def test_factories() raises:
     assert_equal(len(m.vertex_positions()), 4)
     _ = ps.pop()
     _ = ps.pop()
-    with assert_raises(contains="positions"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = make_manifold_surface_mesh_and_geometry(faces, ps)
     ps.append(Vector3(0, 1, 0))
     _ = uv.pop()
-    with assert_raises(contains="texture coordinates"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = make_parameterized_manifold_surface_mesh_and_geometry(faces, ps, uv)
     uv.append([Vector2(5, 5), Vector2(6, 6)])
-    with assert_raises(contains="texture coordinates"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .shape):
         _ = make_parameterized_manifold_surface_mesh_and_geometry(faces, ps, uv)
 
 
@@ -496,19 +499,19 @@ def test_pack_to_param() raises:
 # ===----------------------------------------------------------------------=== #
 
 
-def obj(text: String) raises -> SimplePolygonMesh:
+def obj(text: String) raises GeometryError -> SimplePolygonMesh:
     return SimplePolygonMesh.from_bytes(
         List[Byte](text.as_bytes()), MeshFileType.OBJ
     )
 
 
-def off(text: String) raises -> SimplePolygonMesh:
+def off(text: String) raises GeometryError -> SimplePolygonMesh:
     return SimplePolygonMesh.from_bytes(
         List[Byte](text.as_bytes()), MeshFileType.OFF
     )
 
 
-def ply(text: String) raises -> SimplePolygonMesh:
+def ply(text: String) raises GeometryError -> SimplePolygonMesh:
     return SimplePolygonMesh.from_bytes(
         List[Byte](text.as_bytes()), MeshFileType.PLY
     )
@@ -518,7 +521,7 @@ def test_obj_relative_indices() raises:
     var m = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\nv 1 1 0\nf -3/ -1 2\n")
     var want: List[List[Int]] = [[0, 1, 2], [1, 3, 1]]
     assert_equal(m.polygons, want)
-    with assert_raises(contains="before the start"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0 0\nf -2 1 1\n")
 
 
@@ -534,20 +537,20 @@ def test_obj_texture_coordinates() raises:
         "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/-3 2/-2 3/-1\n"
     )
     assert_true(r.param_coordinates[0][2] == Vector2(0, 1))
-    with assert_raises(contains="out of range"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/2 3/1\n")
 
 
 def test_obj_errors() raises:
-    with assert_raises(contains="bad face index"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0 0\nf 0 1 1\n")
-    with assert_raises(contains="bad face index"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0 0\nf 1 x 1\n")
-    with assert_raises(contains="bad face index"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0 0\nf 1/1/1/1 1 1\n")
-    with assert_raises(contains="not a number"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0 zero\n")
-    with assert_raises(contains="line ends early"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = obj("v 0 0\n")
 
 
@@ -562,11 +565,11 @@ def test_off_variants() raises:
         "OFF\r\n# c\r\n\r\n3 1 0\r\n0 0 0\r\n1 0 0\r\n0 1 0\r\n3 0 1 2\r\n"
     )
     assert_same(a, c, "OFF with CRLF")
-    with assert_raises(contains="valid OFF"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = off("COFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n" + tri)
-    with assert_raises(contains="ran out of lines"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = off("OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n")
-    with assert_raises(contains="file ends early"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = off("OFF\n300000 1 0\n0 0 0\n")
 
 
@@ -580,14 +583,14 @@ def test_ply_errors() raises:
     var good = ply(head + xyz + faces + body)
     var want: List[List[Int]] = [[0, 1, 2]]
     assert_equal(good.polygons, want)
-    with assert_raises(contains="x, y, and z"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = ply(
             head
             + "property float x\nproperty float y\n"
             + faces
             + "0 0\n1 0\n0 1\n3 0 1 2\n"
         )
-    with assert_raises(contains="integer type"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = ply(
             head
             + xyz
@@ -595,22 +598,22 @@ def test_ply_errors() raises:
             " vertex_indices\nend_header\n"
             + body
         )
-    with assert_raises(contains="vertex_indices"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = ply(
             head
             + xyz
             + "element face 1\nproperty list uchar int corners\nend_header\n"
             + body
         )
-    with assert_raises(contains="unsupported format"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = ply(
             "ply\nformat binary_middle_endian 1.0\nelement vertex 3\n"
             + xyz
             + faces
         )
-    with assert_raises(contains="not a PLY file"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = ply("PLY\nend_header\n")
-    with assert_raises(contains="file ends early"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = ply(head + xyz + faces + "0 0 0\n1 0 0\n0 1 0\n3 0 1\n")
     # binary, cut short
     var data = List[Byte]()
@@ -620,25 +623,25 @@ def test_ply_errors() raises:
     data.extend(Span(header.as_bytes()))
     for _ in range(20):
         data.append(0)
-    with assert_raises(contains="file ends early"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = SimplePolygonMesh.from_bytes(data^, MeshFileType.PLY)
 
 
 def test_stl_errors() raises:
     var data = List[Byte](length=84, fill=0)
     data[80] = 2  # two triangles, none there
-    with assert_raises(contains="file ends early"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = SimplePolygonMesh.from_bytes(data^, MeshFileType.STL)
     var text = (
         "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0"
         " 0\nendloop\nendfacet\nendsolid\n"
     )
-    with assert_raises(contains="fewer than 3"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = SimplePolygonMesh.from_bytes(
             List[Byte](text.as_bytes()), MeshFileType.STL
         )
     var bad = "solid x\nfacet normal 0 0 1\nouter lop\n"
-    with assert_raises(contains='expected "loop"'):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = SimplePolygonMesh.from_bytes(
             List[Byte](bad.as_bytes()), MeshFileType.STL
         )
@@ -650,25 +653,25 @@ def test_file_types() raises:
     assert_true(MeshFileType.from_name("stl") == MeshFileType.STL)
     assert_true(MeshFileType.from_name("OFF") == MeshFileType.OFF)
     assert_equal(String(MeshFileType.OBJ), "obj")
-    with assert_raises(contains="no extension"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = SimplePolygonMesh("mesh")
-    with assert_raises(contains="not a supported"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         _ = SimplePolygonMesh("mesh.vtk")
-    with assert_raises(contains="couldn't open"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .file):
         _ = SimplePolygonMesh("no/such/mesh.obj")
-    with assert_raises(contains="must be given"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = SimplePolygonMesh.from_bytes(List[Byte](), MeshFileType.DETECT)
     var m = SimplePolygonMesh(String(FILES, "tet_gc.obj"))
-    with assert_raises(contains="not supported"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         m.write_mesh(String(TMP, "/tet.ply"))
     var s = String()
-    with assert_raises(contains="not supported"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         m.write_mesh_to(s, MeshFileType.OFF)
 
 
 def test_reader_leaves_mesh_unchanged_on_error() raises:
     var m = SimplePolygonMesh(String(FILES, "tet_gc.obj"))
-    with assert_raises():
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .format):
         m.read_mesh_from_bytes(
             List[Byte]("v 0 0 x\n".as_bytes()), MeshFileType.OBJ
         )
@@ -687,7 +690,9 @@ def test_reader_leaves_mesh_unchanged_on_error() raises:
 
 def test_strip_unused_vertices_errors() raises:
     var m = obj("v 0 0 0\nv 1 0 0\nf 1 2 3\n")
-    with assert_raises(contains=">= num vertices"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = m.strip_unused_vertices()
     assert_equal(m.n_vertices(), 2)
 
@@ -754,7 +759,9 @@ def test_triangulate_splits_texture_coordinates() raises:
     assert_equal(len(m.param_coordinates), 2)
     assert_true(m.param_coordinates[1][2] == Vector2(0, 1))
     var bad = obj("v 0 0 0\nv 1 0 0\nf 1 2\n")
-    with assert_raises(contains="degree < 3"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         bad.triangulate()
 
 
@@ -927,7 +934,9 @@ def test_write_repeated_edges_kept() raises:
     var out = String(TMP, "/cubes_keep.obj")
     write_surface_mesh(geom, out)
     assert_equal(SimplePolygonMesh(out).polygons, mesh.get_face_vertex_list())
-    with assert_raises(contains="duplicate edge"):
+    with assert_raises(
+        check=lambda (e: GeometryError): e.kind == .connectivity
+    ):
         _ = read_manifold_surface_mesh(out)
 
 

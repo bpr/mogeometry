@@ -28,6 +28,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = "tests/data/direction_fields/reference.txt"
 comptime EPS = 2.220446049250313e-16
@@ -166,7 +167,7 @@ struct Result(Movable):
 
 def _vertex_field(
     mut geom: VertexPositionGeometry, kind: String, n: Int
-) raises -> VertexData[Vector2]:
+) raises GeometryError -> VertexData[Vector2]:
     if kind == "smoothest_vertex":
         return compute_smoothest_vertex_direction_field(geom, n)
     if kind == "boundary_vertex":
@@ -178,7 +179,7 @@ def _vertex_field(
 
 def _face_field(
     mut geom: VertexPositionGeometry, kind: String, n: Int
-) raises -> FaceData[Vector2]:
+) raises GeometryError -> FaceData[Vector2]:
     if kind == "smoothest_face":
         return compute_smoothest_face_direction_field(geom, n)
     if kind == "boundary_face":
@@ -188,7 +189,7 @@ def _face_field(
 
 def _compute(
     mut geom: VertexPositionGeometry, kind: String, n: Int
-) raises -> Result:
+) raises GeometryError -> Result:
     var out = Result()
     if kind.endswith("_vertex"):
         var f = _vertex_field(geom, kind, n)
@@ -265,7 +266,7 @@ def test_direction_fields_match_geometry_central() raises:
         for fd in c.fields:
             var label = String(c.name, " ", fd.kind, " ", fd.n_sym, ": ")
             if fd.threw:
-                with assert_raises():
+                with assert_raises[GeometryError]():
                     _ = _compute(geom, fd.kind, fd.n_sym)
                 continue
             var got = _compute(geom, fd.kind, fd.n_sym)
@@ -413,31 +414,23 @@ def test_index_ignores_a_global_rotation() raises:
 
 def test_direction_field_errors() raises:
     var geom = read_manifold_surface_mesh("tests/meshes/bob_small.ply")
-    with assert_raises(contains="n_sym must be at least 1, not 0"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_smoothest_vertex_direction_field(geom, 0)
-    with assert_raises(contains="n_sym must be at least 1, not -2"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_smoothest_face_direction_field(geom, -2)
-    with assert_raises(
-        contains="boundary alignment on a mesh without boundary"
-    ):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_smoothest_boundary_aligned_vertex_direction_field(geom)
-    with assert_raises(
-        contains="boundary alignment on a mesh without boundary"
-    ):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = compute_smoothest_boundary_aligned_face_direction_field(geom)
-    with assert_raises(
-        contains="curvature alignment needs n_sym 2 or 4, not 1"
-    ):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_curvature_aligned_vertex_direction_field(geom, 1)
-    with assert_raises(
-        contains="curvature alignment needs n_sym 2 or 4, not 3"
-    ):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_curvature_aligned_face_direction_field(geom, 3)
     var field = VertexData[Vector2](geom.mesh(), Vector2(1.0, 0.0))
-    with assert_raises(contains="n_sym must be at least 1, not 0"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_face_index(geom, field, 0)
     var face_field = FaceData[Vector2](geom.mesh(), Vector2(1.0, 0.0))
-    with assert_raises(contains="n_sym must be at least 1, not 0"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .value):
         _ = compute_vertex_index(geom, face_field, 0)
 
 

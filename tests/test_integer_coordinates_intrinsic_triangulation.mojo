@@ -36,6 +36,7 @@ from mogeometry import (
     make_manifold_surface_mesh_and_geometry,
     read_manifold_surface_mesh,
 )
+from mogeometry.errors import GeometryError
 
 comptime REFERENCE = (
     "tests/data/integer_coordinates_intrinsic_triangulation/reference.txt"
@@ -873,7 +874,7 @@ def test_normal_coordinates() raises:
 def test_errors() raises:
     var geom = _jittered_grid(4, 0.0)
     var tri = IntegerCoordinatesIntrinsicTriangulation(geom)
-    with assert_raises(contains="not implemented"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = tri.equivalent_point_on_intrinsic(
             SurfacePoint(geom.mesh().vertex(0))
         )
@@ -886,7 +887,7 @@ def test_errors() raises:
             Vector3(0, 1, 0),
         ],
     )
-    with assert_raises(contains="triangle mesh"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .unsupported):
         _ = IntegerCoordinatesIntrinsicTriangulation(quad)
 
 
@@ -897,7 +898,7 @@ def test_keeps_the_quantities_it_maintains() raises:
     var tri = IntegerCoordinatesIntrinsicTriangulation(geom)
     tri.require[Quantity.EDGE_LENGTHS]()
     tri.unrequire[Quantity.EDGE_LENGTHS]()
-    with assert_raises(contains="unrequired more often"):
+    with assert_raises(check=lambda (e: GeometryError): e.kind == .state):
         tri.unrequire[Quantity.EDGE_LENGTHS]()
     tri.purge()
     var flips = tri.flip_to_delaunay()

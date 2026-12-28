@@ -67,6 +67,7 @@ from molina import (
 )
 from molina.parallel import num_chunks, parallel_ranges
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import (
     Quantity,
     depends,
@@ -346,7 +347,7 @@ def compute_vertex_dual_mean_curvature_normals(
 
 def compute_face_areas_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
-) raises -> FaceData[Float64]:
+) raises GeometryError -> FaceData[Float64]:
     """Computes each face's area from the positions (half the norm of the
     sum of the cross products of consecutive positions; also for
     polygons).
@@ -359,7 +360,8 @@ def compute_face_areas_from_positions(
         The area of each face.
 
     Raises:
-        Error: If `positions` does not have a value per element of the mesh.
+        GeometryError: If `positions` does not have a value per element of the
+            mesh.
     """
     positions._check_size(mesh, "compute_face_areas_from_positions")
     var n = mesh.face_index_size()
@@ -447,15 +449,17 @@ def _halfedge_cotan_from_positions(
     return cot / 2
 
 
-def _not_triangular() -> Error:
+def _not_triangular() -> GeometryError:
     """Returns the cotan weights' error for a face that is not a
     triangle."""
-    return Error("cotan weights: faces must be triangular")
+    return GeometryError(
+        .unsupported, "cotan weights: faces must be triangular"
+    )
 
 
 def compute_halfedge_cotan_weights_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
-) raises -> HalfedgeData[Float64]:
+) raises GeometryError -> HalfedgeData[Float64]:
     """Computes half the cotangent of the angle opposite each interior
     halfedge, from the positions; zero for exterior halfedges.
 
@@ -467,8 +471,8 @@ def compute_halfedge_cotan_weights_from_positions(
         The cotan weight of each halfedge.
 
     Raises:
-        Error: If a face is not a triangle, or `positions` does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, or `positions` does not have
+            a value per element of the mesh.
     """
     positions._check_size(mesh, "compute_halfedge_cotan_weights_from_positions")
     var n = mesh.halfedge_index_size()
@@ -507,7 +511,7 @@ def compute_halfedge_cotan_weights_from_positions(
 
 def compute_edge_cotan_weights_from_positions(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
-) raises -> EdgeData[Float64]:
+) raises GeometryError -> EdgeData[Float64]:
     """Computes the sum of each edge's halfedge cotan weights, from the
     positions.
 
@@ -519,8 +523,8 @@ def compute_edge_cotan_weights_from_positions(
         The cotan weight of each edge.
 
     Raises:
-        Error: If a face is not a triangle, or `positions` does not have a value
-            per element of the mesh.
+        GeometryError: If a face is not a triangle, or `positions` does not have
+            a value per element of the mesh.
     """
     positions._check_size(mesh, "compute_edge_cotan_weights_from_positions")
     var n = mesh.edge_index_size()
@@ -571,7 +575,9 @@ def _face_positions(
     return poly^
 
 
-def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
+def _virtual_vertex_weights(
+    poly: List[Vector3],
+) raises GeometryError -> List[Float64]:
     """Returns the affine weights of a polygon's virtual vertex.
 
     The virtual vertex is the point that minimizes the sum of the squared
@@ -643,7 +649,7 @@ def _virtual_vertex_weights(poly: List[Vector3]) raises -> List[Float64]:
 
 def compute_virtual_refinement_area_weights(
     mesh: ManifoldSurfaceMesh, positions: VertexData[Vector3]
-) raises -> HalfedgeData[Float64]:
+) raises GeometryError -> HalfedgeData[Float64]:
     """Computes the affine weights of each face's virtual vertex (Bunge
     et al.'s virtual refinement): the point minimizing the sum of the squared
     areas of the triangles it forms with the face's edges, written as the
@@ -658,8 +664,8 @@ def compute_virtual_refinement_area_weights(
         face's virtual vertex (0 on boundary halfedges).
 
     Raises:
-        Error: If molina cannot allocate the per-face systems, or `positions`
-            does not have a value per element of the mesh.
+        GeometryError: If molina cannot allocate the per-face systems, or
+            `positions` does not have a value per element of the mesh.
     """
     positions._check_size(mesh, "compute_virtual_refinement_area_weights")
     var weights = HalfedgeData[Float64](mesh, 0.0)
@@ -823,7 +829,7 @@ def _assemble_polygon_matrices[
     positions: VertexData[Vector3],
     weights: HalfedgeData[Float64],
     points: FaceData[Vector3],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Sums the per-face matrices into a `V x V` one: the mass matrices
     entry by entry or, lumped, each row onto the diagonal; the stiffness
     matrices entry by entry."""
@@ -860,7 +866,7 @@ def compute_simple_polygon_laplacian(
     positions: VertexData[Vector3],
     virtual_refinement_area_weights: HalfedgeData[Float64],
     virtual_refinement_area_points: FaceData[Vector3],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the polygon Laplacian of Bunge et al., "Polygon Laplacian
     Made Simple" (2020).
 
@@ -880,8 +886,8 @@ def compute_simple_polygon_laplacian(
         The `V x V` Laplacian.
 
     Raises:
-        Error: If molina cannot build the matrix, or a container does not have a
-            value per element of the mesh.
+        GeometryError: If molina cannot build the matrix, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(mesh, "compute_simple_polygon_laplacian")
     positions._check_size(mesh, "compute_simple_polygon_laplacian")
@@ -906,7 +912,7 @@ def compute_simple_polygon_vertex_galerkin_mass_matrix(
     positions: VertexData[Vector3],
     virtual_refinement_area_weights: HalfedgeData[Float64],
     virtual_refinement_area_points: FaceData[Vector3],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the polygon Galerkin mass matrix.
 
     On each face, it is the triangle fan's piecewise-linear mass matrix
@@ -924,8 +930,8 @@ def compute_simple_polygon_vertex_galerkin_mass_matrix(
         The `V x V` mass matrix.
 
     Raises:
-        Error: If molina cannot build the matrix, or a container does not have a
-            value per element of the mesh.
+        GeometryError: If molina cannot build the matrix, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(
         mesh, "compute_simple_polygon_vertex_galerkin_mass_matrix"
@@ -954,7 +960,7 @@ def compute_simple_polygon_vertex_lumped_mass_matrix(
     positions: VertexData[Vector3],
     virtual_refinement_area_weights: HalfedgeData[Float64],
     virtual_refinement_area_points: FaceData[Vector3],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the polygon lumped mass matrix: the diagonal of the
     Galerkin one's row sums.
 
@@ -971,8 +977,8 @@ def compute_simple_polygon_vertex_lumped_mass_matrix(
         The `V x V` diagonal mass matrix.
 
     Raises:
-        Error: If molina cannot build the matrix, or a container does not have a
-            value per element of the mesh.
+        GeometryError: If molina cannot build the matrix, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(
         mesh, "compute_simple_polygon_vertex_lumped_mass_matrix"
@@ -1000,7 +1006,7 @@ def compute_simple_polygon_prolongation_matrix(
     vertex_indices: VertexData[Int],
     face_indices: FaceData[Int],
     virtual_refinement_area_weights: HalfedgeData[Float64],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the prolongation from the vertices to the vertices and the
     virtual vertices: the identity on the first `V` rows, then row `V + f`
     holds face `f`'s virtual vertex weights.
@@ -1015,8 +1021,8 @@ def compute_simple_polygon_prolongation_matrix(
         The `(V + F) x V` prolongation.
 
     Raises:
-        Error: If molina cannot build the matrix, or a container does not have a
-            value per element of the mesh.
+        GeometryError: If molina cannot build the matrix, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(
         mesh, "compute_simple_polygon_prolongation_matrix"
@@ -1069,7 +1075,7 @@ def compute_simple_polygon_gradient_matrix(
     positions: VertexData[Vector3],
     virtual_refinement_area_points: FaceData[Vector3],
     simple_polygon_prolongation_matrix: CSRMatrix,
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the gradient of a function on the vertices, on each
     triangle of the faces' fans: the fans' piecewise-linear gradient
     after the prolongation.
@@ -1088,8 +1094,8 @@ def compute_simple_polygon_gradient_matrix(
         rows `3k, 3k + 1, 3k + 2`).
 
     Raises:
-        Error: If molina cannot build the matrix, or a container does not have a
-            value per element of the mesh.
+        GeometryError: If molina cannot build the matrix, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(mesh, "compute_simple_polygon_gradient_matrix")
     face_indices._check_size(mesh, "compute_simple_polygon_gradient_matrix")
@@ -1136,7 +1142,7 @@ def compute_simple_polygon_divergence_matrix(
     positions: VertexData[Vector3],
     virtual_refinement_area_points: FaceData[Vector3],
     simple_polygon_gradient_matrix: CSRMatrix,
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the divergence of a vector field on the fan triangles:
     minus the gradient's transpose, weighted by the triangles' areas
     (`-G^T M`, `M` the gradient mass matrix, each fan triangle's area
@@ -1152,8 +1158,8 @@ def compute_simple_polygon_divergence_matrix(
         The `V x 3T` divergence.
 
     Raises:
-        Error: If the gradient is not this mesh's, molina cannot build the
-            matrix, or a container does not have a value per element of the
+        GeometryError: If the gradient is not this mesh's, molina cannot build
+            the matrix, or a container does not have a value per element of the
             mesh.
     """
     positions._check_size(mesh, "compute_simple_polygon_divergence_matrix")
@@ -1170,9 +1176,12 @@ def compute_simple_polygon_divergence_matrix(
             for _ in range(3):
                 areas.append(area)
     if len(areas) != simple_polygon_gradient_matrix.nrows:
-        raise Error(
-            "compute_simple_polygon_divergence_matrix: the gradient is"
-            " not this mesh's"
+        raise GeometryError(
+            .mismatch,
+            (
+                "compute_simple_polygon_divergence_matrix: the gradient is"
+                " not this mesh's"
+            ),
         )
     var d = simple_polygon_gradient_matrix.transpose()
     for p in range(len(d.data)):
@@ -1180,12 +1189,12 @@ def compute_simple_polygon_divergence_matrix(
     return d^
 
 
-def _find_entry(a: CSRMatrix, i: Int, j: Int) raises -> Int:
+def _find_entry(a: CSRMatrix, i: Int, j: Int) raises GeometryError -> Int:
     """Returns the position of stored entry `(i, j)` in `a.data`."""
     for p in range(a.indptr[i], a.indptr[i + 1]):
         if a.indices[p] == j:
             return p
-    raise Error("no stored entry")
+    raise GeometryError(.index, "no stored entry")
 
 
 def _rotation_between(
@@ -1213,7 +1222,7 @@ def _record_rotation(
     vi: Vertex,
     vj: Vertex,
     only_new: Bool,
-) raises:
+) raises GeometryError:
     """Stores the rotation from `vi` to `vj` at `lap`'s entry for the
     pair with the lower index first, and its conjugate at the other
     (geometry-central's `rotations[(min, max)]`, last write wins); with
@@ -1248,7 +1257,7 @@ def compute_simple_polygon_vertex_connection_laplacian(
     simple_polygon_laplacian: CSRMatrix,
     vertex_normals: VertexData[Vector3],
     vertex_tangent_basis: VertexData[TangentBasis],
-) raises -> CSRMatrix:
+) raises GeometryError -> CSRMatrix:
     """Builds the polygon vertex connection Laplacian: each off-diagonal
     entry of `simple_polygon_laplacian` times the rotation between the two
     vertices' tangent planes (the extrinsic one: the rotation about
@@ -1276,8 +1285,8 @@ def compute_simple_polygon_vertex_connection_laplacian(
         (`ComplexTriplets.to_real`).
 
     Raises:
-        Error: If the Laplacian is not this mesh's, or a container does not have
-            a value per element of the mesh.
+        GeometryError: If the Laplacian is not this mesh's, or a container does
+            not have a value per element of the mesh.
     """
     vertex_indices._check_size(
         mesh, "compute_simple_polygon_vertex_connection_laplacian"
@@ -1745,7 +1754,7 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
     # Private methods
     # ===------------------------------------------------------------------=== #
 
-    def _compute_embedded[quantity: Int](mut self) raises:
+    def _compute_embedded[quantity: Int](mut self) raises GeometryError:
         """Computes any quantity, the intrinsic ones from positions where
         geometry-central does.
 
@@ -1753,16 +1762,17 @@ trait EmbeddedGeometry(ExtrinsicGeometry):
             quantity: The quantity.
 
         Raises:
-            Error: If a face is not a triangle (where that is needed), or
-                the quantity is the positions (which a realization
-                provides).
+            GeometryError: If a face is not a triangle (where that is needed),
+                or the quantity is the positions (which a realization provides).
         """
         # SAFETY: `_ensure()` stores every quantity `_dependencies()` names
         # before it calls `_compute()`, and each case below reads only those
         # `embedded_dependencies()` names for it, so no `Optional` is empty.
         comptime match quantity:
             case Quantity.VERTEX_POSITIONS:
-                raise Error("vertex positions are given by the realization")
+                raise GeometryError(
+                    .state, "vertex positions are given by the realization"
+                )
             case Quantity.EDGE_LENGTHS:
                 var r = compute_edge_lengths_from_positions(
                     self.mesh(), self._cache().vertex_positions.unsafe_value()

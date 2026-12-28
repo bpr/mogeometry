@@ -53,6 +53,7 @@ var median = find_center(geom, weights, p=1)  # the weighted median
 
 from std.math import isfinite, sqrt
 
+from mogeometry.errors import GeometryError
 from mogeometry.surface.base_geometry_interface import Quantity
 from mogeometry.surface.halfedge_element_types import Vertex, VertexData
 from mogeometry.surface.intrinsic_geometry_interface import IntrinsicGeometry
@@ -97,7 +98,7 @@ def _evaluate(
     p: Int,
     eps: Float64,
     strategy: LogMapStrategy,
-) raises -> _Evaluation:
+) raises GeometryError -> _Evaluation:
     """Returns the sum and the step at a point, from its log map."""
     var log_map = solver.compute_log_map(geom, point, strategy)
     var energy = 0.0
@@ -128,7 +129,7 @@ def _search(
     p: Int,
     eps: Float64,
     strategy: LogMapStrategy,
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns the local minimum reached from `start` by steps along the
     geodesic toward the weighted mean of the log map, each halved until
     the sum decreases, until a step is under a third of the face's size
@@ -169,7 +170,7 @@ def find_center(
     distribution: VertexData[Float64],
     p: Int = 2,
     strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns the center of a distribution of weights on the vertices,
     with a solver already built.
 
@@ -190,7 +191,7 @@ def find_center(
         The center, as a point in a face.
 
     Raises:
-        Error: If `p` is not 1 or 2, a weight is negative or not finite,
+        GeometryError: If `p` is not 1 or 2, a weight is negative or not finite,
             the weights sum to zero, or a log map or trace fails.
 
     Examples:
@@ -202,7 +203,7 @@ def find_center(
     ```
     """
     if p != 1 and p != 2:
-        raise Error(t"find_center: p must be 1 or 2, not {p}")
+        raise GeometryError(.value, t"find_center: p must be 1 or 2, not {p}")
     ref mesh0 = geom.mesh()
     var support = List[Vertex]()
     var weights = List[Float64]()
@@ -212,7 +213,9 @@ def find_center(
     for v in mesh0.vertices():
         var w = distribution[v]
         if not isfinite(w) or w < 0.0:
-            raise Error(t"find_center: the weight at {v} is {w}")
+            raise GeometryError(
+                .value, t"find_center: the weight at {v} is {w}"
+            )
         if w == 0.0:
             continue
         support.append(v)
@@ -222,7 +225,7 @@ def find_center(
             heaviest = v
             heaviest_weight = w
     if total <= 0.0:
-        raise Error("find_center: the weights sum to zero")
+        raise GeometryError(.value, "find_center: the weights sum to zero")
 
     geom.require[Quantity.FACE_AREAS]()
     var eps = 0.0
@@ -250,7 +253,7 @@ def find_center(
     distribution: VertexData[Float64],
     p: Int = 2,
     strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns the center of a distribution of weights on the vertices.
 
     Args:
@@ -266,8 +269,8 @@ def find_center(
         The center, as a point in a face.
 
     Raises:
-        Error: If the mesh is not triangular, `p` is not 1 or 2, a weight
-            is negative or not finite, or the weights sum to zero.
+        GeometryError: If the mesh is not triangular, `p` is not 1 or 2, a
+            weight is negative or not finite, or the weights sum to zero.
 
     Examples:
 
@@ -281,7 +284,7 @@ def find_center(
 
 def _counts(
     mut geom: Some[IntrinsicGeometry], points: List[Vertex]
-) raises -> VertexData[Float64]:
+) raises GeometryError -> VertexData[Float64]:
     """Returns how many times each vertex appears in `points`; raises for
     one that is not a vertex of the mesh."""
     var counts = VertexData[Float64](geom.mesh(), 0.0)
@@ -297,7 +300,7 @@ def find_center(
     points: List[Vertex],
     p: Int = 2,
     strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns the center of vertices, each weighted by how often it
     appears, with a solver already built.
 
@@ -314,8 +317,8 @@ def find_center(
         The center, as a point in a face.
 
     Raises:
-        Error: If `points` is empty, `p` is not 1 or 2, or one of `points` is
-            not a vertex of the mesh (out of range or deleted).
+        GeometryError: If `points` is empty, `p` is not 1 or 2, or one of
+            `points` is not a vertex of the mesh (out of range or deleted).
 
     Examples:
 
@@ -332,7 +335,7 @@ def find_center(
     points: List[Vertex],
     p: Int = 2,
     strategy: LogMapStrategy = LogMapStrategy.VECTOR_HEAT,
-) raises -> SurfacePoint:
+) raises GeometryError -> SurfacePoint:
     """Returns the center of vertices, each weighted by how often it
     appears.
 
@@ -348,9 +351,9 @@ def find_center(
         The center, as a point in a face.
 
     Raises:
-        Error: If the mesh is not triangular, `points` is empty, `p` is not 1
-            or 2, or one of `points` is not a vertex of the mesh (out of range or
-            deleted).
+        GeometryError: If the mesh is not triangular, `points` is empty, `p` is
+            not 1 or 2, or one of `points` is not a vertex of the mesh (out of
+            range or deleted).
 
     Examples:
 
