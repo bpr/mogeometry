@@ -53,7 +53,7 @@ struct Ray(Copyable, Movable):
     var expected: RayHitResult
 
     def __init__(out self, line: String) raises:
-        var w = line.split(" ")
+        var w = List(line.split(" "))
         self.kind = String(w[1])
         self.origin = Vector3(_bits(w[2]), _bits(w[3]), _bits(w[4]))
         self.direction = Vector3(_bits(w[5]), _bits(w[6]), _bits(w[7]))
@@ -90,14 +90,14 @@ def _cases() raises -> List[MeshCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var line = String(lines[i])
-            var x = line.split(" ")
+            var x = List(line.split(" "))
             i += 1
             match x[0]:
                 case "end":
@@ -106,7 +106,7 @@ def _cases() raises -> List[MeshCase]:
                     c.file = String(x[1])
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         var face = List[Int]()
                         for k in range(1, len(y)):

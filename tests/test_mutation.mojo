@@ -95,27 +95,27 @@ def _scripts() raises -> List[Script]:
     var text: String
     with open(REFERENCE, "r") as f:
         text = f.read()
-    var lines = text.split("\n")
+    var lines = List(text.split("\n"))
     var i = 0
     while i < len(lines):
-        var words = lines[i].split()
+        var words = List(lines[i].split())
         i += 1
         if len(words) == 0:
             continue
         if words[0] != "script":
             raise Error(t"unexpected line: {lines[i - 1]}")
         var s = Script(String(words[1]))
-        var n_faces = atol(lines[i].split()[1])
+        var n_faces = atol(List(lines[i].split())[1])
         i += 1
         for _ in range(n_faces):
-            var w = lines[i].split()
+            var w = List(lines[i].split())
             i += 1
             var face = List[Int]()
             for k in range(1, len(w)):
                 face.append(atol(w[k]))
             s.faces.append(face^)
         while True:
-            var w = lines[i].split()
+            var w = List(lines[i].split())
             i += 1
             if w[0] == "end":
                 break
@@ -139,7 +139,7 @@ def _scripts() raises -> List[Script]:
             var step = Step(String(w[0]))
             var close = "end" + String(w[0])
             while True:
-                var a = lines[i].split()
+                var a = List(lines[i].split())
                 i += 1
                 if a[0] == close:
                     break
@@ -1089,20 +1089,20 @@ def _manager_scripts() raises -> List[ManagerScript]:
     var text: String
     with open(MANAGER_REFERENCE, "r") as f:
         text = f.read()
-    var lines = text.split("\n")
+    var lines = List(text.split("\n"))
     var i = 0
     while i < len(lines):
-        var words = lines[i].split()
+        var words = List(lines[i].split())
         i += 1
         if len(words) == 0:
             continue
         if words[0] != "script":
             raise Error(t"unexpected line: {lines[i - 1]}")
         var s = ManagerScript(String(words[1]), words[2] == "geometry")
-        var n_faces = atol(lines[i].split()[1])
+        var n_faces = atol(List(lines[i].split())[1])
         i += 1
         for _ in range(n_faces):
-            var w = lines[i].split()
+            var w = List(lines[i].split())
             i += 1
             var face = List[Int]()
             for k in range(1, len(w)):
@@ -1110,7 +1110,7 @@ def _manager_scripts() raises -> List[ManagerScript]:
             s.faces.append(face^)
         var pending = List[Event]()
         while True:
-            var w = lines[i].split()
+            var w = List(lines[i].split())
             i += 1
             if w[0] == "end":
                 break
@@ -1134,7 +1134,7 @@ def _manager_scripts() raises -> List[ManagerScript]:
                     s.ops.append(op^)
                 case "state":
                     while True:
-                        var a = lines[i].split()
+                        var a = List(lines[i].split())
                         i += 1
                         if a[0] == "endstate":
                             break

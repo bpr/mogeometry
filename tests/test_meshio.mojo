@@ -135,7 +135,7 @@ def reference_lines(kind: String) raises -> List[List[String]]:
     var out = List[List[String]]()
     with open(REFERENCE, "r") as f:
         for line in f.read().splitlines():
-            var words = line.split()
+            var words = List(line.split())
             if len(words) > 0 and words[0] == kind:
                 var w = List[String]()
                 for x in words:

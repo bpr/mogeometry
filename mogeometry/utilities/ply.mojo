@@ -1190,7 +1190,7 @@ struct _Header(Movable):
         self.comments = List[String]()
         self.obj_info = List[String]()
         for line in text.splitlines():
-            var words = line.split()
+            var words = List(line.split())
             if len(words) == 0:
                 continue
             var key = words[0]

@@ -83,13 +83,13 @@ def _cases() raises -> List[MeshCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "end":
@@ -98,7 +98,7 @@ def _cases() raises -> List[MeshCase]:
                     c.file = String(x[1])
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         var face = List[Int]()
                         for k in range(1, len(y)):
@@ -109,14 +109,14 @@ def _cases() raises -> List[MeshCase]:
                 case "result":
                     var r = Result(_bits(x[1]))
                     while True:
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         match y[0]:
                             case "done":
                                 break
                             case "faces":
                                 for _ in range(atol(y[1])):
-                                    var z = lines[i].split(" ")
+                                    var z = List(lines[i].split(" "))
                                     i += 1
                                     var face = List[Int]()
                                     for k in range(1, len(z)):
@@ -139,7 +139,7 @@ def _cases() raises -> List[MeshCase]:
 
 
 def _positions_of(line: String) raises -> List[Vector3]:
-    var words = line.split(" ")
+    var words = List(line.split(" "))
     var out = List[Vector3]()
     for k in range(atol(words[1]) // 3):
         out.append(

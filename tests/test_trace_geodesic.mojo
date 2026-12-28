@@ -152,7 +152,7 @@ def _source(x: List[StringSpan[_]], mut k: Int) raises -> Source:
 def _read_result(
     lines: List[StringSpan[_]], mut i: Int, path: Bool, mut q: Query
 ) raises:
-    var r = lines[i].split(" ")
+    var r = List(lines[i].split(" "))
     i += 1
     q.expected.hit = atol(r[1]) == 1
     q.expected.length = _bits(r[2])
@@ -160,7 +160,7 @@ def _read_result(
     var k = 5
     q.expected.end = _source(r, k)
     if path:
-        var p = lines[i].split(" ")
+        var p = List(lines[i].split(" "))
         i += 1
         var k2 = 2
         for _ in range(atol(p[1])):
@@ -175,13 +175,13 @@ def _cases() raises -> List[MeshCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "end":
@@ -190,7 +190,7 @@ def _cases() raises -> List[MeshCase]:
                     c.file = String(x[1])
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         var face = List[Int]()
                         for k in range(1, len(y)):
@@ -233,7 +233,7 @@ def _cases() raises -> List[MeshCase]:
                     q.vec = Vector2(_bits(x[k]), _bits(x[k + 1]))
                     q.target = atol(x[k + 2])
                     q.path = True
-                    var t = lines[i].split(" ")
+                    var t = List(lines[i].split(" "))
                     i += 1
                     q.expected.trimmed = atol(t[1]) == 1
                     _read_result(lines, i, True, q)

@@ -1405,7 +1405,7 @@ def test_point_cloud_streams_match_geometry_central() raises:
         text = f.read()
     var n = 0
     for line in text.splitlines():
-        var w = line.split(" ")
+        var w = List(line.split(" "))
         if len(w) == 0 or w[0] != "cloudfile":
             continue
         var path = String(w[1])

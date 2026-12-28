@@ -1,5 +1,6 @@
 #!/bin/bash
 # Run every mogeometry test file. Run from the repository root: pixi run test
+# (or `pixi run test tests/test_errors.mojo` for one file).
 # MOJO_FLAGS is passed to `mojo run` (e.g. "-D ASSERT=none").
 #
 # tests/test_properties*.mojo need proptest (a port of Hypothesis), found
@@ -29,14 +30,25 @@ if bad:
     print("\n".join("  " + b for b in bad), file=sys.stderr)
     sys.exit(1)
 EOF
-for f in tests/test_*.mojo; do
+files=("$@")
+if [ ${#files[@]} -eq 0 ]; then
+    files=(tests/test_*.mojo)
+fi
+failed=()
+for f in "${files[@]}"; do
+    echo "=== $f"
     if [[ $f == tests/test_properties*.mojo ]]; then
         if [ ! -d "$PROPTEST_PATH/proptest" ]; then
             echo "warning: skipping $f: proptest not found at $PROPTEST_PATH (set PROPTEST_PATH)" >&2
             continue
         fi
-        mojo run $MOJO_FLAGS -I . -I "$PROPTEST_PATH" "$f"
+        mojo run $MOJO_FLAGS -I . -I "$PROPTEST_PATH" "$f" || failed+=("$f")
     else
-        mojo run $MOJO_FLAGS -I . "$f"
+        mojo run $MOJO_FLAGS -I . "$f" || failed+=("$f")
     fi
 done
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "FAILED: ${failed[*]}"
+    exit 1
+fi
+echo "All test files passed."

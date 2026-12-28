@@ -113,7 +113,7 @@ def main() raises:
     var out = String()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             continue
@@ -123,12 +123,12 @@ def main() raises:
         var mutated = False
         var triangles = True
         while lines[i] != "end":
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         triangles = triangles and atol(y[0]) == 3
                         var face = List[Int]()

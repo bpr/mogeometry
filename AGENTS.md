@@ -154,7 +154,7 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
 ## Tech stack and toolchain
 
 - **molina dependency.** molina comes from Mojo Forge
-  (`https://forge.mojolang.org`): a release, with a lower bound in
+  (`https://forge.mojolang.org`): a release, with bounds in
   `pixi.toml` and the version in use in `pixi.lock`. The package installs
   molina's sources into the environment, so code compiles with `-I .`
   alone. Sparse matrices and
@@ -164,20 +164,23 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
   refinement), `cg`/`minres` (keyword options, `nullspace=`), and
   `eigsh` are all described there. A fix molina needs goes into molina,
   with its tests; release it, then `pixi update molina`, and raise the
-  bound if mogeometry needs the fix. To work on both at once, set the
+  lower bound if mogeometry needs the fix. To work on both at once, set the
   dependency to `{ path = "../molina" }` locally (pixi 0.84 or newer) and
   don't commit that.
 - **No MojoDEC dependency.** mogeometry imports nothing from mojodec, so
   that MojoDEC can import mogeometry later. Code it needs from MojoDEC
   moves into molina (if it is linear algebra) or is ported here.
 - **Pinned Mojo.** mogeometry targets Mojo 1.3.0, the stable release
-  (2026-12-17), and is published on Mojo Forge as sources that any Mojo
-  from 1.3 on compiles (`docs/publishing.md`); it must not need a 1.4
+  (2026-12-17), and is published on Mojo Forge as sources that Mojo
+  1.3 and 1.4 compile (`docs/publishing.md`); it must not need a 1.4
   nightly, but it should compile on one without warnings. `pixi.toml`
   takes Mojo from the stable channel and pins `mojo` and `max-core`
   exactly, to the same releases as MojoDEC (`1.3.0` and `26.8.0`), so the
   two can be built together later. When MojoDEC moves to a new Mojo, move
   the pins with it. A release that needs a new molina follows molina's.
+- `.github/workflows/test.yml` runs the tests on GitHub, for each push to
+  `master` and each pull request; the job `nightly` runs them every Monday
+  with the newest Mojo nightly. It splits the files over four jobs.
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`
   accept it (the `*-release` tasks pass it via `MOJO_FLAGS`); `mojo
   precompile` does not, so it applies only to code compiled from source.

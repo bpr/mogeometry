@@ -175,20 +175,20 @@ def _cases() raises -> List[Case]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = Case(String(w[1]))
         while True:
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "end":
                     break
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         var face = List[Int]()
                         for k in range(1, len(y)):
@@ -641,7 +641,7 @@ def test_complex_record() raises:
     line += String(Int(bitcast[.int64](Float64(4))), " 1 0 ")
     line += String(Int(bitcast[.int64](Float64(5))), " ")
     line += String(Int(bitcast[.int64](Float64(-6))))
-    var rec = _complex_record(line.split(" "))
+    var rec = _complex_record(List(line.split(" ")))
     assert_equal(rec.nrows, 4)
     assert_equal(rec.block, 2)
     var want_rows: List[Int] = [0, 0, 1, 1, 2, 2, 3, 3]
@@ -754,7 +754,7 @@ def _compare(
         if r > w:
             w = r
             at = i
-    var bare = String(rec.name.split(".")[1])
+    var bare = String(List(rec.name.split("."))[1])
     worst.note(rec.name, w, String(case_name, "[", at, "]"))
     if w > _tolerance(bare):
         raise Error(
@@ -789,7 +789,7 @@ def test_quantities_match_geometry_central() raises:
         var elg = Optional[EdgeLengthGeometry]()
         for rec in c.records:
             var s = Sample(geom.mesh(), rec.stride)
-            var parts = rec.name.split(".")
+            var parts = List(rec.name.split("."))
             var name = String(parts[1])
             if parts[0] == "vpg":
                 _compare(worst, c.name, rec, _embedded(geom, name, s))
@@ -805,7 +805,7 @@ def test_quantities_match_geometry_central() raises:
                 _compare(worst, c.name, rec, _intrinsic(intrinsic, name, s))
             n += 1
         for rec in c.matrices:
-            var parts = rec.name.split(".")
+            var parts = List(rec.name.split("."))
             var name = String(parts[1])
             if parts[0] == "vpg":
                 _compare_matrix(
@@ -859,10 +859,10 @@ def _dec_cases() raises -> List[DecCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var c = DecCase(String(lines[i].split(" ")[1]))
+        var c = DecCase(String(List(lines[i].split(" "))[1]))
         i += 1
         while lines[i] != "end":
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "edges":

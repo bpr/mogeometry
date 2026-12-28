@@ -70,10 +70,10 @@ struct MeshRecord(Copyable, Movable):
 def _records() raises -> List[MeshRecord]:
     var out = List[MeshRecord]()
     with open(REFERENCE, "r") as f:
-        var lines = f.read().split("\n")
+        var lines = List(f.read().split("\n"))
         var i = 0
         while i < len(lines):
-            var words = lines[i].split()
+            var words = List(lines[i].split())
             i += 1
             if len(words) == 0:
                 continue
@@ -82,18 +82,18 @@ def _records() raises -> List[MeshRecord]:
             var valid = words[0] == "mesh"
             var threw = (not valid) and atol(words[2]) == 1
             var rec = MeshRecord(String(words[1]), valid, threw)
-            var faces_words = lines[i].split()
+            var faces_words = List(lines[i].split())
             i += 1
             var n_faces = atol(faces_words[1])
             for _ in range(n_faces):
-                var w = lines[i].split()
+                var w = List(lines[i].split())
                 i += 1
                 var face = List[Int]()
                 for k in range(1, len(w)):
                     face.append(atol(w[k]))
                 rec.faces.append(face^)
             while True:
-                var w = lines[i].split()
+                var w = List(lines[i].split())
                 i += 1
                 if w[0] == "end":
                     break

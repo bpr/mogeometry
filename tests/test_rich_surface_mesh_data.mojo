@@ -133,7 +133,7 @@ def _cases() raises -> List[Case]:
     var text = String(from_utf8=Span(read_file_bytes(REFERENCE)))
     var out = List[Case]()
     for line in text.splitlines():
-        var w = line.split()
+        var w = List(line.split())
         if len(w) == 0:
             continue
         var key = String(w[0])

@@ -55,7 +55,7 @@ struct Lines(Copyable, Movable):
 
 
 def _lines(line: String) raises -> Lines:
-    var w = line.split(" ")
+    var w = List(line.split(" "))
     var out = Lines()
     if w[2] == "unsafe" or w[2] == "crashed":
         out.status = String(w[2])
@@ -112,7 +112,7 @@ struct MeshCase(Copyable, Movable):
 
 
 def _pairs(line: String) raises -> List[Tuple[Int, Int]]:
-    var w = line.split(" ")
+    var w = List(line.split(" "))
     var out = List[Tuple[Int, Int]]()
     for k in range(atol(w[1])):
         out.append((atol(w[2 + 2 * k]), atol(w[3 + 2 * k])))
@@ -127,14 +127,14 @@ def _cases() raises -> List[MeshCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
             var line = String(lines[i])
-            var x = line.split(" ")
+            var x = List(line.split(" "))
             i += 1
             match x[0]:
                 case "end":
@@ -143,7 +143,7 @@ def _cases() raises -> List[MeshCase]:
                     c.file = String(x[1])
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         var face = List[Int]()
                         for k in range(1, len(y)):

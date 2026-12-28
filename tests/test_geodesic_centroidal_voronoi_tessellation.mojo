@@ -76,7 +76,7 @@ struct Lines(Movable):
         return words^
 
     def peek(self) -> String:
-        return String(self.lines[self.i].split(" ")[0])
+        return String(List(self.lines[self.i].split(" "))[0])
 
 
 def _point(words: List[String], mut k: Int) raises -> SurfacePoint:

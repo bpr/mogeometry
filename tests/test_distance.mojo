@@ -134,7 +134,7 @@ def _face_lines(
 ) raises -> List[List[Int]]:
     var out = List[List[Int]]()
     for _ in range(n):
-        var y = lines[i].split(" ")
+        var y = List(lines[i].split(" "))
         i += 1
         var face = List[Int]()
         for k in range(1, len(y)):
@@ -151,13 +151,13 @@ def _cases() raises -> List[MeshCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "end":
@@ -188,11 +188,13 @@ def _cases() raises -> List[MeshCase]:
                         r.threw = True
                     else:
                         r.n_flips = atol(x[2])
-                        var y = lines[i].split(" ")  # flipped STRIDE F
+                        var y = List(lines[i].split(" "))  # flipped STRIDE F
                         i += 1
                         r.stride = atol(y[1])
                         r.faces = _face_lines(lines, i, atol(y[2]))
-                        var z = lines[i].split(" ")  # lengths STRIDE N ...
+                        var z = List(
+                            lines[i].split(" ")
+                        )  # lengths STRIDE N ...
                         i += 1
                         r.lengths = _strided(z, 1)
                     c.idt.append(r^)
@@ -213,7 +215,7 @@ def _cases() raises -> List[MeshCase]:
                             )
                             k += 3
                         d.sources.append(Source(kind, index, coords))
-                    var y = lines[i].split(" ")
+                    var y = List(lines[i].split(" "))
                     i += 1
                     if y[0] == "threw":
                         d.threw = True

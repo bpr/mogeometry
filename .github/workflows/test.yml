@@ -1,0 +1,73 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "0 13 * * 1" # Mondays, for the job `nightly`
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: mogeometry
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mogeometry
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          working-directory: mogeometry
+          cache: true
+      - run: pixi run test $(ls tests/test_*.mojo | awk "NR % 4 == ${{ matrix.part }}")
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+      - run: pixi run doc-check
+
+  # Every week: the newest nightly, to hear of breaking changes in Mojo before
+  # a release has them
+  nightly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: mogeometry
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mogeometry
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          working-directory: mogeometry
+          run-install: false
+      - name: Take the newest Mojo nightly instead of the locked release
+        run: |
+          sed -i -e 's|conda.modular.com/max"|conda.modular.com/max-nightly"|' \
+              -e 's|^max-core = .*|max-core = "*"|' \
+              -e 's|^mojo = .*|mojo = "<2"|' pixi.toml
+          rm pixi.lock
+          pixi run mojo --version
+      - run: pixi run test $(ls tests/test_*.mojo | awk "NR % 4 == ${{ matrix.part }}")

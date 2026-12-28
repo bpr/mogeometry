@@ -81,27 +81,27 @@ struct Case(Copyable, Movable):
 def _cases() raises -> List[Case]:
     var out = List[Case]()
     with open(REFERENCE, "r") as f:
-        var lines = f.read().split("\n")
+        var lines = List(f.read().split("\n"))
         var i = 0
         while i < len(lines):
-            var words = lines[i].split()
+            var words = List(lines[i].split())
             i += 1
             if len(words) == 0:
                 continue
             if words[0] != "case":
                 raise Error(t"unexpected line: {lines[i - 1]}")
             var c = Case(String(words[1]))
-            var n_faces = atol(lines[i].split()[1])
+            var n_faces = atol(List(lines[i].split())[1])
             i += 1
             for _ in range(n_faces):
-                var w = lines[i].split()
+                var w = List(lines[i].split())
                 i += 1
                 var face = List[Int]()
                 for k in range(1, len(w)):
                     face.append(atol(w[k]))
                 c.faces.append(face^)
             while True:
-                var w = lines[i].split()
+                var w = List(lines[i].split())
                 i += 1
                 if w[0] == "end":
                     break

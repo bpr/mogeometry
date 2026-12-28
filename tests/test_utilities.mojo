@@ -71,7 +71,7 @@ def _cases(name: String) raises -> List[Case]:
     var out = List[Case]()
     with open(REFERENCE, "r") as f:
         for line in f.read().split("\n"):
-            var words = line.split()
+            var words = List(line.split())
             if len(words) == 0 or words[0] != name:
                 continue
             var inputs = List[Float64]()

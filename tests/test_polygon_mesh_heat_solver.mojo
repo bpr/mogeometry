@@ -118,13 +118,13 @@ def _cases() raises -> List[MeshCase]:
     var lines = text.splitlines()
     var i = 0
     while i < len(lines):
-        var w = lines[i].split(" ")
+        var w = List(lines[i].split(" "))
         i += 1
         if w[0] != "mesh":
             raise Error(t"unexpected line: {w[0]}")
         var c = MeshCase(String(w[1]))
         while True:
-            var x = lines[i].split(" ")
+            var x = List(lines[i].split(" "))
             i += 1
             match x[0]:
                 case "end":
@@ -133,7 +133,7 @@ def _cases() raises -> List[MeshCase]:
                     c.file = String(x[1])
                 case "faces":
                     for _ in range(atol(x[1])):
-                        var y = lines[i].split(" ")
+                        var y = List(lines[i].split(" "))
                         i += 1
                         var face = List[Int]()
                         for k in range(1, len(y)):
@@ -153,7 +153,7 @@ def _cases() raises -> List[MeshCase]:
                     if q.kind == "signed":
                         q.constraint = String(x[2])
                         for _ in range(atol(x[3])):
-                            var y = lines[i].split(" ")
+                            var y = List(lines[i].split(" "))
                             i += 1
                             var curve = List[Int]()
                             for k in range(atol(y[1])):
@@ -173,7 +173,7 @@ def _cases() raises -> List[MeshCase]:
                                 )
                                 k += 2
                     if q.kind == "transport":
-                        var b = lines[i].split(" ")
+                        var b = List(lines[i].split(" "))
                         i += 1
                         for k in range(2 * len(q.sources)):
                             q.bases.append(
@@ -183,11 +183,11 @@ def _cases() raises -> List[MeshCase]:
                                     _bits(b[3 + 3 * k]),
                                 )
                             )
-                    var y = lines[i].split(" ")
+                    var y = List(lines[i].split(" "))
                     i += 1
                     q.threw = not _result(y, 0, q.vals, q.vec3s)
                     if q.kind == "signed":
-                        var r = lines[i].split(" ")
+                        var r = List(lines[i].split(" "))
                         i += 1
                         var unused = List[Vector3]()
                         q.raw_threw = not _result(r, 1, q.raw, unused)

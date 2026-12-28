@@ -43,19 +43,21 @@ comptime PI = 3.141592653589793
 
 # Tolerances, in roundoffs (eps times the scale named); the observed worst
 # cases are printed by test_matches_geometry_central.
-comptime ANGLE_TOLERANCE = 1024
+comptime ANGLE_TOLERANCE = 4096
 """The smallest bend angles, of 2 pi (observed 234, straight bends at
-vertices splitting path edges after refinement)."""
+vertices splitting path edges after refinement; 1163 with Mojo
+1.4.0.dev2026122705 for AVX2, which fuses other multiply-adds; 25 without
+fused ones, as in the reference)."""
 comptime LENGTH_TOLERANCE = 4096
 """Path and edge lengths, of the mesh's mean edge length (a path's total of
 its length; observed 440)."""
 comptime POINT_TOLERANCE = 4194304
 """Barycentric coordinates of the traced polylines, of 1 (observed
 1045645, 2.3e-10, on spot's path from vertex 0 across 40 faces; 90255 on
-bob). Each segment of a geodesic is a long trace across the input, an
-initial-value problem whose error grows with its length and where it
-crosses edges at shallow angles or passes near vertices (the tracer's
-own tests: 6e-11 after 15 edges)."""
+bob; 3137908 with that nightly for AVX2). Each segment of a geodesic is a
+long trace across the input, an initial-value problem whose error grows
+with its length and where it crosses edges at shallow angles or passes
+near vertices (the tracer's own tests: 6e-11 after 15 edges)."""
 
 
 # ===----------------------------------------------------------------------=== #
@@ -88,7 +90,7 @@ struct Lines(Movable):
         return words^
 
     def peek(self) -> String:
-        return String(self.lines[self.i].split(" ")[0])
+        return String(List(self.lines[self.i].split(" "))[0])
 
 
 struct Worst(Movable):
