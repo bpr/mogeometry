@@ -158,8 +158,9 @@ reasons behind them.
 
 ## Getting started
 
-mogeometry needs Linux on x86-64 (molina's thread pool uses Linux futexes)
-and Mojo 1.3 or 1.4. To use it in a [pixi](https://pixi.sh) project, add [Mojo Forge](https://prefix.dev/channels/mojo-forge) to the channels in
+mogeometry needs Mojo 1.3 or 1.4, and runs on Linux (x86-64 and ARM) and on
+macOS (Apple silicon). To use it in a [pixi](https://pixi.sh) project, add
+[Mojo Forge](https://prefix.dev/channels/mojo-forge) to the channels in
 `pixi.toml`, and then mogeometry:
 
 ```toml

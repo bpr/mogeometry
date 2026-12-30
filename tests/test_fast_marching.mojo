@@ -7,6 +7,7 @@ from std.math import cos, inf, isfinite, sin, sqrt
 from std.memory import bitcast
 from std.testing import (
     TestSuite,
+    assert_almost_equal,
     assert_equal,
     assert_raises,
     assert_true,
@@ -559,8 +560,8 @@ def test_curves_through_faces() raises:
     rule sides a face's vertices by one segment's line), around regions
     of 1 to 3 rings on a flat grid, bob, and spot: every vertex inside
     is on the left (negative), every other one on the right; reversed,
-    exactly the negation (the curves have no vertices, which count as
-    positive either way)."""
+    the negation, up to rounding (the curves have no vertices, which
+    count as positive either way)."""
     var meshes = List[VertexPositionGeometry]()
     meshes.append(_grid(15, 1.0 / 14.0))
     meshes.append(read_manifold_surface_mesh("tests/meshes/bob_small.ply"))
@@ -583,8 +584,12 @@ def test_curves_through_faces() raises:
                     var s = -1.0 if inside[v] else 1.0
                     assert_true(s * phi[v] > 0, label)
                     assert_true(s * back[v] < 0, label)
-                    # exactly: the method is symmetric under reversal
-                    assert_equal(phi[v], -back[v], label)
+                    # The method is symmetric under reversal, but for
+                    # rounding: on ARM the compiler fuses other
+                    # multiply-adds, and the last bit may differ.
+                    assert_almost_equal(
+                        phi[v], -back[v], msg=label, atol=1e-15, rtol=0
+                    )
 
 
 def test_loop_around_a_torus_tube() raises:

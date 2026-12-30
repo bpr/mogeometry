@@ -86,7 +86,7 @@ The reference-data pipeline tests all of it against geometry-central.
 
 ## Commands
 
-All tooling runs through pixi (linux-64 only):
+All tooling runs through pixi (linux-64, linux-aarch64, and osx-arm64):
 
 ```sh
 pixi install                 # Mojo 1.3.0 (MojoDEC's version) + MAX, Python, molina
@@ -178,9 +178,13 @@ Mojo module of the same name (`src/surface/heat_method_distance.cpp` ->
   exactly, to the same releases as MojoDEC (`1.3.0` and `26.8.0`), so the
   two can be built together later. When MojoDEC moves to a new Mojo, move
   the pins with it. A release that needs a new molina follows molina's.
-- `.github/workflows/test.yml` runs the tests on GitHub, for each push to
-  `master` and each pull request; the job `nightly` runs them every Monday
-  with the newest Mojo nightly. It splits the files over four jobs.
+- `.github/workflows/test.yml` runs the tests on GitHub, on Linux x86-64,
+  Linux ARM, and macOS, for each push to `master` and each pull request; the
+  job `nightly` runs them every Monday with the newest Mojo nightly. It
+  splits the files over four jobs for each system.
+- **One source for every platform**: no system calls of one system, no CPU
+  intrinsics, no branches for a platform. If one source can't do it, use MAX
+  before platform-specific code.
 - `-D ASSERT=none` removes `debug_assert` bounds checks. `mojo run`/`build`
   accept it (the `*-release` tasks pass it via `MOJO_FLAGS`); `mojo
   precompile` does not, so it applies only to code compiled from source.
